@@ -1,0 +1,20 @@
+[package]
+name = "oshi-watcher"
+description = "Guardrails: loop and artifact detection, tool call checks and auto-correction"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+oshi-core.workspace = true
+oshi-llm.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+strsim.workspace = true
+chrono.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true
