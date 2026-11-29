@@ -1,0 +1,263 @@
+/* Tokens. Three themes share them; no transitions or animations anywhere. */
+:root {
+  --r-s: 6px;
+  --r-m: 12px;
+  --r-l: 20px;
+  --gap: 12px;
+  --rail: 64px;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+[data-theme="dark"] {
+  --bg: #15161a;
+  --panel: #1e2026;
+  --raised: #282b33;
+  --line: #33363f;
+  --text: #e8e9ed;
+  --muted: #9a9eab;
+  --accent: #ff7aa8;
+  --on-accent: #1a0a10;
+  --ok: #5bd69a;
+  --warn: #f5c04e;
+  --bad: #ff6b6b;
+}
+
+[data-theme="oled"] {
+  --bg: #000;
+  --panel: #000;
+  --raised: #111214;
+  --line: #24262b;
+  --text: #f2f2f4;
+  --muted: #8d909a;
+  --accent: #ff7aa8;
+  --on-accent: #000;
+  --ok: #4fd18f;
+  --warn: #f0b93f;
+  --bad: #ff5f5f;
+}
+
+[data-theme="light"] {
+  --bg: #f4f4f6;
+  --panel: #fff;
+  --raised: #ececf0;
+  --line: #dcdce2;
+  --text: #17181c;
+  --muted: #646875;
+  --accent: #d6336c;
+  --on-accent: #fff;
+  --ok: #1f9d61;
+  --warn: #b7791f;
+  --bad: #d63030;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  animation: none !important;
+  transition: none !important;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.45 var(--font);
+}
+
+#app {
+  display: grid;
+  grid-template-columns: var(--rail) 1fr;
+  height: 100vh;
+}
+
+/* Icon rail */
+nav.rail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 8px;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+nav.rail button {
+  display: grid;
+  place-items: center;
+  height: 48px;
+  border: 0;
+  border-radius: var(--r-m);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 20px;
+}
+nav.rail button[aria-current="page"] {
+  background: var(--raised);
+  color: var(--accent);
+}
+nav.rail .spacer {
+  flex: 1;
+}
+
+main {
+  overflow: auto;
+  padding: var(--gap);
+}
+
+/* Full-width grid of cards that fills 16:9 screens */
+.grid {
+  display: grid;
+  gap: var(--gap);
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+}
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-l);
+  padding: 16px;
+  min-width: 0;
+}
+.card h2 {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.card.wide {
+  grid-column: 1 / -1;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.row:last-child {
+  border-bottom: 0;
+}
+.row .grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex: none;
+}
+.dot.on {
+  background: var(--ok);
+}
+
+.big {
+  font-size: 22px;
+  font-weight: 600;
+}
+.muted {
+  color: var(--muted);
+}
+.mono {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+input,
+textarea,
+select {
+  width: 100%;
+  background: var(--raised);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  padding: 8px 10px;
+  font: inherit;
+}
+textarea {
+  min-height: 60vh;
+  resize: vertical;
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+button.btn {
+  border: 0;
+  border-radius: var(--r-m);
+  padding: 8px 14px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+button.btn.ghost {
+  background: var(--raised);
+  color: var(--text);
+}
+button.btn[data-state="saved"] {
+  background: var(--ok);
+}
+
+/* Toggle drawn as a pill so on/off is visible without a label */
+.toggle {
+  width: 38px;
+  height: 22px;
+  border-radius: 11px;
+  border: 0;
+  background: var(--line);
+  position: relative;
+  cursor: pointer;
+  flex: none;
+}
+.toggle::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text);
+}
+.toggle[aria-pressed="true"] {
+  background: var(--accent);
+}
+.toggle[aria-pressed="true"]::after {
+  left: 19px;
+  background: var(--on-accent);
+}
+
+/* Availability bar for day plan blocks */
+.timeline {
+  display: flex;
+  height: 40px;
+  border-radius: var(--r-m);
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+.timeline div {
+  height: 100%;
+  background: var(--accent);
+  border-right: 1px solid var(--bg);
+}
+.timeline div.now {
+  outline: 2px solid var(--text);
+  outline-offset: -2px;
+}
+
+.login {
+  grid-column: 1 / -1;
+  display: grid;
+  place-items: center;
+}
+.login form {
+  width: min(420px, 90vw);
+  display: grid;
+  gap: var(--gap);
+}
