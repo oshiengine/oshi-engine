@@ -1,25 +1,29 @@
 //! Telegram bot module.
 //!
 //! Long-polls the Telegram Bot API, forwards messages to the engine and
-//! delivers her replies with a typing indicator. Settings come from the
-//! engine (`bot_token`), so the token never sits in this process's
-//! command line or environment.
+//! delivers her replies with a typing indicator. Photos and voice messages
+//! are uploaded to the engine, which describes and transcribes them.
+//! Settings come from the engine (`bot_token`), so the token never sits in
+//! this process's command line or environment.
 
 mod telegram;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
 use oshi_core::event::{EngineEvent, EventEnvelope};
-use oshi_core::message::{ExternalChat, ExternalUser, InboundMessage, ReceiptStatus};
+use oshi_core::message::{
+    Attachment, AttachmentKind, ExternalChat, ExternalUser, InboundMessage, ReceiptStatus,
+};
+use oshi_core::module::capability;
 use oshi_core::platform::{ChatKind, Platform};
 use oshi_module_sdk::{ModuleClient, ModuleHello};
 use serde::Deserialize;
 use tokio::sync::{Mutex, mpsc};
 
-use crate::telegram::{Bot, Update};
+use crate::telegram::{Bot, FileRef, Message, Update};
 
 #[derive(Debug, Deserialize)]
 struct Settings {
@@ -27,22 +31,30 @@ struct Settings {
     /// Only these chat ids are served when set.
     #[serde(default)]
     allowed_chats: Vec<i64>,
+    /// Sticker set names she can pick stickers from.
+    #[serde(default)]
+    sticker_sets: Vec<String>,
 }
 
 struct State {
     bot: Bot,
+    client: ModuleClient,
     username: String,
     bot_id: i64,
+    /// Sticker file ids by emoji.
+    stickers: BTreeMap<String, Vec<String>>,
     /// One delivery queue per chat keeps bubbles in order.
     queues: Mutex<HashMap<i64, mpsc::UnboundedSender<Delivery>>>,
     /// Chats that already got the "private chat" notice.
-    noticed: Mutex<std::collections::HashSet<i64>>,
+    noticed: Mutex<HashSet<i64>>,
 }
 
 struct Delivery {
     text: String,
+    attachments: Vec<Attachment>,
     typing_ms: u64,
     reply_to: Option<i64>,
+    seed: u64,
 }
 
 #[tokio::main]
@@ -60,20 +72,29 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("Telegram rejected the bot token")?;
     tracing::info!(bot = %me.username.clone().unwrap_or_default(), "telegram bot ready");
+    let stickers = load_stickers(&bot, &settings.sticker_sets).await;
     let state = Arc::new(State {
         bot,
+        client: client.clone(),
         username: me.username.unwrap_or_default(),
         bot_id: me.id,
+        stickers,
         queues: Mutex::new(HashMap::new()),
         noticed: Mutex::new(Default::default()),
     });
 
+    let mut capabilities = vec![capability::PHOTOS.to_string()];
+    if !state.stickers.is_empty() {
+        capabilities.push(capability::STICKERS.to_string());
+    }
     let hello = ModuleHello {
         module_id: client.module_id().to_string(),
         version: env!("CARGO_PKG_VERSION").into(),
         platforms: vec![Platform::new(Platform::TELEGRAM)],
         tools: Vec::new(),
         features: Vec::new(),
+        capabilities,
+        stickers: state.stickers.keys().cloned().collect(),
     };
     let events = {
         let client = client.clone();
@@ -107,6 +128,25 @@ async fn wait_for_settings(client: &ModuleClient) -> Settings {
     }
 }
 
+/// Static and animated stickers from the configured sets, by emoji.
+async fn load_stickers(bot: &Bot, sets: &[String]) -> BTreeMap<String, Vec<String>> {
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for name in sets.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        match bot.get_sticker_set(name).await {
+            Ok(set) => {
+                for s in set.stickers {
+                    if let Some(e) = s.emoji.filter(|e| !e.is_empty()) {
+                        out.entry(e).or_default().push(s.file_id);
+                    }
+                }
+                tracing::info!(set = %set.name, "sticker set loaded");
+            }
+            Err(e) => tracing::warn!(set = %name, error = %e, "could not load sticker set"),
+        }
+    }
+    out
+}
+
 async fn poll(client: &ModuleClient, state: &Arc<State>, allowed: &[i64]) {
     let mut offset: i64 = 0;
     loop {
@@ -127,6 +167,97 @@ async fn poll(client: &ModuleClient, state: &Arc<State>, allowed: &[i64]) {
     }
 }
 
+/// Downloads a file from Telegram and hands it to the engine. On failure
+/// the attachment is still sent, without media, so she knows it was there.
+async fn fetch(state: &State, file: &str, mime: &str, mut att: Attachment) -> Attachment {
+    let res = async {
+        let bytes = state.bot.download(file).await?;
+        let info = state
+            .client
+            .upload_media(bytes, mime, att.name.as_deref())
+            .await?;
+        anyhow::Ok(info)
+    }
+    .await;
+    match res {
+        Ok(info) => {
+            att.media_id = Some(info.id);
+            att.mime = Some(info.mime);
+        }
+        Err(e) => tracing::warn!(error = %e, "could not pass a file to the engine"),
+    }
+    att
+}
+
+fn audio_attachment(f: &FileRef, default_mime: &str, name: &str) -> (String, Attachment) {
+    let mime = f.mime_type.clone().unwrap_or_else(|| default_mime.into());
+    let mut att = Attachment::new(AttachmentKind::Audio);
+    att.name = Some(f.file_name.clone().unwrap_or_else(|| name.into()));
+    if let Some(secs) = f.duration {
+        att.description = Some(format!("{secs} s"));
+    }
+    (mime, att)
+}
+
+fn too_big(f: &FileRef) -> bool {
+    f.file_size.is_some_and(|s| s > telegram::MAX_DOWNLOAD)
+}
+
+async fn attachments_of(state: &State, m: &Message) -> Vec<Attachment> {
+    let mut out = Vec::new();
+    if let Some(photo) = m.photo.as_ref().and_then(|sizes| {
+        // Largest size under the download limit.
+        sizes
+            .iter()
+            .filter(|p| p.file_size.is_none_or(|s| s <= telegram::MAX_DOWNLOAD))
+            .max_by_key(|p| p.width * p.height)
+    }) {
+        let att = Attachment::new(AttachmentKind::Image);
+        out.push(fetch(state, &photo.file_id, "image/jpeg", att).await);
+    }
+    for (f, mime, name) in [
+        (&m.voice, "audio/ogg", "voice.ogg"),
+        (&m.audio, "audio/mpeg", "audio.mp3"),
+    ] {
+        let Some(f) = f else { continue };
+        let (mime, att) = audio_attachment(f, mime, name);
+        if too_big(f) {
+            out.push(att);
+        } else {
+            out.push(fetch(state, &f.file_id, &mime, att).await);
+        }
+    }
+    if m.video.is_some() || m.video_note.is_some() {
+        let mut att = Attachment::new(AttachmentKind::Video);
+        att.description = Some("a video".into());
+        out.push(att);
+    }
+    if let Some(d) = &m.document {
+        let mime = d.mime_type.clone().unwrap_or_default();
+        if mime.starts_with("image/") && !too_big(d) {
+            let mut att = Attachment::new(AttachmentKind::Image);
+            att.name = d.file_name.clone();
+            out.push(fetch(state, &d.file_id, &mime, att).await);
+        } else {
+            let mut att = Attachment::new(AttachmentKind::File);
+            att.name = d.file_name.clone();
+            att.mime = d.mime_type.clone();
+            out.push(att);
+        }
+    }
+    if let Some(s) = &m.sticker {
+        let mut att = Attachment::new(AttachmentKind::Sticker);
+        att.name = s.emoji.clone();
+        let emoji = s.emoji.clone().unwrap_or_default();
+        att.description = Some(match &s.set_name {
+            Some(set) => format!("a sticker {emoji} from the set {set}"),
+            None => format!("a sticker {emoji}"),
+        });
+        out.push(att);
+    }
+    out
+}
+
 async fn handle_update(
     client: &ModuleClient,
     state: &Arc<State>,
@@ -144,28 +275,13 @@ async fn handle_update(
         return Ok(());
     }
     let mut text = m.text.clone().or(m.caption.clone()).unwrap_or_default();
-    let mut attachments = Vec::new();
-    if m.photo.as_ref().is_some_and(|p| !p.is_empty()) {
-        attachments.push(oshi_core::message::Attachment {
-            kind: oshi_core::message::AttachmentKind::Image,
-            url: None,
-            mime: None,
-            name: None,
-            description: Some("a photo".into()),
-        });
-    }
-    if let Some(s) = &m.sticker {
-        attachments.push(oshi_core::message::Attachment {
-            kind: oshi_core::message::AttachmentKind::Sticker,
-            url: None,
-            mime: None,
-            name: None,
-            description: Some(format!("a sticker {}", s.emoji.clone().unwrap_or_default())),
-        });
-    }
-    if text.trim() == "/start" {
+    // `t.me/<bot>?start=<code>` arrives as `/start <code>`: a link code.
+    if let Some(code) = text.trim().strip_prefix("/start ") {
+        text = format!("/link {}", code.trim());
+    } else if text.trim() == "/start" {
         text = "(opened the chat)".into();
     }
+    let attachments = attachments_of(state, &m).await;
     if text.trim().is_empty() && attachments.is_empty() {
         return Ok(());
     }
@@ -212,12 +328,15 @@ async fn handle_update(
         addressed,
     };
     let receipt = client.send(&msg).await?;
-    if matches!(
-        receipt.status,
-        ReceiptStatus::Ignored | ReceiptStatus::Pending
-    ) && kind == ChatKind::Private
-        && let Some(notice) = receipt.notice
-        && state.noticed.lock().await.insert(m.chat.id)
+    // Link results are always shown; other notices once per chat.
+    let is_link = msg.text.starts_with("/link ");
+    if let Some(notice) = receipt.notice
+        && kind == ChatKind::Private
+        && (is_link
+            || (matches!(
+                receipt.status,
+                ReceiptStatus::Ignored | ReceiptStatus::Pending
+            ) && state.noticed.lock().await.insert(m.chat.id)))
     {
         state.bot.send_message(m.chat.id, &notice, None).await?;
     }
@@ -238,8 +357,10 @@ async fn on_event(state: &Arc<State>, env: EventEnvelope) {
             };
             let delivery = Delivery {
                 text: message.text,
+                attachments: message.attachments,
                 typing_ms: message.typing_ms,
                 reply_to: message.reply_to_external_id.and_then(|r| r.parse().ok()),
+                seed: env.seq,
             };
             queue_for(state, chat).await.send(delivery).ok();
         }
@@ -256,6 +377,69 @@ async fn on_event(state: &Arc<State>, env: EventEnvelope) {
     }
 }
 
+/// A sticker for this emoji, or for one that starts the same way
+/// (emoji with and without a variation selector).
+fn pick_sticker<'a>(state: &'a State, emoji: &str, seed: u64) -> Option<&'a str> {
+    let base: String = emoji.chars().filter(|c| *c != '\u{fe0f}').collect();
+    let list = state.stickers.get(emoji).or_else(|| {
+        state
+            .stickers
+            .iter()
+            .find(|(k, _)| k.chars().filter(|c| *c != '\u{fe0f}').collect::<String>() == base)
+            .map(|(_, v)| v)
+    })?;
+    list.get(seed as usize % list.len().max(1))
+        .map(String::as_str)
+}
+
+async fn deliver(state: &State, chat: i64, d: Delivery) -> anyhow::Result<()> {
+    let photo = d
+        .attachments
+        .iter()
+        .find(|a| a.kind == AttachmentKind::Image && a.media_id.is_some());
+    let mut reply_to = d.reply_to;
+    let mut text_sent = d.text.trim().is_empty();
+    if let Some(p) = photo
+        && let Some(id) = &p.media_id
+    {
+        let (bytes, mime) = state.client.download_media(id).await?;
+        // Captions are limited to 1024 characters; longer text goes first.
+        let caption = (d.text.chars().count() <= 1024 && !text_sent).then_some(d.text.as_str());
+        if caption.is_none() && !text_sent {
+            state.bot.send_message(chat, &d.text, reply_to).await?;
+            reply_to = None;
+        }
+        state
+            .bot
+            .send_photo(chat, bytes, &mime, caption, reply_to)
+            .await?;
+        reply_to = None;
+        text_sent = true;
+    }
+    if !text_sent {
+        state.bot.send_message(chat, &d.text, reply_to).await?;
+        reply_to = None;
+    }
+    for s in d
+        .attachments
+        .iter()
+        .filter(|a| a.kind == AttachmentKind::Sticker)
+    {
+        let emoji = s.name.clone().unwrap_or_default();
+        match pick_sticker(state, &emoji, d.seed) {
+            Some(file) => {
+                state.bot.send_sticker(chat, file, reply_to).await?;
+            }
+            None if !emoji.is_empty() => {
+                state.bot.send_message(chat, &emoji, reply_to).await?;
+            }
+            None => {}
+        }
+        reply_to = None;
+    }
+    Ok(())
+}
+
 async fn queue_for(state: &Arc<State>, chat: i64) -> mpsc::UnboundedSender<Delivery> {
     let mut queues = state.queues.lock().await;
     if let Some(q) = queues.get(&chat)
@@ -267,16 +451,25 @@ async fn queue_for(state: &Arc<State>, chat: i64) -> mpsc::UnboundedSender<Deliv
     let state2 = state.clone();
     tokio::spawn(async move {
         while let Some(d) = rx.recv().await {
-            // Telegram shows "typing" for about 5 seconds per call.
+            let action = if d
+                .attachments
+                .iter()
+                .any(|a| a.kind == AttachmentKind::Image)
+            {
+                "upload_photo"
+            } else {
+                "typing"
+            };
+            // Telegram shows the action for about 5 seconds per call.
             let mut left = d.typing_ms.min(12_000);
             while left > 0 {
-                let _ = state2.bot.send_chat_action(chat, "typing").await;
+                let _ = state2.bot.send_chat_action(chat, action).await;
                 let step = left.min(4_500);
                 tokio::time::sleep(Duration::from_millis(step)).await;
                 left -= step;
             }
-            if let Err(e) = state2.bot.send_message(chat, &d.text, d.reply_to).await {
-                tracing::warn!(chat, error = %e, "sendMessage failed");
+            if let Err(e) = deliver(&state2, chat, d).await {
+                tracing::warn!(chat, error = %e, "delivery failed");
             }
         }
     });

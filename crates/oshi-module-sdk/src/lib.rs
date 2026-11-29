@@ -13,7 +13,8 @@
 //! use oshi_module_sdk::{ModuleClient, ModuleHello};
 //! let client = ModuleClient::from_env()?;
 //! let hello = ModuleHello { module_id: client.module_id().into(), version: "0.1.0".into(),
-//!     platforms: vec!["example".into()], tools: vec![], features: vec![] };
+//!     platforms: vec!["example".into()], tools: vec![], features: vec![],
+//!     capabilities: vec![], stickers: vec![] };
 //! client.run(hello, |event| async move { println!("{event:?}"); }).await;
 //! # Ok(()) }
 //! ```
@@ -23,7 +24,7 @@ use std::time::Duration;
 
 use futures::{SinkExt, StreamExt};
 use oshi_core::event::EventEnvelope;
-use oshi_core::message::{InboundMessage, Receipt};
+use oshi_core::message::{InboundMessage, MediaInfo, Receipt};
 use oshi_core::tool::ToolResult;
 use serde::de::DeserializeOwned;
 use tokio_tungstenite::tungstenite::Message;
@@ -136,6 +137,48 @@ impl ModuleClient {
     /// Hands a platform message to the engine.
     pub async fn send(&self, msg: &InboundMessage) -> Result<Receipt> {
         Ok(self.post("/v1/messages", msg).await?.json().await?)
+    }
+
+    /// Uploads a file (a photo or voice message from the platform) and
+    /// returns its id for `Attachment::media_id`.
+    pub async fn upload_media(
+        &self,
+        bytes: Vec<u8>,
+        mime: &str,
+        name: Option<&str>,
+    ) -> Result<MediaInfo> {
+        let mut req = self
+            .http
+            .post(format!("{}/v1/media", self.base))
+            .bearer_auth(&self.token)
+            .header(reqwest::header::CONTENT_TYPE, mime)
+            .timeout(Duration::from_secs(120))
+            .body(bytes);
+        if let Some(n) = name {
+            req = req.query(&[("name", n)]);
+        }
+        let resp = Self::check(req.send().await?).await?;
+        Ok(resp.json().await?)
+    }
+
+    /// Downloads a file the engine attached to an outbound message.
+    /// Returns the bytes and the content type.
+    pub async fn download_media(&self, id: &str) -> Result<(Vec<u8>, String)> {
+        let resp = self
+            .http
+            .get(format!("{}/v1/media/{id}", self.base))
+            .bearer_auth(&self.token)
+            .timeout(Duration::from_secs(120))
+            .send()
+            .await?;
+        let resp = Self::check(resp).await?;
+        let mime = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("application/octet-stream")
+            .to_string();
+        Ok((resp.bytes().await?.to_vec(), mime))
     }
 
     /// Answers a `tool_invoke` event.

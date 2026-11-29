@@ -21,3 +21,8 @@ description = "Bot token from @BotFather."
 type = "array"
 default = []
 description = "Telegram chat ids to serve. Empty means every chat; unknown users are still filtered by the engine."
+
+[settings.sticker_sets]
+type = "array"
+default = []
+description = "Sticker set names she picks stickers from, e.g. the part after t.me/addstickers/."

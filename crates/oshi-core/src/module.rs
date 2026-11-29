@@ -18,6 +18,20 @@ pub struct ModuleHello {
     /// Feature switches the module adds, with their default state.
     #[serde(default)]
     pub features: Vec<(String, bool)>,
+    /// What the platform can deliver besides text, see [`capability`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
+    /// Emoji of the stickers the module can send, when it has `stickers`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stickers: Vec<String>,
+}
+
+/// Values for [`ModuleHello::capabilities`].
+pub mod capability {
+    /// Outbound stickers chosen by emoji.
+    pub const STICKERS: &str = "stickers";
+    /// Outbound photos (`Attachment` with a `media_id`).
+    pub const PHOTOS: &str = "photos";
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

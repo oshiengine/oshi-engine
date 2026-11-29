@@ -6,9 +6,13 @@ use anyhow::{Context, bail};
 use serde::Deserialize;
 use serde_json::json;
 
+/// Bots can download files up to 20 MB.
+pub const MAX_DOWNLOAD: u64 = 20 << 20;
+
 pub struct Bot {
     http: reqwest::Client,
     base: String,
+    file_base: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -43,15 +47,39 @@ pub struct Chat {
     pub title: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct Sticker {
+    pub file_id: String,
     pub emoji: Option<String>,
+    pub set_name: Option<String>,
 }
 
-/// Only the presence of a photo matters for now; downloading it for
-/// image understanding is on the roadmap.
 #[derive(Debug, Deserialize)]
-pub struct PhotoSize {}
+pub struct StickerSet {
+    pub name: String,
+    #[serde(default)]
+    pub stickers: Vec<Sticker>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PhotoSize {
+    pub file_id: String,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    pub file_size: Option<u64>,
+}
+
+/// Voice notes, audio files, videos, video notes and documents share these fields.
+#[derive(Debug, Deserialize)]
+pub struct FileRef {
+    pub file_id: String,
+    pub file_size: Option<u64>,
+    pub mime_type: Option<String>,
+    pub file_name: Option<String>,
+    pub duration: Option<u32>,
+}
 
 #[derive(Debug, Deserialize)]
 pub struct Message {
@@ -63,6 +91,11 @@ pub struct Message {
     pub caption: Option<String>,
     pub photo: Option<Vec<PhotoSize>>,
     pub sticker: Option<Sticker>,
+    pub voice: Option<FileRef>,
+    pub audio: Option<FileRef>,
+    pub video: Option<FileRef>,
+    pub video_note: Option<FileRef>,
+    pub document: Option<FileRef>,
     pub reply_to_message: Option<Box<Message>>,
 }
 
@@ -70,6 +103,12 @@ pub struct Message {
 pub struct Update {
     pub update_id: i64,
     pub message: Option<Message>,
+}
+
+#[derive(Debug, Deserialize)]
+struct File {
+    file_path: Option<String>,
+    file_size: Option<u64>,
 }
 
 impl Bot {
@@ -84,7 +123,26 @@ impl Bot {
                 .build()
                 .context("http client")?,
             base: format!("https://api.telegram.org/bot{token}"),
+            file_base: format!("https://api.telegram.org/file/bot{token}"),
         })
+    }
+
+    async fn parse<T: for<'de> Deserialize<'de>>(
+        method: &str,
+        resp: reqwest::Response,
+    ) -> anyhow::Result<Result<T, Option<u64>>> {
+        let parsed: ApiResponse<T> = resp
+            .json()
+            .await
+            .with_context(|| format!("{method}: bad response"))?;
+        if parsed.ok {
+            return Ok(Ok(parsed.result.context("missing result")?));
+        }
+        // Rate limited: Telegram says how long to wait.
+        if let Some(wait) = parsed.parameters.and_then(|p| p.retry_after) {
+            return Ok(Err(Some(wait)));
+        }
+        bail!("{method}: {}", parsed.description.unwrap_or_default())
     }
 
     async fn call<T: for<'de> Deserialize<'de>>(
@@ -100,19 +158,12 @@ impl Bot {
                 .send()
                 .await
                 .with_context(|| format!("{method}: request failed"))?;
-            let parsed: ApiResponse<T> = resp
-                .json()
-                .await
-                .with_context(|| format!("{method}: bad response"))?;
-            if parsed.ok {
-                return parsed.result.context("missing result");
+            match Self::parse(method, resp).await? {
+                Ok(v) => return Ok(v),
+                Err(wait) => {
+                    tokio::time::sleep(Duration::from_secs(wait.unwrap_or(1).min(60))).await
+                }
             }
-            // Rate limited: Telegram says how long to wait.
-            if let Some(wait) = parsed.parameters.and_then(|p| p.retry_after) {
-                tokio::time::sleep(Duration::from_secs(wait.min(60))).await;
-                continue;
-            }
-            bail!("{method}: {}", parsed.description.unwrap_or_default());
         }
         bail!("{method}: rate limited too many times")
     }
@@ -137,8 +188,7 @@ impl Bot {
     ) -> anyhow::Result<Message> {
         let mut body = json!({ "chat_id": chat_id, "text": text });
         if let Some(r) = reply_to {
-            body["reply_parameters"] =
-                json!({ "message_id": r, "allow_sending_without_reply": true });
+            body["reply_parameters"] = reply(r);
         }
         self.call("sendMessage", body).await
     }
@@ -150,4 +200,94 @@ impl Bot {
         )
         .await
     }
+
+    pub async fn send_sticker(
+        &self,
+        chat_id: i64,
+        file_id: &str,
+        reply_to: Option<i64>,
+    ) -> anyhow::Result<Message> {
+        let mut body = json!({ "chat_id": chat_id, "sticker": file_id });
+        if let Some(r) = reply_to {
+            body["reply_parameters"] = reply(r);
+        }
+        self.call("sendSticker", body).await
+    }
+
+    pub async fn get_sticker_set(&self, name: &str) -> anyhow::Result<StickerSet> {
+        self.call("getStickerSet", json!({ "name": name })).await
+    }
+
+    /// Uploads a photo with an optional caption.
+    pub async fn send_photo(
+        &self,
+        chat_id: i64,
+        bytes: Vec<u8>,
+        mime: &str,
+        caption: Option<&str>,
+        reply_to: Option<i64>,
+    ) -> anyhow::Result<Message> {
+        let ext = match mime {
+            "image/png" => "png",
+            "image/webp" => "webp",
+            "image/gif" => "gif",
+            _ => "jpg",
+        };
+        for _ in 0..3 {
+            let part = reqwest::multipart::Part::bytes(bytes.clone())
+                .file_name(format!("photo.{ext}"))
+                .mime_str(mime)
+                .context("photo mime type")?;
+            let mut form = reqwest::multipart::Form::new()
+                .text("chat_id", chat_id.to_string())
+                .part("photo", part);
+            if let Some(c) = caption.filter(|c| !c.trim().is_empty()) {
+                form = form.text("caption", c.to_string());
+            }
+            if let Some(r) = reply_to {
+                form = form.text("reply_parameters", reply(r).to_string());
+            }
+            let resp = self
+                .http
+                .post(format!("{}/sendPhoto", self.base))
+                .multipart(form)
+                .send()
+                .await
+                .context("sendPhoto: request failed")?;
+            match Self::parse("sendPhoto", resp).await? {
+                Ok(v) => return Ok(v),
+                Err(wait) => {
+                    tokio::time::sleep(Duration::from_secs(wait.unwrap_or(1).min(60))).await
+                }
+            }
+        }
+        bail!("sendPhoto: rate limited too many times")
+    }
+
+    /// Downloads a file by id. Files over the bot limit are refused.
+    pub async fn download(&self, file_id: &str) -> anyhow::Result<Vec<u8>> {
+        let file: File = self.call("getFile", json!({ "file_id": file_id })).await?;
+        if file.file_size.is_some_and(|s| s > MAX_DOWNLOAD) {
+            bail!("file is larger than 20 MB");
+        }
+        let path = file.file_path.context("getFile: no file_path")?;
+        let resp = self
+            .http
+            .get(format!("{}/{path}", self.file_base))
+            .send()
+            .await
+            .context("file download failed")?;
+        if !resp.status().is_success() {
+            bail!("file download: {}", resp.status());
+        }
+        let bytes = resp.bytes().await.context("file download failed")?;
+        if bytes.len() as u64 > MAX_DOWNLOAD {
+            bail!("file is larger than 20 MB");
+        }
+        Ok(bytes.to_vec())
+    }
+}
+
+fn reply(message_id: i64) -> serde_json::Value {
+    json!({ "message_id": message_id, "allow_sending_without_reply": true })
 }

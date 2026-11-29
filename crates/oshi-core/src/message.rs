@@ -82,6 +82,9 @@ pub enum AttachmentKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attachment {
     pub kind: AttachmentKind,
+    /// File uploaded to the engine with `POST /v1/media`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -91,6 +94,29 @@ pub struct Attachment {
     /// Short text description, e.g. a caption or an image description.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+}
+
+impl Attachment {
+    pub fn new(kind: AttachmentKind) -> Self {
+        Self {
+            kind,
+            media_id: None,
+            url: None,
+            mime: None,
+            name: None,
+            description: None,
+        }
+    }
+}
+
+/// Media stored by the engine, as returned by `POST /v1/media`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaInfo {
+    pub id: String,
+    pub mime: String,
+    pub size: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// Sender as identified by the platform.
