@@ -1,0 +1,38 @@
+# LLM providers
+
+Every model call goes through `oshi-llm`. Nothing else in the engine speaks HTTP to a model.
+
+## Routes
+
+`LlmRouter::from_config` builds three handles from `[llm]`: `chat` (her voice), `background` (memory, appraisal, stance; falls back to `chat`) and an optional `embedding`. Routes that name the same provider share one client, so `max_concurrency` limits the whole engine. Anthropic and Google kinds are planned and fail with a config error today.
+
+## OpenAI-compatible client
+
+`OpenAiCompatible` works with llama.cpp, Ollama, vLLM, LM Studio, OpenRouter and OpenAI.
+
+- `POST /chat/completions` with and without streaming, `GET /models`, `POST /embeddings`.
+- Streaming parses SSE, hides `reasoning_content`, and assembles tool-call fragments by index. Dropping the stream cancels the request and frees the concurrency permit.
+- Retries (up to 2) on connect errors, 429 and 502/503/504, honouring `Retry-After` up to 10 s. Streams retry only before the first byte.
+- Errors: 401/403 unauthorized, 429/503 and connect failures unavailable, 504 and idle timeouts timeout, anything else backend. A context-length 400 is detected by `is_context_overflow`.
+- `api.openai.com` gets `max_completion_tokens` instead of `max_tokens`, and no sampling fields for o-series and gpt-5 models. A `null` in a profile's `extra` removes that key from the body.
+
+## Model profiles
+
+`assets/prompts/models/*.toml`: default, qwen, llama, mistral, gemma, deepseek, gpt, claude, gemini. The profile comes from `llm.chat.profile`, or the longest `matches` substring of the model name. Files in `<data>/prompts/models/` are merged into the built-in profile with the same id, so they only need the keys they change.
+
+| Key | Effect |
+|---|---|
+| `system_prompt` | prepended to the system message; fixes habits of that family |
+| `system_role = false` | system text is folded into the first user message (Gemma) |
+| `alternate_roles = true` | consecutive same-role messages are merged, speakers prefixed |
+| `native_tools = false` | tools are described in text and calls parsed from `<tool_call>` markup; a `[Result of` stop sequence keeps the model from inventing results |
+| `json_mode` | `response_format: json_object` for background calls |
+| `strip_thinking`, `thinking_tags` | reasoning blocks are removed from replies and streams |
+| `thinking_prefilled = true` | the template opens `<think>` itself (DeepSeek R1); text is held until `</think>` |
+| `context_window`, `max_output_tokens`, `temperature`, `top_p`, `stop`, `extra` | request defaults; route keys override them |
+
+## ModelHandle
+
+- `stream` and `complete` apply the profile, then post-process: thinking removed, tool-call markup pulled out of text when the server returned none.
+- `complete_json` is for background work: it skips the chat-style profile prompt, caps temperature at 0.5, parses leniently with `extract_json`, and retries once with a "valid JSON only" nudge (and without json_mode if the server rejects it).
+- `EmbeddingHandle` batches by 32. Vectors longer than `dimensions` are cut and renormalised; shorter ones are a config error.

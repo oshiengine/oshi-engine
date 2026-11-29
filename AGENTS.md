@@ -1,0 +1,79 @@
+# AGENTS.md
+
+Notes for coding agents working on this repository. Read this file first, then the relevant page in `docs/`.
+
+## What this is
+
+Oshi Engine is a self-hosted backend that runs one LLM character as if she were a person: she has a daily schedule, moods, opinions she sticks to, and one shared memory across every app she is reachable on. The engine is a Rust workspace. Platforms (Telegram, web chat, novel mode, ...) are separate module processes that talk to the engine over its HTTP and WebSocket API. The settings UI in `frontend/` is optional; everything can be done with the `oshi` CLI.
+
+## Layout
+
+```
+crates/
+  oshi-core        shared types, config, ids, events, paths, prompt templates
+  oshi-store       SQLite (users, chats, messages, memories, keys, settings)
+  oshi-auth        API keys, access levels, scopes
+  oshi-i18n        Fluent strings from locales/
+  oshi-llm         provider traits, OpenAI-compatible client, model profiles
+  oshi-memory      short memory file, vector long memory, user profiles, sanitizer, topic tracker
+  oshi-emotion     emotion dynamics, appraisal, relationship updates
+  oshi-life        simulated day, presence, reply delays, initiative
+  oshi-stance      stance ledger (anti-agreeableness)
+  oshi-watcher     guardrails: loops, artifacts, tool call fixing, duplicate calls, compaction spam
+  oshi-modules     module manifests, store registry, installer, supervisor
+  oshi-update      engine self-update, backups, rollback
+  oshi-runtime     the engine: scheduler, turns, prompt assembly, background jobs, life tick
+  oshi-api         axum REST + WebSocket API
+  oshi-module-sdk  client library for module authors
+  oshi-cli         the `oshi` binary
+modules/telegram   first platform module
+assets/prompts     engine prompt templates and model profiles (embedded at build time)
+locales/en         Fluent files for CLI, engine and UI strings
+frontend/          settings UI (Vite + TypeScript)
+docs/              documentation for agents and contributors
+```
+
+## Rules
+
+- Tests and harnesses live outside the repository, in `../oshi-engine-harness` (a separate Cargo workspace with path dependencies on these crates). Do not add `#[cfg(test)]` modules or `tests/` directories here.
+- Every user-facing string goes through `oshi-i18n` and `locales/`. Prompts for the model are not localized; they live in `assets/prompts/`.
+- Nothing produced by the engine may reach memory. Engine text is stored with `Origin::Engine` or `Role::System`, and memory writers only see messages where `StoredMessage::is_memorable()` is true. Model output passes through `oshi_memory::sanitize` before it is stored. Keep both layers when changing memory code.
+- Time-dependent algorithms take `now` as a parameter and never call `Utc::now()` themselves. The engine reads time through `oshi_core::time::Clock`.
+- The life simulation must stay deterministic for a given seed and date. Use `oshi_core::rng::SplitMix64`, not `rand`.
+- Integrations use the real service API (the real Telegram Bot API, a real OpenAI-compatible server). No mock implementations in the repo.
+- `unsafe` is forbidden in the workspace.
+- Keep code comments short and plain.
+- Do not add AI co-author trailers to commits.
+
+## Commands
+
+```
+cargo build --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all
+cd ../oshi-engine-harness && cargo test          # tests
+cargo run -p oshi-cli -- init --home /tmp/oshi    # throwaway instance
+cargo run -p oshi-cli -- serve --home /tmp/oshi
+```
+
+`oshi init` creates the owner user and an owner API key in `<home>/cli.key`. Test logins for the settings UI are `admin` / `admin` when the UI login module is used.
+
+## Where to look
+
+| Task | Start in |
+|---|---|
+| How a reply is produced | `docs/architecture.md`, `crates/oshi-runtime/src/turn.rs` |
+| Prompt text and order | `docs/prompts.md`, `assets/prompts/`, `crates/oshi-runtime/src/prompt.rs` |
+| Providers and model profiles | `docs/llm.md`, `crates/oshi-llm` |
+| Tests and live runs | `docs/testing.md`, `../oshi-engine-harness` |
+| Memory | `docs/memory.md`, `crates/oshi-memory` |
+| Schedule, presence, spontaneous messages | `docs/life.md`, `crates/oshi-life` |
+| Opinions and pushback | `docs/stance.md`, `crates/oshi-stance` |
+| Guardrails | `docs/watcher.md`, `crates/oshi-watcher` |
+| Writing a module | `docs/modules.md`, `crates/oshi-module-sdk`, `modules/telegram` |
+| API routes and events | `docs/api.md`, `crates/oshi-api/src/routes` |
+| Updates and backups | `docs/updates.md` |
+| Config keys | `docs/configuration.md`, `crates/oshi-core/src/config.rs` |
+| UI conventions | `docs/frontend.md` |
+
+Planned work is in `ROADMAP.md`. Public documentation goes to the GitHub wiki, not to `docs/`.

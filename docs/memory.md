@@ -1,0 +1,58 @@
+# Memory
+
+Every platform shares one memory. There are three stores and one working context.
+
+## Short memory
+
+`memory/short.md`, at most `memory.short_memory_max_chars` characters. She reads it on every turn ("Your recent days" in the prompt). It holds what is going on in her life right now across everyone: recent events with dates, open threads, her state of mind, the people she talked to.
+
+The background worker rewrites it after each consolidation (`maintain::rewrite_short_memory`, prompt `short_memory.md`). Writes go through `ShortMemory::write`, which sanitizes the text and asks the watcher (`memory_guard::check_rewrite`) to reject broken rewrites: empty, far too long, shrunk to under 35% of the old note, looping, garbage. The previous version is kept as `short.md.prev`. Owner edits use `write_manual`, which skips the shrink check.
+
+## Long memory
+
+Rows in the `memories` table with an embedding (`oshi_memory::LongMemory`). Each row stores:
+
+- `kind`: episode, fact, preference, event, summary, reflection
+- `content`: one sentence from her point of view
+- `created_at`: when it happened (an extracted date, or the time of the conversation)
+- `emotion`: her full `EmotionState` at that moment, taken from `emotion_log`
+- `importance`, `tags`, platform, chat, recall counters
+
+Recall is brute-force cosine over an in-process index rebuilt from SQLite at start. Scores blend similarity with importance. Without an embedding model, recall falls back to word overlap. Memories stored while the embedder was down are embedded later (`Backfill` job). A new memory with similarity ≥ 0.95 to an existing one is dropped as a duplicate.
+
+Recall happens two ways: automatically before each reply when `memory.auto_recall` is on (top `recall_top_k` above `recall_min_score`), and through the `recall_memory` tool when she tries to remember something. Recalled memories are shown with their date, time and how she felt.
+
+## User profiles
+
+`memory/users/<user id>.md`: her notes about one person. Updated on every consolidation with the `user_profile.md` prompt, guarded like the short memory.
+
+## Working context and compaction
+
+A chat session (`oshi-runtime/src/session.rs`) starts when she opens a chat after a pause and ends after `memory.session_idle_minutes` of silence. On activation she reads the unread messages plus at least the last `fresh_context_messages` (3).
+
+While the session is open, every message stays in context. Compaction replaces the older part with a short first-person summary and keeps the last `keep_after_compaction` messages verbatim. It is triggered by:
+
+- topic drift: `TopicTracker` compares the average embedding of the last `topic_window` user messages with the centroid of the earlier ones; below `topic_shift_threshold` the topic has changed;
+- the `topic_changed` tool, when she notices it herself;
+- the context window filling up (`context_budget_ratio`).
+
+The watcher limits compactions per chat (`min_compaction_interval_secs`, `max_compactions_per_hour`). Each compaction also consolidates memory in the background.
+
+## Consolidation
+
+`background::consolidate_range` takes the memorable messages since the last consolidation and:
+
+1. extracts memories (`memory_extract.md`), checks the batch for floods of near-duplicates, stores each item with the emotion she had at that time;
+2. updates the user profile;
+3. rewrites the short memory with a summary and the new items.
+
+It runs every 20 messages, after a compaction, and when a session ends. If a user turned the `memory` feature off, only the short memory gets a summary line; nothing about them goes to long memory or a profile.
+
+## Keeping system text out
+
+Two layers, both required:
+
+1. Structural. Engine text (watcher notes, goodbye cues, tool output, system prompts) is never stored as a chat message, or is stored with `Origin::Engine` / `Role::System`. Transcripts for memory prompts are built only from `StoredMessage::is_memorable()` messages.
+2. Content. `oshi_memory::sanitize` strips thinking blocks, tool-call markup, chat-template tokens, lines like `[System ...]` or `System note:`, and redacts API keys and bot tokens. A memory item that mentions engine terms ("system prompt", "tool call", "stance ledger", ...) is rejected; in documents those lines are dropped.
+
+The memory prompts also tell the model never to record anything technical.
