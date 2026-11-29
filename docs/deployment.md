@@ -1,0 +1,99 @@
+# Deployment
+
+Status: design. The Docker image and the compose files are not built yet, see `ROADMAP.md`. Bare-metal use with `oshi init` and `oshi serve` works today.
+
+## Docker image
+
+One image, `ghcr.io/oshiengine/oshi-engine:<tag>`, for every variant. Tags: `stable`, `beta`, and exact versions like `0.4.2`.
+
+- Entrypoint `oshi serve` (the launcher), data in the `/data` volume (`OSHI_HOME=/data`), API and UI on port 7420 (`OSHI_BIND=0.0.0.0:7420`).
+- The image carries a local store under `/opt/oshi/store` (an `index.json` plus module tarballs for `webchat`, `novel`, `settings` and the other first-party modules). On first start, the modules named in `OSHI_INSTALL_MODULES` are installed from it into `/data/modules`, so a fresh deployment works offline. Later updates come from the online store.
+- First start initializes `/data` the same way `oshi init` does, using the values in the env file. The settings UI then shows a one-time setup screen to create the owner login.
+
+## Compose files
+
+Three files at the repository root. Dokploy deploys `docker-compose.yml` unless another compose path is set.
+
+| File | Services and modules |
+|---|---|
+| `docker-compose.yml` (default) | `engine` with `webchat`, `novel` and `settings` installed |
+| `docker-compose-lite.yml` | `engine` only. Manage it with the `oshi` CLI inside the container or through the API |
+| `docker-compose-full.yml` | `engine` with every first-party module, plus the sidecar services some modules need (for example a headless browser for internet access) |
+
+The three files use the same image and differ in `OSHI_INSTALL_MODULES` and the sidecars. The default file looks like this:
+
+```yaml
+services:
+  engine:
+    image: ghcr.io/oshiengine/oshi-engine:stable
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - OSHI_INSTALL_MODULES=${OSHI_INSTALL_MODULES:-webchat,novel,settings}
+    ports:
+      - 7420
+    volumes:
+      - oshi-data:/data
+
+volumes:
+  oshi-data: {}
+```
+
+The LLM server is not part of any compose file. Point `OSHI_LLM__PROVIDERS__LOCAL__BASE_URL` at an existing server, or add an Ollama or llama.cpp service to the stack yourself.
+
+## Dokploy
+
+1. Create a Compose service from the `oshiengine/oshi-engine` repository. Keep the compose path `./docker-compose.yml`, or pick the lite or full file.
+2. In the Environment tab, paste `.env.example` and fill in what you need. Dokploy writes it to `.env` next to the compose file, and `env_file` passes it to the container.
+3. In the Domains tab, add the main domain to the `engine` service on port 7420. To serve the chat, novel or settings UI on its own domain, add that domain to the same service and set the matching `OSHI_*_URL` variable (see [UI domains](#ui-domains)).
+4. Deploy. Data lives in the named volume `oshi-data`, which Dokploy's volume backups can include.
+
+Do not bind-mount absolute host paths. Dokploy cleans them up on redeploy; use the named volume, or `../files/...` for files you want to edit on the host.
+
+## Env file
+
+`.env.example` lists every setting the engine has. Most lines are commented out, because the normal place to change settings is the settings UI.
+
+```sh
+# Public address of this instance.
+OSHI_PUBLIC_URL=https://oshi.example.com
+
+# Optional separate domains for parts of the UI.
+# OSHI_CHAT_URL=https://chat.example.com
+# OSHI_NOVEL_URL=https://world.example.com
+# OSHI_SETTINGS_URL=https://admin.example.com
+
+# Everything below can be set in the settings UI instead. A value set here
+# wins over the UI and shows as locked there.
+# OSHI_LLM__PROVIDERS__LOCAL__BASE_URL=http://ollama:11434/v1
+# OSHI_LLM__PROVIDERS__LOCAL__API_KEY=
+# OSHI_LLM__CHAT__MODEL=qwen3-14b
+# OSHI_LLM__EMBEDDING__MODEL=nomic-embed-text
+# OSHI_CHARACTER__NAME=Oshi
+# OSHI_CHARACTER__TIMEZONE=Europe/Rome
+# OSHI_UPDATES__AUTO=false
+# OSHI_MODULES__AUTO_UPDATE=true
+# ...
+```
+
+Naming rules and precedence are in `configuration.md`. Changing the env file is one of the two cases that need a restart; in Dokploy, saving the Environment tab and redeploying does it.
+
+## UI domains
+
+The whole UI runs on one domain by default:
+
+```
+https://oshi.example.com/            chat
+https://oshi.example.com/novel       novel mode
+https://oshi.example.com/settings    settings
+https://oshi.example.com/v1/...      API
+```
+
+Chat, novel and settings can each move to their own domain or subdomain. When `OSHI_CHAT_URL` (or `OSHI_NOVEL_URL`, `OSHI_SETTINGS_URL`) is set, requests whose host matches that URL serve only that part, at the root of the domain. The engine allows CORS between all configured domains on its own; the API stays reachable from every one of them. All domains point at the same `engine` service and port, so in Dokploy each is just another domain entry.
+
+## Updates in Docker
+
+Modules update inside the volume, the same way as on bare metal.
+
+For the core, the launcher runs whichever binary is newer: the one in the image (`/usr/local/bin/oshi`) or the one the updater wrote to `/data/bin/oshi`. That keeps self-update, backup and rollback working without access to the Docker socket. Pulling a newer image (a Dokploy redeploy) also updates the core; the launcher then removes the older binary from the volume. Both paths take the same pre-update backup, run the same health check and roll back the same way (see `updates.md`).

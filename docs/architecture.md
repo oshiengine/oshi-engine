@@ -22,12 +22,21 @@
 
 Modules are separate processes. The supervisor gives each one `OSHI_API_URL`, a fresh module-level `OSHI_API_KEY`, `OSHI_MODULE_ID` and a data directory. A module calls `POST /v1/modules/hello`, opens `GET /v1/events` (WebSocket), forwards platform messages to `POST /v1/messages` and delivers `message_outbound` events.
 
+The same HTTP server serves the web UI on one domain: chat at `/`, novel mode at `/novel`, settings at `/settings`, the API at `/v1`. Each of the three parts can also run on its own domain (`frontend.md`). The UI is optional; the lite deployment runs without it.
+
+The engine restarts in two cases only: the env file changed, or the software was updated. Settings changed in the UI apply live (`configuration.md`).
+
+## Deployment
+
+On bare metal, `oshi init` and `oshi serve`. For self-hosting, a Docker image and three compose files made for Dokploy: `docker-compose.yml` (engine with web chat, novel and settings), `docker-compose-lite.yml` (engine only) and `docker-compose-full.yml` (every module). See `deployment.md`. Status: design, not built yet.
+
 ## Data directory
 
 Everything an instance owns lives under one directory (`$OSHI_HOME`, default `~/.local/share/oshi`), see `oshi_core::paths::DataPaths`:
 
 ```
-oshi.toml                 config
+.env                      env file on bare metal (OSHI_ENV_FILE); in Docker the container environment
+oshi.toml                 settings saved by the UI, the API and the CLI
 oshi.db                   SQLite: users, identities, chats, messages, memories, keys, settings, incidents
 cli.key                   owner key for the local CLI (0600)
 character/personality.md  personality prompt, written by the owner
@@ -41,6 +50,8 @@ modules/<id>/             installed versions, state.json, settings.json, data/
 backups/                  pre-update backups
 logs/                     engine and module logs
 run/                      update marker, staged binaries
+ui/                       built settings UI (today; served at /ui)
+bin/oshi                  Docker only: core binary written by the updater
 ```
 
 ## One reply, step by step
