@@ -1,0 +1,111 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/oshi-core",
+    "crates/oshi-i18n",
+    "crates/oshi-store",
+    "crates/oshi-auth",
+    "crates/oshi-llm",
+    "crates/oshi-memory",
+    "crates/oshi-emotion",
+    "crates/oshi-life",
+    "crates/oshi-stance",
+    "crates/oshi-watcher",
+    "crates/oshi-modules",
+    "crates/oshi-update",
+    "crates/oshi-runtime",
+    "crates/oshi-api",
+    "crates/oshi-module-sdk",
+    "crates/oshi-cli",
+    "modules/telegram",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-3.0-only"
+repository = "https://github.com/oshiengine/oshi-engine"
+authors = ["Oshi Engine contributors"]
+
+[workspace.dependencies]
+# internal crates
+oshi-core = { path = "crates/oshi-core" }
+oshi-i18n = { path = "crates/oshi-i18n" }
+oshi-store = { path = "crates/oshi-store" }
+oshi-auth = { path = "crates/oshi-auth" }
+oshi-llm = { path = "crates/oshi-llm" }
+oshi-memory = { path = "crates/oshi-memory" }
+oshi-emotion = { path = "crates/oshi-emotion" }
+oshi-life = { path = "crates/oshi-life" }
+oshi-stance = { path = "crates/oshi-stance" }
+oshi-watcher = { path = "crates/oshi-watcher" }
+oshi-modules = { path = "crates/oshi-modules" }
+oshi-update = { path = "crates/oshi-update" }
+oshi-runtime = { path = "crates/oshi-runtime" }
+oshi-api = { path = "crates/oshi-api" }
+oshi-module-sdk = { path = "crates/oshi-module-sdk" }
+
+# async and runtime
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "process", "signal", "io-util", "net"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+futures = "0.3"
+async-trait = "0.1"
+
+# web
+axum = { version = "0.8", features = ["ws", "macros"] }
+tower = "0.5"
+tower-http = { version = "0.7", features = ["cors", "trace", "fs"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "json", "stream", "query", "charset"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+eventsource-stream = "0.2"
+
+# data
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1.2"
+toml_edit = "0.25"
+rusqlite = { version = "0.43", features = ["bundled"] }
+uuid = { version = "1.29", features = ["v7", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = { version = "0.10", features = ["serde"] }
+semver = { version = "1", features = ["serde"] }
+
+# crypto, encoding, archives
+sha2 = "0.11"
+hex = "0.4"
+base64 = "0.23"
+getrandom = "0.4"
+flate2 = "1.1"
+tar = "0.4"
+
+# text
+fluent-bundle = "0.16"
+unic-langid = { version = "0.9", features = ["macros"] }
+strsim = "0.11"
+regex = "1.13"
+
+# cli and diagnostics
+clap = { version = "4.6", features = ["derive", "env"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tracing-appender = "0.2"
+thiserror = "2"
+anyhow = "1"
+directories = "6"
+self-replace = "1.5"
+humantime = "2.4"
+tempfile = "3.27"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+opt-level = 3
