@@ -1,0 +1,32 @@
+# Terminal (oshi) strings.
+
+cli-about = Oshi Engine: a self-hosted runtime for a persistent AI character.
+cli-init-done = Created a new instance in { $path }
+cli-init-exists = An instance already exists in { $path }. Use --force to overwrite the config.
+cli-init-owner-key = Owner API key (saved to { $path }):
+cli-init-next = Next: edit { $personality }, then run `oshi serve`.
+cli-serve-listening = Listening on { $addr }
+cli-serve-stopping = Shutting down
+cli-not-running = The engine is not running at { $url }. Start it with `oshi serve`.
+cli-no-key = No API key found. Run `oshi init` or pass --key.
+cli-key-created = Key created. Copy it now, it will not be shown again:
+cli-key-revoked = Key revoked.
+cli-user-added = Added user { $name } ({ $id })
+cli-user-removed = User removed.
+cli-user-linked = Linked { $platform } account { $external } to { $name }
+cli-feature-set = { $feature } is now { $state } for { $name }
+cli-module-installed = Installed { $id } { $version }
+cli-module-removed = Removed { $id }
+cli-module-enabled = Enabled { $id }
+cli-module-disabled = Disabled { $id }
+cli-update-none = Already on the latest version ({ $version }).
+cli-update-available = Version { $version } is available (current { $current }).
+cli-update-applied = Updated to { $version }. The engine restarts on its own.
+cli-update-rolled-back = Restored version { $version } from backup.
+cli-chat-hint = Type a message and press Enter. /quit to leave.
+cli-chat-offline = She is offline right now ({ $activity }). Your message will wait.
+cli-doctor-ok = ok
+cli-doctor-fail = failed
+cli-state-on = on
+cli-state-off = off
+cli-state-default = default
