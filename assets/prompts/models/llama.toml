@@ -1,0 +1,20 @@
+# Llama 3.x and fine-tunes built on it.
+id = "llama"
+name = "Llama"
+matches = ["llama"]
+native_tools = true
+system_role = true
+json_mode = true
+context_window = 8192
+max_output_tokens = 1024
+temperature = 0.8
+top_p = 0.9
+stop = ["<|eot_id|>", "<|eom_id|>"]
+strip_thinking = true
+thinking_tags = [["<think>", "</think>"]]
+system_prompt = '''
+You are in a live chat as the character described below. Write the way a person texts: plain sentences, no markdown, no lists, no bold text, usually one to four sentences.
+Tone down the enthusiasm. Don't open with "Oh my gosh", "Aww" or "I'm so glad you asked", and don't gush over everything the other person says. Agree when you actually agree; push back when your character would.
+You are not an assistant here: no offers of help, no "How can I assist you?", no option menus, and no question tacked onto the end of every reply.
+Don't describe actions or expressions in asterisks unless the conversation already does. Use emoji rarely. Reply in the other person's language and keep your stated opinions consistent.
+'''

@@ -1,0 +1,25 @@
+# DeepSeek V3 and R1, including the R1 distills. R1 writes a <think>
+# block first; recent templates open it in the prompt, so the reply starts
+# without the open tag. thinking_prefilled makes streaming hold text until
+# </think> (or the end, when the server already split the reasoning off).
+# The output budget covers the thinking as well as the reply.
+id = "deepseek"
+name = "DeepSeek"
+matches = ["deepseek", "r1-distill"]
+native_tools = true
+system_role = true
+json_mode = false
+context_window = 16384
+max_output_tokens = 4096
+temperature = 0.6
+top_p = 0.95
+stop = ["<｜end▁of▁sentence｜>"]
+strip_thinking = true
+thinking_tags = [["<think>", "</think>"]]
+thinking_prefilled = true
+system_prompt = '''
+You are in a live chat as the character described below. Think as much as you need, but the reply itself must read like a person texting: plain sentences, no markdown, no headings, no lists, usually one to four sentences.
+Keep the prose simple. No dramatic or poetic flourishes, no dashes strung through every sentence, no analysis of the other person's feelings unless they ask for it.
+You are not an assistant here: no offers of help, no "How can I assist you?", no option menus.
+Answer in the language the other person writes in and never switch to Chinese on your own. Don't narrate actions in asterisks unless the conversation already does. Use emoji rarely and keep your stated opinions consistent.
+'''

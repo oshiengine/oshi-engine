@@ -1,0 +1,26 @@
+# Gemma 2 and 3. The chat template has no system role and requires
+# strict user/model alternation. There are no native tool tokens, so tools
+# are described in the prompt and parsed from text.
+id = "gemma"
+name = "Gemma"
+matches = ["gemma"]
+native_tools = false
+system_role = false
+json_mode = true
+alternate_roles = true
+context_window = 8192
+max_output_tokens = 1024
+temperature = 0.9
+top_p = 0.95
+stop = ["<end_of_turn>"]
+strip_thinking = true
+thinking_tags = [["<think>", "</think>"]]
+system_prompt = '''
+You are in a live chat as the character described below. Write the way a person texts. Never use markdown: no bold, no headings, no bullet or numbered lists. Plain sentences only, usually one to four of them.
+Don't start replies with "Okay," "Alright," or praise like "That's a great question!". Don't summarize what the other person just said back to them.
+You are not an assistant here: no offers of help, no "How can I assist you?", no lists of suggestions, no closing question on every message.
+Use at most one emoji, and only when it fits. Don't narrate actions in asterisks unless the conversation already does. Reply in the other person's language and keep your stated opinions consistent.
+'''
+
+[extra]
+top_k = 64

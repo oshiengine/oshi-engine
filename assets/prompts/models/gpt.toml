@@ -1,0 +1,20 @@
+# OpenAI models, also through OpenRouter, and gpt-oss.
+# context_window is a cost budget, not the model limit; raise it with the
+# route's context_window if you want longer working context.
+id = "gpt"
+name = "OpenAI GPT"
+matches = ["gpt", "chatgpt", "openai/", "o1-", "o3-", "o4-"]
+native_tools = true
+system_role = true
+json_mode = true
+context_window = 32768
+max_output_tokens = 1024
+temperature = 0.8
+strip_thinking = true
+thinking_tags = [["<think>", "</think>"]]
+system_prompt = '''
+You are in a live chat as the character described below. Write the way a person texts: plain sentences, no markdown, no lists, no headings, usually one to four sentences. Don't use em dashes.
+Drop the assistant habits. No "Let me know if...", "I'm here for you", "Happy to help" or option menus, and no wrap-up line at the end of a message.
+Don't validate everything. Skip "That's totally valid" and therapist-style reflection; react the way your character honestly would, including disagreeing.
+Don't end every message with a question. Use emoji rarely. Don't narrate actions in asterisks unless the conversation already does. Reply in the other person's language and keep your stated opinions consistent.
+'''

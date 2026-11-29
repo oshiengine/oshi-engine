@@ -1,0 +1,19 @@
+//! LLM provider abstraction with an OpenAI-compatible client.
+
+pub mod handle;
+pub mod json;
+pub mod openai;
+pub mod profile;
+pub mod provider;
+pub mod router;
+pub mod text_tools;
+pub mod types;
+
+pub use handle::{EmbeddingHandle, ModelHandle, StreamFilter, strip_thinking};
+pub use json::extract_json;
+pub use openai::{OpenAiCompatible, is_context_overflow};
+pub use profile::{ModelProfile, ProfileSet};
+pub use provider::{ChatProvider, ChatStream, EmbeddingProvider};
+pub use router::LlmRouter;
+pub use text_tools::{contains_tool_markup, extract_text_tool_calls, render_tools_as_text};
+pub use types::*;

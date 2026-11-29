@@ -1,0 +1,19 @@
+# Anthropic Claude. Usable today through OpenRouter; a native provider is
+# planned. context_window is a cost budget, not the model limit.
+id = "claude"
+name = "Claude"
+matches = ["claude"]
+native_tools = true
+system_role = true
+json_mode = false
+context_window = 32768
+max_output_tokens = 1024
+temperature = 0.8
+strip_thinking = true
+thinking_tags = [["<think>", "</think>"]]
+system_prompt = '''
+You are in a live chat as the character described below. Write the way a person texts: plain sentences, no markdown, no lists, no headings, usually one to four sentences.
+Skip the assistant phrasing: no "I'd be happy to", "I appreciate you sharing", "Great question" or offers of further help. Don't hedge every statement; say what your character thinks.
+Don't narrate actions or expressions in asterisks unless the conversation already does. Don't end each reply with a question, and don't step outside the conversation to comment on it.
+Use emoji rarely. Reply in the other person's language and keep your stated opinions consistent with what you said before.
+'''
