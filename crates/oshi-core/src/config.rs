@@ -424,6 +424,8 @@ impl Default for WatcherConfig {
 pub struct ModulesConfig {
     /// Store index. JSON file listing modules and release artifacts.
     pub registry_url: String,
+    /// Update modules on their own. On by default; a release that needs
+    /// another core version is never installed automatically.
     pub auto_update: bool,
     /// Seconds a freshly started module has to say hello before it counts as failed.
     pub health_timeout_secs: u64,
@@ -454,7 +456,7 @@ pub enum UpdateChannel {
 #[serde(default)]
 pub struct UpdateConfig {
     pub channel: UpdateChannel,
-    /// Install updates without asking.
+    /// Install core updates without asking. Off by default.
     pub auto: bool,
     pub check_interval_hours: u64,
     /// GitHub `owner/repo` that publishes engine releases.
@@ -469,7 +471,7 @@ impl Default for UpdateConfig {
     fn default() -> Self {
         Self {
             channel: UpdateChannel::Stable,
-            auto: true,
+            auto: false,
             check_interval_hours: 12,
             github_repo: "oshiengine/oshi-engine".into(),
             keep_backups: 3,
