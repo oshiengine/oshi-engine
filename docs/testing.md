@@ -6,8 +6,8 @@ Tests live outside this repository in `../oshi-engine-harness`, a separate Cargo
 |---|---|
 | `algorithms` | oshi-emotion, oshi-life, oshi-stance |
 | `llm` | oshi-llm, oshi-watcher; a local axum server speaking the OpenAI wire format |
-| `system` | oshi-modules, oshi-update; local registry and GitHub-shaped release servers, real `/bin/sh` modules |
-| `engine` | oshi-store, oshi-auth, oshi-i18n, oshi-memory, and live turns through oshi-runtime |
+| `system` | oshi-modules, oshi-update and the update routes of oshi-api; local registry and GitHub-shaped release servers, real `/bin/sh` modules |
+| `engine` | oshi-store, oshi-auth, oshi-i18n, oshi-memory, env and config layering, live settings and CORS through oshi-runtime and oshi-api, `.env.example` coverage, and live turns |
 
 ```
 cd ../oshi-engine-harness

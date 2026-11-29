@@ -56,8 +56,14 @@ impl fmt::Debug for OpenAiCompatible {
 }
 
 impl OpenAiCompatible {
-    /// Builds a client from one `llm.providers.<name>` entry.
+    /// Builds a client from one `llm.providers.<name>` entry. `api_key_env`
+    /// is looked up in the process environment.
     pub fn new(name: &str, cfg: &ProviderConfig) -> Result<Self> {
+        Self::with_api_key(name, cfg, cfg.resolve_api_key())
+    }
+
+    /// Builds a client with a key that was already resolved.
+    pub fn with_api_key(name: &str, cfg: &ProviderConfig, api_key: Option<String>) -> Result<Self> {
         if cfg.kind != ProviderKind::OpenaiCompatible {
             return Err(Error::config(format!(
                 "llm.providers.{name}: kind `{}` is not openai-compatible",
@@ -99,7 +105,7 @@ impl OpenAiCompatible {
             name: name.to_string(),
             base_url,
             client,
-            api_key: cfg.resolve_api_key(),
+            api_key,
             headers,
             timeout,
             limit: Arc::new(Semaphore::new(cfg.max_concurrency.max(1))),

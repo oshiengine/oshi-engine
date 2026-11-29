@@ -2,6 +2,7 @@
 //! update marker.
 
 use std::path::{Path, PathBuf};
+use std::sync::RwLock;
 use std::time::Duration;
 
 use oshi_core::config::{UpdateChannel, UpdateConfig};
@@ -19,7 +20,7 @@ use crate::release::{self, GhRelease, ReleaseInfo, asset_name};
 const MAX_ARCHIVE_BYTES: u64 = 512 << 20;
 
 pub struct Updater {
-    cfg: UpdateConfig,
+    cfg: RwLock<UpdateConfig>,
     paths: DataPaths,
     current: Version,
     api_base: String,
@@ -45,7 +46,7 @@ impl Updater {
     pub fn new(cfg: UpdateConfig, paths: DataPaths, current: Version) -> Self {
         let client = http_client(&current);
         Self {
-            cfg,
+            cfg: RwLock::new(cfg),
             paths,
             current,
             api_base: "https://api.github.com".into(),
@@ -71,6 +72,17 @@ impl Updater {
         &self.current
     }
 
+    pub fn config(&self) -> UpdateConfig {
+        self.cfg.read().map(|c| c.clone()).unwrap_or_default()
+    }
+
+    /// Applies saved `updates` settings; the next check uses them.
+    pub fn set_config(&self, cfg: UpdateConfig) {
+        if let Ok(mut c) = self.cfg.write() {
+            *c = cfg;
+        }
+    }
+
     pub fn paths(&self) -> &DataPaths {
         &self.paths
     }
@@ -78,7 +90,8 @@ impl Updater {
     /// Newest installable release above the running version, if any.
     /// Drafts are skipped; prereleases only on the beta channel.
     pub async fn check(&self) -> Result<Option<ReleaseInfo>> {
-        let repo = self.cfg.github_repo.trim();
+        let cfg = self.config();
+        let repo = cfg.github_repo.trim();
         let valid = repo.split('/').count() == 2
             && repo.split('/').all(|p| {
                 !p.is_empty()
@@ -109,7 +122,7 @@ impl Updater {
             .map_err(|e| Error::unavailable(format!("GET {url}: {e}")))?;
         let releases: Vec<GhRelease> = serde_json::from_slice(&body)
             .map_err(|e| Error::backend(format!("release list: {e}")))?;
-        let allow_pre = self.cfg.channel == UpdateChannel::Beta;
+        let allow_pre = cfg.channel == UpdateChannel::Beta;
         Ok(release::pick(releases, &self.current, allow_pre))
     }
 

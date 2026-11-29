@@ -20,6 +20,8 @@ Rows in the `memories` table with an embedding (`oshi_memory::LongMemory`). Each
 
 Recall is brute-force cosine over an in-process index rebuilt from SQLite at start. Scores blend similarity with importance. Without an embedding model, recall falls back to word overlap. Memories stored while the embedder was down are embedded later (`Backfill` job). A new memory with similarity ≥ 0.95 to an existing one is dropped as a duplicate.
 
+`embedding_model` holds the vector space of each row: the model name, plus `@<dimensions>` when vectors are cut. The index only holds rows of the current space. When `llm.embedding` changes in the settings, the engine swaps the embedder, rebuilds the index from the rows already in the new space and queues `Backfill`, which re-embeds the other rows 64 at a time until none are left. Until then those rows are missing from vector recall.
+
 Recall happens two ways: automatically before each reply when `memory.auto_recall` is on (top `recall_top_k` above `recall_min_score`), and through the `recall_memory` tool when she tries to remember something. Recalled memories are shown with their date, time and how she felt.
 
 ## User profiles

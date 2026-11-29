@@ -54,7 +54,8 @@ pub async fn list(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value
         .collect();
     let out: Vec<Value> = s
         .modules
-        .list()
+        .list_with_store()
+        .await
         .into_iter()
         .map(|m| {
             let id = m.installed.id.clone();
@@ -141,8 +142,15 @@ pub async fn update(
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
     auth.require(Scope::ModulesManage)?;
+    let was_held = s.modules.installed(&id)?.is_some_and(|m| m.held.is_some());
     let v = s.modules.update(&id).await?;
-    to_json(json!({ "updated_to": v }))
+    let now = s.modules.installed(&id)?;
+    let resumed = was_held && now.as_ref().is_some_and(|m| m.held.is_none() && m.enabled);
+    to_json(json!({
+        "updated_to": v,
+        "resumed": resumed,
+        "held": now.and_then(|m| m.held),
+    }))
 }
 
 pub async fn rollback(

@@ -92,16 +92,39 @@ pub async fn doctor(
     let ok = oshi_i18n::t("cli-doctor-ok");
     let fail = oshi_i18n::t("cli-doctor-fail");
     print!("config     ");
-    let cfg = match EngineConfig::load(&paths.config_file()) {
-        Ok(c) => {
+    let layers = match oshi_core::env::LayeredConfig::load(paths) {
+        Ok(l) => {
             println!("{ok}  {}", paths.config_file().display());
-            c
+            l
         }
         Err(e) => {
             println!("{fail}  {e}");
             return Ok(());
         }
     };
+    let file = layers
+        .env()
+        .vars()
+        .env_file()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| oshi_i18n::t("cli-doctor-env-no-file"));
+    println!(
+        "env        {ok}  {}",
+        oshi_i18n::ta(
+            "cli-doctor-env",
+            &[
+                ("count", &layers.locked().len().to_string()),
+                ("file", &file)
+            ]
+        )
+    );
+    for w in layers.env().warnings() {
+        println!(
+            "env        -  {}",
+            oshi_i18n::ta("cli-env-unknown", &[("var", &w.var)])
+        );
+    }
+    let cfg = layers.effective().clone();
     print!("database   ");
     match oshi_store::Db::open(&paths.database()) {
         Ok(db) => println!("{ok}  schema v{}", db.schema_version().unwrap_or(0)),
@@ -113,7 +136,7 @@ pub async fn doctor(
         _ => println!("{fail}  empty: {}", paths.personality().display()),
     }
     let profiles = oshi_llm::ProfileSet::load(Some(&paths.model_profiles_dir()))?;
-    match oshi_llm::LlmRouter::from_config(&cfg.llm, &profiles) {
+    match oshi_llm::LlmRouter::from_config_env(&cfg.llm, &profiles, layers.env().vars()) {
         Ok(router) => {
             println!(
                 "model      {} via {} (profile {})",
@@ -677,7 +700,10 @@ pub async fn module(api: &Api, c: ModuleCmd) -> anyhow::Result<()> {
         ModuleCmd::List => {
             let v: Value = api.get("/v1/modules").await?;
             for m in v["installed"].as_array().into_iter().flatten() {
-                let on = if m["module"]["installed"]["enabled"]
+                let held = s(m, "/module/installed/held/core");
+                let on = if !held.is_empty() {
+                    "held    "
+                } else if m["module"]["installed"]["enabled"]
                     .as_bool()
                     .unwrap_or(false)
                 {
@@ -690,10 +716,37 @@ pub async fn module(api: &Api, c: ModuleCmd) -> anyhow::Result<()> {
                 } else {
                     ""
                 };
+                let mut notes: Vec<String> = Vec::new();
+                if !held.is_empty() {
+                    notes.push(oshi_i18n::ta("cli-module-held", &[("core", &held)]));
+                }
+                let current = s(m, "/module/installed/current");
+                let newest = s(m, "/module/store/compatible");
+                let newer = match (
+                    semver::Version::parse(&newest),
+                    semver::Version::parse(&current),
+                ) {
+                    (Ok(n), Ok(c)) => n > c,
+                    _ => false,
+                };
+                if newer {
+                    notes.push(oshi_i18n::ta("cli-module-update", &[("version", &newest)]));
+                }
+                let later = s(m, "/module/store/needs_core/version");
+                if !later.is_empty() {
+                    notes.push(oshi_i18n::ta(
+                        "cli-module-needs-core",
+                        &[
+                            ("version", &later),
+                            ("core", &s(m, "/module/store/needs_core/core")),
+                        ],
+                    ));
+                }
                 println!(
-                    "{:<14} {:<9} {on} {live}",
+                    "{:<14} {:<9} {on} {live:<9}  {}",
                     s(m, "/module/installed/id"),
-                    s(m, "/module/installed/current")
+                    current,
+                    notes.join("; ")
                 );
             }
         }
@@ -773,14 +826,17 @@ pub async fn module(api: &Api, c: ModuleCmd) -> anyhow::Result<()> {
                     .post(&format!("/v1/modules/{i}/update"), &json!({}))
                     .await?;
                 let to = s(&v, "/updated_to");
-                println!(
-                    "{i}: {}",
-                    if to.is_empty() {
-                        "up to date".into()
-                    } else {
-                        to
-                    }
-                );
+                let held = s(&v, "/held/core");
+                let text = if v["resumed"].as_bool().unwrap_or(false) {
+                    oshi_i18n::ta("cli-module-resumed", &[("version", &to)])
+                } else if !held.is_empty() {
+                    oshi_i18n::ta("cli-module-held", &[("core", &held)])
+                } else if to.is_empty() {
+                    "up to date".into()
+                } else {
+                    to
+                };
+                println!("{i}: {text}");
             }
         }
         ModuleCmd::Rollback { id } => {
@@ -811,11 +867,57 @@ pub enum UpdateCmd {
     /// Is a newer version available?
     Check,
     /// Download, back up, install and restart
-    Apply,
+    Apply {
+        /// Do not ask before disabling modules that have no release for
+        /// the new version
+        #[arg(long, short)]
+        yes: bool,
+    },
     /// Backups kept by the updater
     Backups,
     /// Restore a backup by hand (stop the engine first)
     Restore { dir: PathBuf },
+}
+
+/// Prints the modules a core update would leave behind. False when none.
+fn print_left_behind(status: &Value, version: &str) -> bool {
+    let list = status["blocked_by"].as_array().cloned().unwrap_or_default();
+    if list.is_empty() {
+        return false;
+    }
+    println!(
+        "{}",
+        oshi_i18n::ta("cli-update-left-behind", &[("version", version)])
+    );
+    for m in &list {
+        let needs = s(m, "/needs");
+        let needs = if needs.is_empty() {
+            oshi_i18n::t("cli-update-needs-unknown")
+        } else {
+            oshi_i18n::ta("cli-update-needs", &[("range", &needs)])
+        };
+        let err = s(m, "/error");
+        let err = if err.is_empty() {
+            String::new()
+        } else {
+            format!("  ({err})")
+        };
+        println!(
+            "  {:<14} {:<9} {needs}{err}",
+            s(m, "/module"),
+            s(m, "/installed")
+        );
+    }
+    true
+}
+
+fn confirm(prompt: &str) -> anyhow::Result<bool> {
+    use std::io::Write;
+    print!("{prompt} ");
+    std::io::stdout().flush()?;
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    Ok(matches!(line.trim().to_lowercase().as_str(), "y" | "yes"))
 }
 
 pub async fn update(paths: &DataPaths, api: &Api, c: UpdateCmd) -> anyhow::Result<()> {
@@ -824,21 +926,65 @@ pub async fn update(paths: &DataPaths, api: &Api, c: UpdateCmd) -> anyhow::Resul
             let v: Value = api.get("/v1/updates").await?;
             let current = s(&v, "/current");
             match v.get("latest").filter(|l| !l.is_null()) {
-                Some(l) => println!(
-                    "{}",
-                    oshi_i18n::ta(
-                        "cli-update-available",
-                        &[("version", &s(l, "/version")), ("current", &current)]
-                    )
-                ),
+                Some(l) => {
+                    let version = s(l, "/version");
+                    println!(
+                        "{}",
+                        oshi_i18n::ta(
+                            "cli-update-available",
+                            &[("version", &version), ("current", &current)]
+                        )
+                    );
+                    print_left_behind(&v, &version);
+                    let waits: Vec<String> = v["auto_waits_for"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|m| m.as_str().map(str::to_string))
+                        .collect();
+                    if v["auto"].as_bool().unwrap_or(false) && !waits.is_empty() {
+                        println!(
+                            "{}",
+                            oshi_i18n::ta(
+                                "cli-update-auto-waits",
+                                &[("modules", &waits.join(", "))]
+                            )
+                        );
+                    }
+                }
                 None => println!(
                     "{}",
                     oshi_i18n::ta("cli-update-none", &[("version", &current)])
                 ),
             }
         }
-        UpdateCmd::Apply => {
-            let v: Value = api.post("/v1/updates/apply", &json!({})).await?;
+        UpdateCmd::Apply { yes } => {
+            let st: Value = api.get("/v1/updates").await?;
+            let Some(latest) = st.get("latest").filter(|l| !l.is_null()) else {
+                println!(
+                    "{}",
+                    oshi_i18n::ta("cli-update-none", &[("version", &s(&st, "/current"))])
+                );
+                return Ok(());
+            };
+            let version = s(latest, "/version");
+            let left = print_left_behind(&st, &version);
+            if left
+                && !yes
+                && !confirm(&oshi_i18n::ta(
+                    "cli-update-confirm",
+                    &[("version", &version)],
+                ))?
+            {
+                println!("{}", oshi_i18n::t("cli-update-cancelled"));
+                return Ok(());
+            }
+            let v: Value = api
+                .post(
+                    "/v1/updates/apply",
+                    &json!({ "confirm_left_behind": left || yes }),
+                )
+                .await?;
             println!(
                 "{}",
                 oshi_i18n::ta("cli-update-applied", &[("version", &s(&v, "/version"))])
@@ -849,7 +995,7 @@ pub async fn update(paths: &DataPaths, api: &Api, c: UpdateCmd) -> anyhow::Resul
             print_json(&v);
         }
         UpdateCmd::Restore { dir } => {
-            let cfg = EngineConfig::load(&paths.config_file())?;
+            let cfg = EngineConfig::load_effective(paths)?;
             let updater = oshi_update::Updater::new(
                 cfg.updates,
                 paths.clone(),
@@ -866,7 +1012,7 @@ pub async fn update(paths: &DataPaths, api: &Api, c: UpdateCmd) -> anyhow::Resul
 pub enum ConfigCmd {
     /// Data directory and important files
     Paths,
-    /// The effective config (with defaults filled in)
+    /// The effective config: defaults, oshi.toml, then env on top
     Show,
 }
 
@@ -886,8 +1032,18 @@ pub fn config(paths: &DataPaths, c: ConfigCmd) -> anyhow::Result<()> {
             println!("logs         {}", paths.logs_dir().display());
         }
         ConfigCmd::Show => {
-            let cfg = EngineConfig::load(&paths.config_file())?;
-            println!("{}", cfg.to_toml()?);
+            let layers = oshi_core::env::LayeredConfig::load(paths)?;
+            println!("{}", layers.effective().to_toml()?);
+            let locked = layers.locked();
+            if !locked.is_empty() {
+                println!("# {}", oshi_i18n::t("cli-config-locked-title"));
+                for (path, var) in locked {
+                    println!(
+                        "#   {}",
+                        oshi_i18n::ta("cli-config-locked", &[("path", &path), ("var", &var)])
+                    );
+                }
+            }
         }
     }
     Ok(())

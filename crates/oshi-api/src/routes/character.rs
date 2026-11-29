@@ -44,9 +44,8 @@ pub async fn put_profile(
     auth.require(Scope::CharacterWrite)?;
     let mut cfg = s.engine.config();
     cfg.character = p;
-    cfg.validate()?;
-    s.engine.apply_config(cfg)?;
-    to_json(json!({ "saved": true }))
+    let applied = s.engine.apply_config(cfg).await?;
+    to_json(json!({ "saved": true, "locked_ignored": applied.locked_ignored }))
 }
 
 pub async fn emotion(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {

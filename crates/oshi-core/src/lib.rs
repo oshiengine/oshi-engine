@@ -7,6 +7,7 @@
 pub mod character;
 pub mod config;
 pub mod emotion;
+pub mod env;
 pub mod error;
 pub mod event;
 pub mod feature;

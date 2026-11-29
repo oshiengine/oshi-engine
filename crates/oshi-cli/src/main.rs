@@ -4,6 +4,7 @@ mod chat;
 mod client;
 mod commands;
 mod init;
+mod logging;
 mod serve;
 
 use std::path::PathBuf;
@@ -21,7 +22,7 @@ struct Cli {
     /// Data directory (default: $OSHI_HOME or ~/.local/share/oshi)
     #[arg(long, global = true, env = "OSHI_HOME")]
     home: Option<PathBuf>,
-    /// API base URL of a running engine (default: from oshi.toml)
+    /// API base URL of a running engine (default: server.bind from oshi.toml and env)
     #[arg(long, global = true, env = "OSHI_URL")]
     url: Option<String>,
     /// API key (default: <home>/cli.key)
@@ -79,7 +80,7 @@ enum Command {
 fn main() -> std::process::ExitCode {
     let cli = Cli::parse();
     let paths = DataPaths::new(cli.home.clone().unwrap_or_else(DataPaths::default_root));
-    let locale = oshi_core::config::EngineConfig::load(&paths.config_file())
+    let locale = oshi_core::config::EngineConfig::load_effective(&paths)
         .map(|c| c.locale.default)
         .unwrap_or_else(|_| "en".into());
     oshi_i18n::init(&locale);

@@ -603,6 +603,15 @@ impl std::fmt::Debug for EmbeddingHandle {
 }
 
 impl EmbeddingHandle {
+    /// Name of the vector space: the model, plus the size when it is cut.
+    /// Vectors from different spaces must not be compared.
+    pub fn space(&self) -> String {
+        match self.dimensions {
+            Some(d) => format!("{}@{d}", self.model),
+            None => self.model.clone(),
+        }
+    }
+
     /// Embeds texts in batches of 32, preserving order.
     pub async fn embed(&self, texts: Vec<String>) -> Result<Vec<Vec<f32>>> {
         let mut out = Vec::with_capacity(texts.len());

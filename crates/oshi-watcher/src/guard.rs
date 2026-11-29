@@ -70,6 +70,11 @@ impl ToolGuard {
         }
     }
 
+    /// Replaces the config and keeps the call history.
+    pub fn set_config(&mut self, cfg: &WatcherConfig) {
+        self.cfg = cfg.clone();
+    }
+
     /// Resets the per-turn call count and forgets old fingerprints.
     pub fn begin_turn(&mut self, now: DateTime<Utc>) {
         self.calls_this_turn = 0;

@@ -206,6 +206,44 @@ pub fn all_embeddings(c: &Connection) -> Result<Vec<EmbeddingRow>> {
     .db()
 }
 
+/// Embedded memories whose vector belongs to `space` (see `embedding_model`).
+pub fn embeddings_in_space(c: &Connection, space: &str) -> Result<Vec<EmbeddingRow>> {
+    let mut st = c
+        .prepare(
+            "SELECT id, user_id, embedding FROM memories
+             WHERE embedding IS NOT NULL AND embedding_model = ?1",
+        )
+        .db()?;
+    st.query_map([space], |r| {
+        let id: String = r.get(0)?;
+        let uid: Option<String> = r.get(1)?;
+        let emb: Vec<u8> = r.get(2)?;
+        Ok((
+            parse_id(&id)?,
+            uid.map(|u| parse_id(&u)).transpose()?,
+            decode_vec(&emb),
+        ))
+    })
+    .db()?
+    .collect::<rusqlite::Result<_>>()
+    .db()
+}
+
+/// Memories with no vector, or a vector from another space than `space`.
+pub fn needing_embedding(c: &Connection, space: &str, limit: usize) -> Result<Vec<MemoryRecord>> {
+    let mut st = c
+        .prepare(
+            "SELECT * FROM memories
+             WHERE embedding IS NULL OR embedding_model IS NULL OR embedding_model != ?1
+             ORDER BY created_at DESC LIMIT ?2",
+        )
+        .db()?;
+    st.query_map(params![space, limit as i64], row_memory)
+        .db()?
+        .collect::<rusqlite::Result<_>>()
+        .db()
+}
+
 /// Memories without a vector, e.g. written while the embedder was down.
 pub fn missing_embeddings(c: &Connection, limit: usize) -> Result<Vec<MemoryRecord>> {
     let mut st = c

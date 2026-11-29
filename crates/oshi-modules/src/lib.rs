@@ -6,13 +6,15 @@
 //! settings under `<data>/modules/<id>/`, and hands running to an attached
 //! [`Supervisor`], which spawns, restarts and stops the processes.
 
+pub mod compat;
 pub mod installed;
 pub mod manager;
 pub mod manifest;
 pub mod registry;
 pub mod supervisor;
 
-pub use installed::{InstalledModule, ModuleInfo, Source, StoreEntry};
+pub use compat::{CompatReport, CompatStatus, ModuleCompat, NeedsCore, StoreStatus, min_core};
+pub use installed::{Hold, InstalledModule, ModuleInfo, Source, StoreEntry};
 pub use manager::{ModuleManager, SECRET_MASK};
 pub use manifest::{
     Entry, MANIFEST_FILE, Manifest, ModuleKind, ModuleMeta, SettingSpec, SettingType, valid_id,

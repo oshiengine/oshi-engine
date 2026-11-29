@@ -8,6 +8,7 @@
 //! `health_timeout_secs`; otherwise the old version is put back and
 //! started again, and the new directory is deleted.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
@@ -21,12 +22,15 @@ use oshi_update::fsutil::{copy_dir, remove_path};
 use semver::Version;
 use serde_json::{Map, Value};
 
+use crate::compat::{self, CompatReport, CompatStatus, ModuleCompat, StoreStatus};
 use crate::installed::{
-    InstalledModule, ModuleInfo, STAGING_DIR, Source, StoreEntry, data_dir, installed_ids,
+    Hold, InstalledModule, ModuleInfo, STAGING_DIR, Source, StoreEntry, data_dir, installed_ids,
     load_settings, load_state, module_root, save_settings, save_state, version_dirs,
 };
-use crate::manifest::{Entry, MANIFEST_FILE, Manifest, ModuleKind, ModuleMeta, check_id};
-use crate::registry::{Artifact, Registry, Release, current_target};
+use crate::manifest::{
+    Entry, MANIFEST_FILE, Manifest, ModuleKind, ModuleMeta, check_id, engine_matches,
+};
+use crate::registry::{Artifact, Index, Registry, Release, current_target};
 use crate::supervisor::Supervisor;
 
 /// Shown instead of a secret value. Sending it back keeps the secret.
@@ -34,6 +38,9 @@ pub const SECRET_MASK: &str = "••••";
 
 /// Directory names left out when copying a module from a local directory.
 const COPY_SKIP: [&str; 3] = ["target", ".git", "node_modules"];
+
+/// Longest wait for a store index in listings and compatibility checks.
+const STORE_LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// A release unpacked and checked, not yet in place.
 struct Staged {
@@ -54,7 +61,7 @@ impl Staged {
 
 pub struct ModuleManager {
     paths: DataPaths,
-    cfg: ModulesConfig,
+    cfg: RwLock<ModulesConfig>,
     engine: Version,
     target: String,
     registry: Registry,
@@ -68,7 +75,7 @@ impl ModuleManager {
         std::fs::create_dir_all(paths.modules_dir())?;
         let m = Self {
             paths: paths.clone(),
-            cfg,
+            cfg: RwLock::new(cfg),
             engine: engine_version,
             target: current_target(),
             registry: Registry::new(),
@@ -111,12 +118,40 @@ impl ModuleManager {
         self.supervisor.read().ok().and_then(|s| s.clone())
     }
 
+    pub fn config(&self) -> ModulesConfig {
+        self.cfg.read().map(|c| c.clone()).unwrap_or_default()
+    }
+
+    /// Applies saved `modules` settings, also to the attached supervisor.
+    /// The next store lookup, install or health check uses them.
+    pub fn set_config(&self, cfg: ModulesConfig) {
+        if let Some(sup) = self.sup() {
+            sup.set_config(cfg.clone());
+        }
+        if let Ok(mut c) = self.cfg.write() {
+            *c = cfg;
+        }
+    }
+
     fn now(&self) -> chrono::DateTime<chrono::Utc> {
         self.clock.now()
     }
 
     fn health_timeout(&self) -> Duration {
-        Duration::from_secs(self.cfg.health_timeout_secs.max(1))
+        Duration::from_secs(self.config().health_timeout_secs.max(1))
+    }
+
+    /// Store index with a time limit, so an offline store cannot stall
+    /// listings and update checks.
+    async fn fetch_index(&self, url: &str) -> Result<Index> {
+        tokio::time::timeout(STORE_LOOKUP_TIMEOUT, self.registry.fetch(url))
+            .await
+            .map_err(|_| {
+                Error::timeout(format!(
+                    "store {url} did not answer within {}s",
+                    STORE_LOOKUP_TIMEOUT.as_secs()
+                ))
+            })?
     }
 
     fn allow_pre(&self, current: Option<&Version>) -> bool {
@@ -156,19 +191,65 @@ impl ModuleManager {
         }
     }
 
+    /// Starts every enabled module. An enabled module whose installed
+    /// manifest does not accept this core is held instead (it was left
+    /// behind by a core update or a swapped binary). A held module whose
+    /// manifest accepts this core again (the core went back) is enabled.
+    /// Holds are applied even without a supervisor; starting needs one.
     pub async fn start_enabled(&self) {
-        let Some(sup) = self.sup() else {
-            return;
-        };
         let _g = self.op.lock().await;
+        let sup = self.sup();
         for id in installed_ids(&self.paths) {
             let Ok(Some(mut st)) = load_state(&self.paths, &id) else {
                 continue;
             };
+            let dir = st.dir(&self.paths);
+            let fits = Manifest::load(&dir)
+                .ok()
+                .map(|m| engine_matches(&m.module.engine, &self.engine));
+            if let Some(h) = &st.held {
+                if fits != Some(true) {
+                    if h.core != self.engine {
+                        st.held = Some(Hold {
+                            core: self.engine.clone(),
+                            since: h.since,
+                        });
+                        let _ = save_state(&self.paths, &st);
+                    }
+                    continue;
+                }
+                tracing::info!(module = %id, "module runs on this core again, enabling it");
+                st.held = None;
+                st.enabled = true;
+                if let Err(e) = save_state(&self.paths, &st) {
+                    tracing::warn!(module = %id, error = %e, "could not save module state");
+                    continue;
+                }
+            }
             if !st.enabled {
                 continue;
             }
-            let dir = st.dir(&self.paths);
+            if fits == Some(false) && !st.source.is_link() {
+                tracing::warn!(
+                    module = %id,
+                    version = %st.current,
+                    core = %self.engine,
+                    "module does not run on this core, holding it until a compatible release"
+                );
+                st.enabled = false;
+                st.held = Some(Hold {
+                    core: self.engine.clone(),
+                    since: self.now(),
+                });
+                let _ = save_state(&self.paths, &st);
+                if let Some(sup) = &sup {
+                    sup.report(&id, "held", Some(&self.engine.to_string()));
+                }
+                continue;
+            }
+            let Some(sup) = &sup else {
+                continue;
+            };
             let r = async {
                 let man = Manifest::load(&dir)?;
                 man.validate(&self.engine)?;
@@ -240,6 +321,8 @@ impl ModuleManager {
                         Some(s @ ("starting" | "running" | "rolled_back")) => s.to_string(),
                         _ => "running".into(),
                     }
+                } else if st.held.is_some() {
+                    "held".into()
                 } else if !st.enabled {
                     "disabled".into()
                 } else if let Some(s @ ("crashed" | "failed")) = last.as_deref() {
@@ -255,6 +338,7 @@ impl ModuleManager {
                     running,
                     status,
                     missing_settings: missing,
+                    store: None,
                 }
             }
             Err(e) => {
@@ -268,14 +352,156 @@ impl ModuleManager {
                     running,
                     status: "broken".into(),
                     missing_settings: Vec::new(),
+                    store: None,
                 }
             }
         }
     }
 
+    /// Like [`ModuleManager::list`], with what the store offers each store
+    /// install on this core: the newest compatible release and the newest
+    /// one that needs a newer core. Each index is read once.
+    pub async fn list_with_store(&self) -> Vec<ModuleInfo> {
+        let mut list = self.list();
+        let mut indexes: HashMap<String, std::result::Result<Index, String>> = HashMap::new();
+        for info in &mut list {
+            let Source::Store { registry } = &info.installed.source else {
+                continue;
+            };
+            if !indexes.contains_key(registry) {
+                let r = self.fetch_index(registry).await.map_err(|e| e.message);
+                indexes.insert(registry.clone(), r);
+            }
+            let st = &info.installed;
+            info.store = Some(match &indexes[registry] {
+                Ok(idx) => match idx.find(&st.id) {
+                    Some(sm) => compat::store_status(
+                        sm,
+                        &st.current,
+                        &self.engine,
+                        &self.target,
+                        self.allow_pre(Some(&st.current)),
+                    ),
+                    None => StoreStatus {
+                        error: Some(format!("{} is no longer in the store", st.id)),
+                        ..StoreStatus::default()
+                    },
+                },
+                Err(e) => StoreStatus {
+                    error: Some(e.clone()),
+                    ..StoreStatus::default()
+                },
+            });
+        }
+        list
+    }
+
+    /// Checks every enabled module against core `core`: does the installed
+    /// version accept it, or does the store have a newer release that
+    /// does? Linked modules always pass. A module whose store cannot be
+    /// read counts as left behind.
+    pub async fn check_core(&self, core: &Version) -> CompatReport {
+        let mut indexes: HashMap<String, std::result::Result<Index, String>> = HashMap::new();
+        let mut modules = Vec::new();
+        for id in installed_ids(&self.paths) {
+            let Ok(Some(st)) = load_state(&self.paths, &id) else {
+                continue;
+            };
+            if !st.enabled {
+                continue;
+            }
+            let needs = Manifest::load(&st.dir(&self.paths))
+                .ok()
+                .map(|m| m.module.engine);
+            let mut c = ModuleCompat {
+                module: id.clone(),
+                installed: st.current.clone(),
+                needs: needs.clone(),
+                status: CompatStatus::LeftBehind,
+                release: None,
+                error: None,
+            };
+            if st.source.is_link() {
+                c.status = CompatStatus::Linked;
+            } else if needs.as_ref().is_some_and(|n| engine_matches(n, core)) {
+                c.status = CompatStatus::Installed;
+            } else if let Source::Store { registry } = &st.source {
+                if !indexes.contains_key(registry) {
+                    let r = self.fetch_index(registry).await.map_err(|e| e.message);
+                    indexes.insert(registry.clone(), r);
+                }
+                match &indexes[registry] {
+                    Ok(idx) => {
+                        let pre = !core.pre.is_empty() || !st.current.pre.is_empty();
+                        if let Some((r, _)) = idx
+                            .find(&id)
+                            .and_then(|sm| sm.best_release(core, &self.target, pre))
+                            && r.version > st.current
+                        {
+                            c.status = CompatStatus::Store;
+                            c.release = Some(r.version.clone());
+                        }
+                    }
+                    Err(e) => c.error = Some(e.clone()),
+                }
+            }
+            modules.push(c);
+        }
+        CompatReport {
+            core: core.clone(),
+            modules,
+        }
+    }
+
+    /// Disables `ids` until they have a release for `core`. Modules that
+    /// are already disabled or linked are skipped. Returns the ids held.
+    pub async fn hold(&self, ids: &[String], core: &Version) -> Result<Vec<String>> {
+        let _g = self.op.lock().await;
+        let mut out = Vec::new();
+        for id in ids {
+            check_id(id)?;
+            let Some(mut st) = load_state(&self.paths, id)? else {
+                continue;
+            };
+            if !st.enabled || st.source.is_link() {
+                continue;
+            }
+            st.enabled = false;
+            st.held = Some(Hold {
+                core: core.clone(),
+                since: self.now(),
+            });
+            save_state(&self.paths, &st)?;
+            tracing::info!(module = %id, core = %core, "module held until it has a release for the new core");
+            if let Some(sup) = self.sup() {
+                sup.report(id, "held", Some(&core.to_string()));
+            }
+            out.push(id.clone());
+        }
+        Ok(out)
+    }
+
+    /// Undoes [`ModuleManager::hold`] for `core`, e.g. when the core update
+    /// failed before the binary was replaced.
+    pub async fn unhold(&self, ids: &[String], core: &Version) -> Result<()> {
+        let _g = self.op.lock().await;
+        for id in ids {
+            check_id(id)?;
+            let Some(mut st) = load_state(&self.paths, id)? else {
+                continue;
+            };
+            if st.held.as_ref().is_some_and(|h| &h.core == core) {
+                st.held = None;
+                st.enabled = true;
+                save_state(&self.paths, &st)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Store modules matching `query` (id, name or description).
     pub async fn store(&self, query: Option<&str>) -> Result<Vec<StoreEntry>> {
-        let idx = self.registry.fetch(&self.cfg.registry_url).await?;
+        let idx = self.registry.fetch(&self.config().registry_url).await?;
         let q = query.unwrap_or("");
         Ok(idx
             .modules
@@ -308,7 +534,7 @@ impl ModuleManager {
     pub async fn install(&self, id: &str, version: Option<Version>) -> Result<InstalledModule> {
         check_id(id)?;
         let _g = self.op.lock().await;
-        let registry = self.cfg.registry_url.clone();
+        let registry = self.config().registry_url;
         let existing = load_state(&self.paths, id)?;
         let idx = self.registry.fetch(&registry).await?;
         let sm = idx
@@ -433,6 +659,7 @@ impl ModuleManager {
                 missing.join(", ")
             )));
         }
+        let held = st.held.take();
         st.enabled = true;
         st.last_error = None;
         save_state(&self.paths, &st)?;
@@ -441,6 +668,7 @@ impl ModuleManager {
             && let Err(e) = sup.start(id, &dir, &man).await
         {
             st.enabled = false;
+            st.held = held;
             st.last_error = Some(e.message.clone());
             save_state(&self.paths, &st)?;
             return Err(e);
@@ -448,10 +676,13 @@ impl ModuleManager {
         Ok(())
     }
 
+    /// Disables and stops a module. Also drops a hold, so the module is
+    /// not enabled again by an update.
     pub async fn disable(&self, id: &str) -> Result<()> {
         let _g = self.op.lock().await;
         let mut st = self.require(id)?;
         st.enabled = false;
+        st.held = None;
         save_state(&self.paths, &st)?;
         if let Some(sup) = self.sup() {
             sup.stop(id).await;
@@ -460,7 +691,8 @@ impl ModuleManager {
     }
 
     /// Updates to the newest fitting store release. `None` when already
-    /// up to date or installed from a directory.
+    /// up to date or installed from a directory. A held module that gets
+    /// a release for this core is started and enabled again.
     pub async fn update(&self, id: &str) -> Result<Option<Version>> {
         let _g = self.op.lock().await;
         let st = self.require(id)?;
@@ -497,6 +729,29 @@ impl ModuleManager {
         out
     }
 
+    /// Like [`ModuleManager::update_all`], for held modules only.
+    pub async fn update_held(&self) -> Vec<(String, Result<Option<Version>>)> {
+        let mut out = Vec::new();
+        for id in self.held_ids() {
+            let r = self.update(&id).await;
+            out.push((id, r));
+        }
+        out
+    }
+
+    /// Modules waiting for a release for this core.
+    pub fn held_ids(&self) -> Vec<String> {
+        installed_ids(&self.paths)
+            .into_iter()
+            .filter(|id| {
+                load_state(&self.paths, id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|s| s.held.is_some())
+            })
+            .collect()
+    }
+
     /// Switches to the previous version and restarts the module.
     pub async fn rollback(&self, id: &str) -> Result<Version> {
         let _g = self.op.lock().await;
@@ -518,19 +773,26 @@ impl ModuleManager {
         }
         let man = Manifest::load(&dir)?;
         man.validate(&self.engine)?;
-        if st.enabled
+        // A held module whose previous version runs on this core resumes.
+        let resume = st.held.is_some();
+        if (st.enabled || resume)
             && let Some(sup) = self.sup()
         {
             sup.stop(id).await;
             if let Err(e) = sup.start(id, &dir, &man).await {
                 let cur = st.dir(&self.paths);
-                if let Ok(cm) = Manifest::load(&cur)
+                if !resume
+                    && let Ok(cm) = Manifest::load(&cur)
                     && let Err(e2) = sup.start(id, &cur, &cm).await
                 {
                     tracing::warn!(module = id, error = %e2, "restarting the current version failed");
                 }
                 return Err(e);
             }
+        }
+        if resume {
+            st.held = None;
+            st.enabled = true;
         }
         st.previous = Some(st.current.clone());
         st.current = prev.clone();
@@ -769,6 +1031,7 @@ impl ModuleManager {
                 installed_at: now,
                 updated_at: now,
                 last_error: configure_msg,
+                held: None,
             };
             save_state(&self.paths, &st)?;
             tracing::info!(module = id, version = %st.current, "module installed");
@@ -788,7 +1051,10 @@ impl ModuleManager {
         };
 
         let old_dir = old.dir(&self.paths);
-        if old.enabled
+        // A held module got a release for this core: start it like an
+        // enabled one, but there is no old version to fall back to.
+        let resume = old.held.is_some() && missing.is_empty();
+        if (old.enabled || resume)
             && let Some(sup) = sup
         {
             sup.stop(id).await;
@@ -806,7 +1072,9 @@ impl ModuleManager {
                         None => {}
                     }
                 }
-                let restored = if final_dir != old_dir || aside.is_some() {
+                let restored = if resume {
+                    Err(String::new())
+                } else if final_dir != old_dir || aside.is_some() {
                     match Manifest::load(&old_dir) {
                         Ok(om) => sup.start(id, &old_dir, &om).await.map_err(|e| e.message),
                         Err(e) => Err(e.message),
@@ -819,6 +1087,10 @@ impl ModuleManager {
                     Ok(()) => (
                         "rolled_back",
                         format!("{id} {version} {msg}; rolled back to {}", old.current),
+                    ),
+                    Err(_) if resume => (
+                        "failed",
+                        format!("{id} {version} {msg}; still held for core {}", self.engine),
                     ),
                     Err(e) => (
                         "failed",
@@ -847,6 +1119,11 @@ impl ModuleManager {
         st.source = source;
         st.updated_at = now;
         st.last_error = configure_msg;
+        if st.held.take().is_some() {
+            // Enabled again unless the new release needs settings first.
+            st.enabled = missing.is_empty();
+            tracing::info!(module = id, version = %st.current, "held module has a release for this core");
+        }
         save_state(&self.paths, &st)?;
         let keep: Vec<Version> = if link {
             Vec::new()

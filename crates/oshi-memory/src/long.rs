@@ -3,6 +3,11 @@
 //! Search is brute-force cosine similarity. For one character this stays
 //! fast well past 100k memories; the index is rebuilt from SQLite at start.
 //! Without an embedding model, recall falls back to keyword matching.
+//!
+//! Each row records the vector space it was embedded in (model, plus the
+//! size when vectors are cut). The index only holds vectors of the current
+//! space. When the embedding model changes, rows from the old space drop
+//! out of vector search until [`LongMemory::backfill`] re-embeds them.
 
 use std::sync::{Arc, RwLock};
 
@@ -45,46 +50,106 @@ struct Entry {
     vec: Vec<f32>,
 }
 
+/// Vectors of one space.
+#[derive(Default)]
+struct Index {
+    space: Option<String>,
+    entries: Vec<Entry>,
+}
+
 #[derive(Clone)]
 pub struct LongMemory {
     db: Db,
-    embedder: Option<EmbeddingHandle>,
-    index: Arc<RwLock<Vec<Entry>>>,
+    embedder: Arc<RwLock<Option<EmbeddingHandle>>>,
+    index: Arc<RwLock<Index>>,
 }
 
 /// Similarity above which a new memory counts as a duplicate.
 const DUPLICATE_SIM: f32 = 0.95;
 
+async fn load_space(db: &Db, space: Option<String>) -> Result<Vec<Entry>> {
+    let Some(space) = space else {
+        return Ok(Vec::new());
+    };
+    let rows = db
+        .call(move |c| memories::embeddings_in_space(c, &space))
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, user, vec)| Entry { id, user, vec })
+        .collect())
+}
+
 impl LongMemory {
     pub async fn open(db: Db, embedder: Option<EmbeddingHandle>) -> Result<Self> {
-        let rows = db.call(|c| memories::all_embeddings(c)).await?;
-        let index = rows
-            .into_iter()
-            .map(|(id, user, vec)| Entry { id, user, vec })
-            .collect();
+        let space = embedder.as_ref().map(|e| e.space());
+        let entries = load_space(&db, space.clone()).await?;
         Ok(Self {
             db,
-            embedder,
-            index: Arc::new(RwLock::new(index)),
+            embedder: Arc::new(RwLock::new(embedder)),
+            index: Arc::new(RwLock::new(Index { space, entries })),
         })
     }
 
+    fn embedder(&self) -> Option<EmbeddingHandle> {
+        self.embedder.read().ok().and_then(|e| e.clone())
+    }
+
     pub fn has_embedder(&self) -> bool {
-        self.embedder.is_some()
+        self.embedder.read().is_ok_and(|e| e.is_some())
+    }
+
+    /// Vector space of the current embedder, e.g. `nomic-embed-text`.
+    pub fn embedding_space(&self) -> Option<String> {
+        self.embedder().map(|e| e.space())
+    }
+
+    /// Switches the embedding model. When the vector space changes, the
+    /// index is rebuilt from the rows already in the new space and the rest
+    /// wait for [`Self::backfill`]. Returns whether the space changed.
+    pub async fn set_embedder(&self, embedder: Option<EmbeddingHandle>) -> Result<bool> {
+        let space = embedder.as_ref().map(|e| e.space());
+        if let Ok(mut e) = self.embedder.write() {
+            *e = embedder;
+        }
+        {
+            let Ok(mut idx) = self.index.write() else {
+                return Ok(false);
+            };
+            if idx.space == space {
+                return Ok(false);
+            }
+            // Switch first, so memories stored during the reload land here.
+            idx.space = space.clone();
+            idx.entries.clear();
+        }
+        let loaded = load_space(&self.db, space.clone()).await?;
+        if let Ok(mut idx) = self.index.write()
+            && idx.space == space
+        {
+            let added = std::mem::replace(&mut idx.entries, loaded);
+            for e in added {
+                if !idx.entries.iter().any(|x| x.id == e.id) {
+                    idx.entries.push(e);
+                }
+            }
+        }
+        Ok(true)
     }
 
     pub fn len(&self) -> usize {
-        self.index.read().map(|i| i.len()).unwrap_or(0)
+        self.index.read().map(|i| i.entries.len()).unwrap_or(0)
     }
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
-    async fn embed(&self, text: &str) -> Option<Vec<f32>> {
-        let e = self.embedder.as_ref()?;
+    /// The vector and its space.
+    async fn embed(&self, text: &str) -> Option<(Vec<f32>, String)> {
+        let e = self.embedder()?;
         match e.embed_one(text).await {
-            Ok(v) if !v.is_empty() => Some(v),
+            Ok(v) if !v.is_empty() => Some((v, e.space())),
             Ok(_) => None,
             Err(err) => {
                 tracing::warn!(error = %err, "embedding failed, storing memory without vector");
@@ -93,11 +158,21 @@ impl LongMemory {
         }
     }
 
-    fn nearest(&self, vec: &[f32], user: Option<UserId>, k: usize) -> Vec<(MemoryId, f32)> {
+    fn nearest(
+        &self,
+        vec: &[f32],
+        space: &str,
+        user: Option<UserId>,
+        k: usize,
+    ) -> Vec<(MemoryId, f32)> {
         let Ok(index) = self.index.read() else {
             return Vec::new();
         };
+        if index.space.as_deref() != Some(space) {
+            return Vec::new();
+        }
         let mut scored: Vec<(MemoryId, f32)> = index
+            .entries
             .iter()
             .filter(|e| user.is_none() || e.user.is_none() || e.user == user)
             .map(|e| (e.id, cosine(vec, &e.vec)))
@@ -105,6 +180,14 @@ impl LongMemory {
         scored.sort_by(|a, b| b.1.total_cmp(&a.1));
         scored.truncate(k);
         scored
+    }
+
+    fn push(&self, space: &str, entry: Entry) {
+        if let Ok(mut idx) = self.index.write()
+            && idx.space.as_deref() == Some(space)
+        {
+            idx.entries.push(entry);
+        }
     }
 
     /// Stores a memory with the current emotional state. Returns `None`
@@ -122,15 +205,15 @@ impl LongMemory {
                 return Ok(None);
             }
         };
-        let vec = self.embed(&content).await;
-        if let Some(v) = &vec
-            && let Some((dup, sim)) = self.nearest(v, draft.user_id, 1).into_iter().next()
+        let embedded = self.embed(&content).await;
+        if let Some((v, space)) = &embedded
+            && let Some((dup, sim)) = self.nearest(v, space, draft.user_id, 1).into_iter().next()
             && sim >= DUPLICATE_SIM
         {
             tracing::debug!(%dup, sim, "duplicate memory skipped");
             return Ok(None);
         }
-        if vec.is_none() {
+        if embedded.is_none() {
             let existing = self
                 .db
                 .call({
@@ -162,24 +245,22 @@ impl LongMemory {
             emotion: emotion.clone(),
             importance: draft.importance.clamp(0.0, 1.0),
             tags: draft.tags,
-            embedding: vec.clone(),
-            embedding_model: vec
-                .as_ref()
-                .and(self.embedder.as_ref())
-                .map(|e| e.model.clone()),
+            embedding: embedded.as_ref().map(|(v, _)| v.clone()),
+            embedding_model: embedded.as_ref().map(|(_, s)| s.clone()),
             recall_count: 0,
             last_recalled_at: None,
         };
         let stored = rec.clone();
         self.db.call(move |c| memories::insert(c, &stored)).await?;
-        if let Some(v) = vec
-            && let Ok(mut idx) = self.index.write()
-        {
-            idx.push(Entry {
-                id: rec.id,
-                user: rec.user_id,
-                vec: v,
-            });
+        if let Some((v, space)) = embedded {
+            self.push(
+                &space,
+                Entry {
+                    id: rec.id,
+                    user: rec.user_id,
+                    vec: v,
+                },
+            );
         }
         Ok(Some(rec))
     }
@@ -196,8 +277,8 @@ impl LongMemory {
     ) -> Result<Vec<Recalled>> {
         let k = k.max(1);
         let mut out: Vec<Recalled> = Vec::new();
-        if let Some(qv) = self.embed(query).await {
-            let hits = self.nearest(&qv, user, k * 3);
+        if let Some((qv, space)) = self.embed(query).await {
+            let hits = self.nearest(&qv, &space, user, k * 3);
             let ids: Vec<MemoryId> = hits.iter().map(|h| h.0).collect();
             let rows = self
                 .db
@@ -261,7 +342,7 @@ impl LongMemory {
     pub async fn forget(&self, id: MemoryId) -> Result<bool> {
         let removed = self.db.call(move |c| memories::delete(c, &id)).await?;
         if removed && let Ok(mut idx) = self.index.write() {
-            idx.retain(|e| e.id != id);
+            idx.entries.retain(|e| e.id != id);
         }
         Ok(removed)
     }
@@ -270,14 +351,19 @@ impl LongMemory {
         self.db.call(move |c| memories::list(c, &q)).await
     }
 
-    /// Embeds memories that were stored without a vector. Returns how many were fixed.
+    /// Embeds memories stored without a vector or in another vector space.
+    /// Returns how many were embedded.
     pub async fn backfill(&self, limit: usize) -> Result<usize> {
-        let Some(e) = self.embedder.clone() else {
+        let Some(e) = self.embedder() else {
             return Ok(0);
         };
+        let space = e.space();
         let rows = self
             .db
-            .call(move |c| memories::missing_embeddings(c, limit))
+            .call({
+                let space = space.clone();
+                move |c| memories::needing_embedding(c, &space, limit)
+            })
             .await?;
         if rows.is_empty() {
             return Ok(0);
@@ -287,7 +373,6 @@ impl LongMemory {
         if vecs.len() != rows.len() {
             return Err(Error::backend("embedding count mismatch"));
         }
-        let model = e.model.clone();
         let pairs: Vec<(MemoryId, Option<UserId>, Vec<f32>)> = rows
             .iter()
             .zip(vecs)
@@ -299,16 +384,23 @@ impl LongMemory {
             .map(|(id, _, v)| (*id, v.clone()))
             .collect::<Vec<_>>();
         self.db
-            .call(move |c| {
-                for (id, v) in &to_store {
-                    memories::set_embedding(c, id, v, &model)?;
+            .call({
+                let space = space.clone();
+                move |c| {
+                    for (id, v) in &to_store {
+                        memories::set_embedding(c, id, v, &space)?;
+                    }
+                    Ok(())
                 }
-                Ok(())
             })
             .await?;
-        if let Ok(mut idx) = self.index.write() {
+        if let Ok(mut idx) = self.index.write()
+            && idx.space.as_deref() == Some(space.as_str())
+        {
+            let fresh: std::collections::HashSet<MemoryId> = pairs.iter().map(|p| p.0).collect();
+            idx.entries.retain(|x| !fresh.contains(&x.id));
             for (id, user, vec) in pairs {
-                idx.push(Entry { id, user, vec });
+                idx.entries.push(Entry { id, user, vec });
             }
         }
         Ok(n)

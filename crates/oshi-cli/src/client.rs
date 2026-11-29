@@ -22,7 +22,7 @@ impl Api {
             Some(u) => u,
             None => {
                 let cfg =
-                    oshi_core::config::EngineConfig::load(&paths.config_file()).unwrap_or_default();
+                    oshi_core::config::EngineConfig::load_effective(paths).unwrap_or_default();
                 format!("http://{}", cfg.server.bind)
             }
         };

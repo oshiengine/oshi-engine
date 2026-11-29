@@ -44,6 +44,9 @@ pub enum BackgroundJob {
     Backfill,
 }
 
+/// Memories embedded per backfill job.
+const BACKFILL_BATCH: usize = 64;
+
 pub(crate) async fn worker(engine: Engine, mut rx: mpsc::UnboundedReceiver<BackgroundJob>) {
     let mut shutdown = engine.shutdown_rx();
     loop {
@@ -98,9 +101,13 @@ async fn run(engine: &Engine, job: BackgroundJob) -> Result<()> {
                 .await
         }
         BackgroundJob::Backfill => {
-            let n = engine.inner.long.backfill(64).await?;
+            let n = engine.inner.long.backfill(BACKFILL_BATCH).await?;
             if n > 0 {
                 tracing::info!(n, "embedded memories without vectors");
+            }
+            // A full batch means more may be waiting, e.g. after a model change.
+            if n >= BACKFILL_BATCH {
+                let _ = engine.inner.background.send(BackgroundJob::Backfill);
             }
             Ok(())
         }
@@ -121,8 +128,7 @@ async fn appraise(engine: &Engine, user_id: UserId, user_text: &str, reply: &str
         );
         let prompt = format!("They said:\n{user_text}\n\nShe answered:\n{reply}");
         match engine
-            .inner
-            .llm
+            .llm()
             .background
             .complete_json(&system, &prompt)
             .await
@@ -160,7 +166,7 @@ async fn observe_topic(engine: &Engine, chat_id: ChatId, text: &str) -> Result<(
     if !TopicTracker::counts(text) {
         return Ok(());
     }
-    let Some(emb) = engine.inner.llm.embedding.clone() else {
+    let Some(emb) = engine.llm().embedding.clone() else {
         return Ok(());
     };
     let v = emb.embed_one(text).await?;
@@ -243,7 +249,7 @@ async fn compact(engine: &Engine, chat_id: ChatId, reason: &str) -> Result<()> {
     };
     let lines = lines_from(engine, older, &user_name);
     let summary = maintain::summarize(
-        &engine.inner.llm.background,
+        &engine.llm().background,
         &engine.inner.prompts,
         &cfg.character.name,
         &previous,
@@ -360,7 +366,8 @@ async fn consolidate_range(
         .unwrap_or_else(|| "them".into());
     let lines = lines_from(engine, &msgs, &user_name);
     let tz = cfg.character.tz();
-    let llm = &engine.inner.llm.background;
+    let router = engine.llm();
+    let llm = &router.background;
     let prompts = &engine.inner.prompts;
     let name = cfg.character.name.clone();
 

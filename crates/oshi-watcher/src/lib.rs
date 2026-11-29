@@ -12,7 +12,7 @@ pub mod stats;
 pub mod stream;
 
 use std::collections::VecDeque;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, RwLock};
 
 use chrono::{DateTime, Utc};
 use oshi_core::config::WatcherConfig;
@@ -56,20 +56,32 @@ struct Inner {
 /// stream monitors are created from it.
 #[derive(Debug)]
 pub struct Watcher {
-    cfg: WatcherConfig,
+    cfg: RwLock<WatcherConfig>,
     inner: Mutex<Inner>,
 }
 
 impl Watcher {
     pub fn new(cfg: WatcherConfig) -> Self {
         Self {
-            cfg,
+            cfg: RwLock::new(cfg),
             inner: Mutex::new(Inner::default()),
         }
     }
 
-    pub fn config(&self) -> &WatcherConfig {
-        &self.cfg
+    pub fn config(&self) -> WatcherConfig {
+        self.cfg.read().map(|c| c.clone()).unwrap_or_default()
+    }
+
+    /// Replaces the config. Incidents, compaction history and correction
+    /// stats stay. Guards and monitors made before keep their copy.
+    pub fn set_config(&self, cfg: WatcherConfig) {
+        if let Ok(mut c) = self.cfg.write() {
+            *c = cfg;
+        }
+    }
+
+    fn enabled(&self) -> bool {
+        self.cfg.read().map(|c| c.enabled).unwrap_or(true)
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -78,22 +90,23 @@ impl Watcher {
 
     /// A fresh tool guard for one chat session.
     pub fn tool_guard(&self) -> ToolGuard {
-        ToolGuard::new(&self.cfg)
+        ToolGuard::new(&self.config())
     }
 
     /// A fresh monitor for one streamed reply.
     pub fn stream_monitor(&self) -> StreamMonitor {
-        StreamMonitor::new(&self.cfg)
+        StreamMonitor::new(&self.config())
     }
 
     /// Asks to compact `chat` now. Does not record the incident on refusal.
     pub fn allow_compaction(&self, chat: ChatId, now: DateTime<Utc>) -> Result<(), Incident> {
-        self.lock().compaction.allow(chat, now, &self.cfg)
+        let cfg = self.config();
+        self.lock().compaction.allow(chat, now, &cfg)
     }
 
     /// Validates a memory rewrite. Always passes when the watcher is disabled.
     pub fn check_rewrite(&self, old: &str, new: &str, max_chars: usize) -> Result<(), Incident> {
-        if !self.cfg.enabled {
+        if !self.enabled() {
             return Ok(());
         }
         check_rewrite(old, new, max_chars)
@@ -101,7 +114,7 @@ impl Watcher {
 
     /// Validates new memory items. Always passes when the watcher is disabled.
     pub fn check_items(&self, items: &[String]) -> Vec<Incident> {
-        if !self.cfg.enabled {
+        if !self.enabled() {
             return Vec::new();
         }
         check_items(items)

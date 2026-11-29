@@ -37,6 +37,10 @@ impl DataPaths {
     pub fn config_file(&self) -> PathBuf {
         self.root.join("oshi.toml")
     }
+    /// Default env file on bare metal. `OSHI_ENV_FILE` points elsewhere.
+    pub fn env_file(&self) -> PathBuf {
+        self.root.join(".env")
+    }
     pub fn database(&self) -> PathBuf {
         self.root.join("oshi.db")
     }

@@ -3,6 +3,8 @@
 //! write keeps the previous version next to the file (`*.prev`).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use oshi_core::ids::UserId;
 use oshi_core::paths::{DataPaths, write_atomic};
@@ -44,14 +46,14 @@ fn guarded_write(path: &Path, new: &str, max_chars: usize, force: bool) -> Resul
 #[derive(Debug, Clone)]
 pub struct ShortMemory {
     path: PathBuf,
-    max_chars: usize,
+    max_chars: Arc<AtomicUsize>,
 }
 
 impl ShortMemory {
     pub fn new(paths: &DataPaths, max_chars: usize) -> Self {
         Self {
             path: paths.short_memory(),
-            max_chars,
+            max_chars: Arc::new(AtomicUsize::new(max_chars)),
         }
     }
 
@@ -60,7 +62,12 @@ impl ShortMemory {
     }
 
     pub fn max_chars(&self) -> usize {
-        self.max_chars
+        self.max_chars.load(Ordering::Relaxed)
+    }
+
+    /// Changes the size limit for later writes.
+    pub fn set_max_chars(&self, n: usize) {
+        self.max_chars.store(n, Ordering::Relaxed);
     }
 
     pub fn read(&self) -> Result<String> {
@@ -70,12 +77,12 @@ impl ShortMemory {
     /// Background rewrite. Rejected when the watcher thinks the new text
     /// is broken (much shorter, looping, garbage).
     pub fn write(&self, text: &str) -> Result<String> {
-        guarded_write(&self.path, text, self.max_chars, false)
+        guarded_write(&self.path, text, self.max_chars(), false)
     }
 
     /// Manual edit from the owner; skips the shrink check.
     pub fn write_manual(&self, text: &str) -> Result<String> {
-        guarded_write(&self.path, text, self.max_chars * 2, true)
+        guarded_write(&self.path, text, self.max_chars() * 2, true)
     }
 
     /// Restores the previous version.
@@ -91,15 +98,24 @@ impl ShortMemory {
 #[derive(Debug, Clone)]
 pub struct UserProfiles {
     paths: DataPaths,
-    max_chars: usize,
+    max_chars: Arc<AtomicUsize>,
 }
 
 impl UserProfiles {
     pub fn new(paths: &DataPaths, max_chars: usize) -> Self {
         Self {
             paths: paths.clone(),
-            max_chars,
+            max_chars: Arc::new(AtomicUsize::new(max_chars)),
         }
+    }
+
+    /// Changes the size limit for later writes.
+    pub fn set_max_chars(&self, n: usize) {
+        self.max_chars.store(n, Ordering::Relaxed);
+    }
+
+    fn limit(&self) -> usize {
+        self.max_chars.load(Ordering::Relaxed)
     }
 
     pub fn read(&self, user: &UserId) -> Result<String> {
@@ -107,16 +123,11 @@ impl UserProfiles {
     }
 
     pub fn write(&self, user: &UserId, text: &str) -> Result<String> {
-        guarded_write(&self.paths.user_profile(user), text, self.max_chars, false)
+        guarded_write(&self.paths.user_profile(user), text, self.limit(), false)
     }
 
     pub fn write_manual(&self, user: &UserId, text: &str) -> Result<String> {
-        guarded_write(
-            &self.paths.user_profile(user),
-            text,
-            self.max_chars * 2,
-            true,
-        )
+        guarded_write(&self.paths.user_profile(user), text, self.limit() * 2, true)
     }
 
     pub fn delete(&self, user: &UserId) -> Result<()> {

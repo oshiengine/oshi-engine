@@ -49,7 +49,7 @@ Settings are edited with `oshi module config <id> <key> <value>` or the UI form 
 ## On disk
 
 ```
-modules/<id>/state.json       installed version, previous version, enabled, source, last error
+modules/<id>/state.json       installed version, previous version, enabled, source, last error, hold
 modules/<id>/settings.json    settings (0600)
 modules/<id>/data/            OSHI_MODULE_DATA, kept across updates
 modules/<id>/<version>/       current and previous version only
@@ -78,6 +78,12 @@ The store is a JSON index (`modules.registry_url`, also `file://` or a plain pat
 Targets are `<arch>-<os>` (`x86_64-linux`); `any` matches every machine (script modules). Relative URLs resolve against the index URL; a remote index cannot point to local files. Prereleases are offered only to prerelease engines or modules. The tarball has `oshi-module.toml` at its root or inside one top-level directory. `oshi module search`, `oshi module install <id>` and the UI store tab read the index. For development, `oshi module install ./path --link` runs a module in place.
 
 `modules.auto_update` is on by default. Each release states the core versions it runs on (`engine`), and an update only ever moves to a release whose range includes the running core. If the newest release needs a newer core, the module stays on its newest compatible release until the core is updated (`updates.md`). Module updates restart only that module, never the engine.
+
+`GET /v1/modules` adds `store` to each store install: `compatible` (newest release for this core), `needs_core` (`{"version", "engine", "core"}`, the newest release that needs a newer core) and `error` when the index could not be read within 10 seconds. `oshi module list` prints the same as "update X available" and "X needs core Y".
+
+A core update can leave a module without a compatible release. The module is then held: disabled, with `"held": {"core", "since"}` in `state.json` and status `held`, until a module update check finds a release for the running core and enables it again (`updates.md`). Disabling a held module drops the hold.
+
+`modules.*` settings apply when saved: the next store lookup, install and health check use the new `registry_url` and `health_timeout_secs`, and a running module uses the new `restart_backoff_secs` from its next crash on. Modules already installed keep updating from the store they were installed from.
 
 The Docker image bundles first-party modules in a local store, and `OSHI_INSTALL_MODULES` picks which ones are installed on first start (`deployment.md`).
 

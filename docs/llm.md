@@ -6,6 +6,8 @@ Every model call goes through `oshi-llm`. Nothing else in the engine speaks HTTP
 
 `LlmRouter::from_config` builds three handles from `[llm]`: `chat` (her voice), `background` (memory, appraisal, stance; falls back to `chat`) and an optional `embedding`. Routes that name the same provider share one client, so `max_concurrency` limits the whole engine. Anthropic and Google kinds are planned and fail with a config error today.
 
+`api_key_env` is looked up in the process environment and the env file (`from_config_env`). When `[llm]` is saved, the engine builds a new router with `LlmRouter::rebuild` and swaps it in; `Engine::llm()` hands out the current one. A provider whose settings did not change keeps its client and its concurrency limit. A router that fails to build rejects the save.
+
 ## OpenAI-compatible client
 
 `OpenAiCompatible` works with llama.cpp, Ollama, vLLM, LM Studio, OpenRouter and OpenAI.

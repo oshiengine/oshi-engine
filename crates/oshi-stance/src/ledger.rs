@@ -151,6 +151,12 @@ impl StanceLedger {
         &self.cfg
     }
 
+    /// Replaces the config. Existing entries and their lock timers stay;
+    /// new ratings use the new lock times.
+    pub fn set_config(&mut self, cfg: StanceConfig) {
+        self.cfg = cfg;
+    }
+
     pub fn entries(&self) -> &[Stance] {
         &self.entries
     }

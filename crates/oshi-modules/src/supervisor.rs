@@ -12,7 +12,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -99,7 +99,7 @@ struct Handle {
 
 struct Shared {
     paths: DataPaths,
-    cfg: ModulesConfig,
+    cfg: RwLock<ModulesConfig>,
     api_url: String,
     keys: Arc<dyn KeyProvider>,
     health: Arc<dyn HealthProbe>,
@@ -108,6 +108,12 @@ struct Shared {
 }
 
 impl Shared {
+    /// First restart delay, read on every crash so a saved setting applies.
+    fn backoff_base(&self) -> Duration {
+        let secs = self.cfg.read().map(|c| c.restart_backoff_secs).unwrap_or(5);
+        Duration::from_secs(secs).max(Duration::from_millis(250))
+    }
+
     fn report(&self, id: &str, status: &str, detail: Option<&str>) {
         if let Ok(mut s) = self.status.lock() {
             s.insert(id.to_string(), status.to_string());
@@ -148,7 +154,7 @@ impl Supervisor {
         Self {
             inner: Arc::new(Shared {
                 paths,
-                cfg,
+                cfg: RwLock::new(cfg),
                 api_url,
                 keys,
                 health,
@@ -156,6 +162,18 @@ impl Supervisor {
                 status: Mutex::new(HashMap::new()),
             }),
         }
+    }
+
+    /// Applies saved `modules` settings. Restart delays of running
+    /// modules use the new value from their next crash on.
+    pub fn set_config(&self, cfg: ModulesConfig) {
+        if let Ok(mut c) = self.inner.cfg.write() {
+            *c = cfg;
+        }
+    }
+
+    pub fn config(&self) -> ModulesConfig {
+        self.inner.cfg.read().map(|c| c.clone()).unwrap_or_default()
     }
 
     /// Starts a module from `dir`, replacing a running instance.
@@ -458,8 +476,8 @@ async fn watch_loop(
     state: Arc<ProcState>,
 ) {
     let id = launch.id.clone();
-    let base = Duration::from_secs(inner.cfg.restart_backoff_secs).max(Duration::from_millis(250));
-    let mut backoff = base;
+    // The delay doubles per crash from the configured base, up to MAX_BACKOFF.
+    let mut doublings: u32 = 0;
     let mut crashes: VecDeque<Instant> = VecDeque::new();
     let mut child = Some(child);
     let mut started = Instant::now();
@@ -494,7 +512,7 @@ async fn watch_loop(
 
         let now = Instant::now();
         if now.duration_since(started) >= STABLE_UPTIME {
-            backoff = base;
+            doublings = 0;
             crashes.clear();
         }
         crashes.push_back(now);
@@ -514,11 +532,15 @@ async fn watch_loop(
         }
         inner.report(&id, "crashed", Some(&detail));
 
+        let backoff = inner
+            .backoff_base()
+            .saturating_mul(1u32 << doublings.min(16))
+            .min(MAX_BACKOFF);
         tokio::select! {
             _ = tokio::time::sleep(backoff) => {}
             _ = stop.changed() => return,
         }
-        backoff = (backoff * 2).min(MAX_BACKOFF);
+        doublings = doublings.saturating_add(1);
 
         match inner.keys.module_key(&id, &launch.scopes).await {
             Ok(k) => key = k,

@@ -1,6 +1,6 @@
 # Deployment
 
-Status: design. The Docker image and the compose files are not built yet, see `ROADMAP.md`. Bare-metal use with `oshi init` and `oshi serve` works today.
+Status: design. The Docker image and the compose files are not built yet, see `ROADMAP.md`. Bare-metal use with `oshi init` and `oshi serve` works today, and so do the env file, the `OSHI_*` variables and CORS between the configured UI domains.
 
 ## Docker image
 
@@ -77,7 +77,9 @@ OSHI_PUBLIC_URL=https://oshi.example.com
 # ...
 ```
 
-Naming rules and precedence are in `configuration.md`. Changing the env file is one of the two cases that need a restart; in Dokploy, saving the Environment tab and redeploying does it.
+Naming rules and precedence are in `configuration.md`. Changing the env file is one of the two cases that need a restart. In Docker the values reach the engine as container environment, so saving the Environment tab in Dokploy and redeploying does it. On bare metal the engine reads `<data>/.env` (or the file named by `OSHI_ENV_FILE`) itself, checks it every few seconds and restarts on its own when it changes.
+
+Settings set here show as locked in the settings UI and are never written to `oshi.toml`. Remove the line and restart to manage the setting from the UI again.
 
 ## UI domains
 

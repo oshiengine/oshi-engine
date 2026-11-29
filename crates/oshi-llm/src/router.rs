@@ -4,12 +4,21 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use oshi_core::config::{LlmConfig, ModelRoute, ProviderConfig, ProviderKind};
+use oshi_core::env::EnvVars;
 use oshi_core::{Error, Result};
 
 use crate::handle::{EmbeddingHandle, ModelHandle};
 use crate::openai::OpenAiCompatible;
 use crate::profile::ProfileSet;
 use crate::provider::ChatProvider;
+
+/// A built provider client and what it was built from.
+#[derive(Clone)]
+struct Client {
+    cfg: ProviderConfig,
+    api_key: Option<String>,
+    provider: Arc<OpenAiCompatible>,
+}
 
 /// The models the engine talks to.
 #[derive(Clone)]
@@ -20,6 +29,7 @@ pub struct LlmRouter {
     pub background: ModelHandle,
     /// Long-memory embeddings, when configured.
     pub embedding: Option<EmbeddingHandle>,
+    clients: BTreeMap<String, Client>,
 }
 
 impl std::fmt::Debug for LlmRouter {
@@ -37,15 +47,17 @@ const IMPLICIT_PROVIDER: &str = "local";
 
 struct Providers<'a> {
     cfg: &'a LlmConfig,
-    built: BTreeMap<String, Arc<OpenAiCompatible>>,
+    env: &'a EnvVars,
+    previous: Option<&'a BTreeMap<String, Client>>,
+    built: BTreeMap<String, Client>,
 }
 
 impl Providers<'_> {
     /// One client per provider name, so routes on the same provider share
     /// its concurrency limit.
     fn get(&mut self, name: &str, used_by: &str) -> Result<Arc<OpenAiCompatible>> {
-        if let Some(p) = self.built.get(name) {
-            return Ok(p.clone());
+        if let Some(c) = self.built.get(name) {
+            return Ok(c.provider.clone());
         }
         let default_cfg;
         let pcfg = match self.cfg.providers.get(name) {
@@ -73,8 +85,19 @@ impl Providers<'_> {
                 ));
             }
         }
-        let p = Arc::new(OpenAiCompatible::new(name, pcfg)?);
-        self.built.insert(name.to_string(), p.clone());
+        let api_key = pcfg.resolve_api_key_in(self.env);
+        // An unchanged provider keeps its client, so requests still running
+        // on it share the concurrency limit with new ones.
+        let client = match self.previous.and_then(|p| p.get(name)) {
+            Some(c) if c.cfg == *pcfg && c.api_key == api_key => c.clone(),
+            _ => Client {
+                cfg: pcfg.clone(),
+                provider: Arc::new(OpenAiCompatible::with_api_key(name, pcfg, api_key.clone())?),
+                api_key,
+            },
+        };
+        let p = client.provider.clone();
+        self.built.insert(name.to_string(), client);
         Ok(p)
     }
 }
@@ -99,9 +122,32 @@ fn handle_for(
 
 impl LlmRouter {
     /// Builds handles for the chat, background and embedding routes.
+    /// `api_key_env` is looked up in the process environment.
     pub fn from_config(cfg: &LlmConfig, profiles: &ProfileSet) -> Result<Self> {
+        Self::build(cfg, profiles, &EnvVars::process(), None)
+    }
+
+    /// Same, looking `api_key_env` up in `env` (process environment plus env file).
+    pub fn from_config_env(cfg: &LlmConfig, profiles: &ProfileSet, env: &EnvVars) -> Result<Self> {
+        Self::build(cfg, profiles, env, None)
+    }
+
+    /// A router for a changed config. Providers whose settings did not
+    /// change keep their client.
+    pub fn rebuild(&self, cfg: &LlmConfig, profiles: &ProfileSet, env: &EnvVars) -> Result<Self> {
+        Self::build(cfg, profiles, env, Some(&self.clients))
+    }
+
+    fn build(
+        cfg: &LlmConfig,
+        profiles: &ProfileSet,
+        env: &EnvVars,
+        previous: Option<&BTreeMap<String, Client>>,
+    ) -> Result<Self> {
         let mut providers = Providers {
             cfg,
+            env,
+            previous,
             built: BTreeMap::new(),
         };
         let chat = handle_for(&mut providers, &cfg.chat, profiles, "llm.chat")?;
@@ -127,6 +173,7 @@ impl LlmRouter {
             chat,
             background,
             embedding,
+            clients: providers.built,
         })
     }
 

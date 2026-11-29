@@ -22,6 +22,7 @@ pub fn all() -> Router<ApiState> {
             "/v1/settings",
             get(system::get_settings).put(system::put_settings),
         )
+        .route("/v1/settings/locked", get(system::locked_settings))
         .route("/v1/models/profiles", get(system::model_profiles))
         .route("/v1/models/check", get(system::model_check))
         .route("/v1/watcher/incidents", get(system::incidents))

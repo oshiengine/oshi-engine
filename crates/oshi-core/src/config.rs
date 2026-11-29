@@ -1,5 +1,6 @@
 //! `oshi.toml`. Every section has defaults, so an empty file is valid and
-//! `oshi init` only writes what the user chose.
+//! `oshi init` only writes what the user chose. Env values go on top, see
+//! [`crate::env`].
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -7,6 +8,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::character::CharacterProfile;
+use crate::env::{EnvVars, LayeredConfig};
+use crate::paths::DataPaths;
 use crate::{Error, Result};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -39,6 +42,11 @@ impl EngineConfig {
         Ok(cfg)
     }
 
+    /// `oshi.toml` with the env file and the process environment on top.
+    pub fn load_effective(paths: &DataPaths) -> Result<Self> {
+        Ok(LayeredConfig::load(paths)?.into_effective())
+    }
+
     pub fn to_toml(&self) -> Result<String> {
         Ok(toml::to_string_pretty(self)?)
     }
@@ -50,6 +58,7 @@ impl EngineConfig {
                 self.character.timezone
             )));
         }
+        self.server.validate()?;
         for (name, p) in &self.llm.providers {
             if p.base_url.trim().is_empty() {
                 return Err(Error::config(format!(
@@ -73,10 +82,18 @@ impl EngineConfig {
 #[serde(default)]
 pub struct ServerConfig {
     /// Address the API listens on. Keep it on loopback and put a reverse
-    /// proxy in front when exposing it.
+    /// proxy in front when exposing it. Read at start only.
     pub bind: String,
-    /// Public base URL, used in links and by the web chat module.
+    /// Main domain of the UI and the API, used in links and by the web chat module.
     pub public_url: Option<String>,
+    /// Optional own domain for the chat part of the UI.
+    pub chat_url: Option<String>,
+    /// Optional own domain for novel mode.
+    pub novel_url: Option<String>,
+    /// Optional own domain for the settings UI.
+    pub settings_url: Option<String>,
+    /// More browser origins allowed to call the API. `*` allows any. The
+    /// UI domains above are always allowed.
     pub cors_origins: Vec<String>,
     /// Serve the settings UI from `<data>/ui` at `/ui`, when present.
     pub serve_ui: bool,
@@ -87,10 +104,89 @@ impl Default for ServerConfig {
         Self {
             bind: "127.0.0.1:7420".into(),
             public_url: None,
+            chat_url: None,
+            novel_url: None,
+            settings_url: None,
             cors_origins: Vec::new(),
             serve_ui: true,
         }
     }
+}
+
+impl ServerConfig {
+    fn urls(&self) -> [(&'static str, &Option<String>); 4] {
+        [
+            ("public_url", &self.public_url),
+            ("chat_url", &self.chat_url),
+            ("novel_url", &self.novel_url),
+            ("settings_url", &self.settings_url),
+        ]
+    }
+
+    fn validate(&self) -> Result<()> {
+        if self.bind.trim().parse::<std::net::SocketAddr>().is_err() {
+            return Err(Error::config(format!(
+                "server.bind `{}` is not an address like 127.0.0.1:7420",
+                self.bind
+            )));
+        }
+        for (key, url) in self.urls() {
+            if let Some(u) = url.as_deref().filter(|u| !u.trim().is_empty())
+                && origin_of(u).is_none()
+            {
+                return Err(Error::config(format!(
+                    "server.{key} `{u}` is not an http or https URL"
+                )));
+            }
+        }
+        for o in &self.cors_origins {
+            if o.trim() != "*" && origin_of(o).is_none() {
+                return Err(Error::config(format!(
+                    "server.cors_origins entry `{o}` is not an http or https origin"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Browser origins allowed to call the API: the UI domains plus
+    /// `cors_origins`, normalized. May contain `*`.
+    pub fn allowed_origins(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .urls()
+            .into_iter()
+            .filter_map(|(_, u)| u.as_deref().and_then(origin_of))
+            .collect();
+        for o in &self.cors_origins {
+            match o.trim() {
+                "*" => out.push("*".into()),
+                other => out.extend(origin_of(other)),
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+}
+
+/// `scheme://host[:port]` of an http(s) URL, lowercased, default port dropped.
+pub fn origin_of(url: &str) -> Option<String> {
+    let (scheme, rest) = url.trim().split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    let host = rest.split(['/', '?', '#']).next()?.to_ascii_lowercase();
+    let host = match host.rsplit_once('@') {
+        Some((_, h)) => h.to_string(),
+        None => host,
+    };
+    if host.is_empty() || host.contains(char::is_whitespace) {
+        return None;
+    }
+    let default_port = if scheme == "https" { ":443" } else { ":80" };
+    let host = host.strip_suffix(default_port).unwrap_or(&host).to_string();
+    Some(format!("{scheme}://{host}"))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -121,7 +217,7 @@ pub enum ProviderKind {
     Google,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProviderConfig {
     pub kind: ProviderKind,
@@ -151,12 +247,25 @@ impl Default for ProviderConfig {
 }
 
 impl ProviderConfig {
+    /// The key from `api_key_env` in the process environment, else `api_key`.
     pub fn resolve_api_key(&self) -> Option<String> {
         if let Some(env) = &self.api_key_env
             && let Ok(v) = std::env::var(env)
             && !v.is_empty()
         {
             return Some(v);
+        }
+        self.api_key.clone().filter(|k| !k.is_empty())
+    }
+
+    /// Like [`Self::resolve_api_key`], looking `api_key_env` up in `env`
+    /// (process environment plus env file).
+    pub fn resolve_api_key_in(&self, env: &EnvVars) -> Option<String> {
+        if let Some(name) = &self.api_key_env
+            && let Some(v) = env.get(name)
+            && !v.is_empty()
+        {
+            return Some(v.to_string());
         }
         self.api_key.clone().filter(|k| !k.is_empty())
     }

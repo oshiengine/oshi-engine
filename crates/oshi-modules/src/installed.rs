@@ -17,6 +17,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::compat::StoreStatus;
 use crate::manifest::Manifest;
 use crate::registry::StoreModule;
 
@@ -35,6 +36,18 @@ pub struct InstalledModule {
     pub installed_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub last_error: Option<String>,
+    /// Set while the module waits for a release that runs on the core.
+    /// A held module is disabled until an update check finds one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<Hold>,
+}
+
+/// Why a module is disabled: it has no release for this core yet.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Hold {
+    /// Core version the module waits for a release for.
+    pub core: Version,
+    pub since: DateTime<Utc>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -58,11 +71,15 @@ pub struct ModuleInfo {
     pub installed: InstalledModule,
     pub manifest: Manifest,
     pub running: bool,
-    /// `disabled`, `stopped`, `error`, `broken`, or the last supervisor
-    /// status: `starting`, `running`, `crashed`, `failed`, `rolled_back`.
+    /// `held`, `disabled`, `stopped`, `error`, `broken`, or the last
+    /// supervisor status: `starting`, `running`, `crashed`, `failed`,
+    /// `rolled_back`.
     pub status: String,
     /// Required settings that still need a value.
     pub missing_settings: Vec<String>,
+    /// Store releases seen from this core. Filled by
+    /// `ModuleManager::list_with_store` for store installs only.
+    pub store: Option<StoreStatus>,
 }
 
 /// A store module with what this engine would install.

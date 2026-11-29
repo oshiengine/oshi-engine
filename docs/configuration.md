@@ -2,57 +2,99 @@
 
 Every key has a default (`crates/oshi-core/src/config.rs`). A setting can come from three places, highest first:
 
-1. The env file and process environment. `.env.example` lists every setting; most lines are commented out.
+1. The environment: the process environment, then the env file. `.env.example` lists every setting; most lines are commented out.
 2. `oshi.toml` in the data directory. The settings UI, `PUT /v1/settings` and the CLI write here.
 3. The built-in default.
 
-`oshi config show` prints the effective config.
+`oshi config show` prints the effective config and lists the settings that come from env. `oshi doctor` reports the env file and any `OSHI_*` name that is not a setting. The code is in `crates/oshi-core/src/env.rs`.
 
 ## When a restart is needed
 
 Only in two cases:
 
-- the env file (or the container environment) changed;
+- the env file (or the container environment) changed. On bare metal the daemon checks the env file every 3 seconds and restarts itself when it changes. In Docker the values come from the container environment, so redeploy;
 - the software was updated. The launcher restarts on its own after an update.
 
-Everything changed in the settings UI applies live, LLM providers and models included. A setting that comes from the env file shows as locked in the UI with a marker saying where it is set, so nobody edits a value that the next start would override.
+Everything saved in the settings UI applies live. The only setting read at start is `server.bind`: when a save changes it, `PUT /v1/settings` answers `restart_required: true`.
 
-Status: env loading and the locked markers are planned. Today `PUT /v1/settings` applies the `character`, `life`, `emotion`, `memory` and `users` sections live; `server`, `llm`, `watcher`, `stance`, `modules`, `updates` and `logging` still answer `restart_required: true`. See `ROADMAP.md`.
+What a save does to work that is already running:
+
+- `llm`: the models are rebuilt and swapped in. A reply being written finishes on the old model. A provider whose settings did not change keeps its client, so `max_concurrency` still counts every request. A setup that cannot be built, such as an unknown provider kind or a bad URL, is refused and nothing is written.
+- `llm.embedding`: memories embedded with another model, or with another `dimensions`, drop out of vector search and are embedded again in the background. Vectors from two models are never compared.
+- `watcher`: new checks use the new limits at once, open chats included. Incidents and correction stats stay.
+- `stance`: new ratings use the new lock times. Opinions that are already locked keep their end time.
+- `logging`: the level and the log file switch at once. `RUST_LOG`, when set, wins over `logging.level`.
+- `server`: CORS and `serve_ui` read the config on every request.
+- `modules`, `updates`: handed to the module manager and the updater.
+
+## Locked settings
+
+A setting that comes from env is locked. Saves never write an env value into `oshi.toml`: the file keeps its own value for that key, or gets none, so removing the variable later brings the file value back. A save that tries to change a locked value keeps the env value and lists the path:
+
+```json
+{"saved": true, "restart_required": false, "locked_ignored": ["llm.chat.model"]}
+```
+
+`GET /v1/settings/locked` (`settings:read`) returns the locked paths with the variable behind each one. The settings UI shows them with a marker that they come from `.env`:
+
+```json
+{"locked": {"llm.chat.model": "OSHI_LLM__CHAT__MODEL", "server.public_url": "OSHI_PUBLIC_URL"}}
+```
+
+A save writes only the keys that changed and leaves the rest of `oshi.toml` as it was. The engine keeps the file it read at start, so edit `oshi.toml` by hand only while the engine is stopped.
 
 ## Env names
 
-`OSHI_` + the TOML path in capitals, with `__` between levels. Single underscores stay part of a key name.
+`OSHI_` + the TOML path in capitals, with `__` between levels. Single underscores stay part of a key name. Map keys such as provider names are lowercased, so give providers names made of lowercase letters, digits and `_`.
 
 | TOML | Env |
 |---|---|
 | `llm.chat.model` | `OSHI_LLM__CHAT__MODEL` |
 | `llm.providers.local.base_url` | `OSHI_LLM__PROVIDERS__LOCAL__BASE_URL` |
+| `llm.providers.open_router.api_key` | `OSHI_LLM__PROVIDERS__OPEN_ROUTER__API_KEY` |
 | `character.occupation.start` | `OSHI_CHARACTER__OCCUPATION__START` |
 | `life.user_quiet_hours` | `OSHI_LIFE__USER_QUIET_HOURS=[23, 8]` |
 
-Values are read as TOML values when they parse (numbers, booleans, arrays) and as strings otherwise. Values of keys ending in `api_key`, `token` or `password` are masked in the UI and the API.
+Values are read as TOML when they parse (numbers, booleans, arrays, inline tables) and as text otherwise. A text setting keeps `1234` or `09:00` as text. One variable sets one key: `OSHI_EMOTION__BASELINE__JOY=0.5` changes `joy` and keeps the other default baseline values. An inline table, such as `OSHI_LLM__EMBEDDING={ provider = "local", model = "nomic-embed-text" }`, sets the whole table and locks every key in it.
 
-Deployment settings also have short names:
+An `OSHI_*` name that is not a setting is logged and ignored. A value that does not fit its setting stops the start with an error that names the variable. Values of keys ending in `api_key`, `token` or `password` are masked in the UI and the API.
+
+Deployment settings also have short names. When both forms are set, the long one wins.
 
 | Env | Same as | Notes |
 |---|---|---|
-| `OSHI_BIND` | `server.bind` | env only: it is read when the process starts |
+| `OSHI_BIND` | `server.bind` | read at start only |
 | `OSHI_PUBLIC_URL` | `server.public_url` | main domain of the UI and API |
 | `OSHI_CHAT_URL`, `OSHI_NOVEL_URL`, `OSHI_SETTINGS_URL` | `server.chat_url`, `server.novel_url`, `server.settings_url` | optional separate domains for those parts of the UI (`deployment.md`) |
-| `OSHI_HOME` | | data directory, env only |
-| `OSHI_ENV_FILE` | | env file read on bare metal, default `<data>/.env`. Variables already in the environment win over the file |
-| `OSHI_INSTALL_MODULES` | | Docker: modules installed from the bundled store on first start |
+
+These variables are not settings and are never locked:
+
+| Env | Notes |
+|---|---|
+| `OSHI_HOME` | data directory |
+| `OSHI_ENV_FILE` | env file, default `<data>/.env`. Read from the process environment only |
+| `OSHI_INSTALL_MODULES` | Docker: modules installed from the bundled store on first start |
+| `OSHI_URL`, `OSHI_KEY` | CLI: API address and key of a running engine |
+| `OSHI_API_URL`, `OSHI_API_KEY`, `OSHI_MODULE_ID`, `OSHI_MODULE_DATA` | set by the supervisor for module processes |
+| `OSHI_LIVE_*` | harness live tests |
+| `RUST_LOG` | log filter; wins over `logging.level` |
+
+## Env file
+
+On bare metal the engine reads the env file named by `OSHI_ENV_FILE`, default `<data>/.env`. A missing file is fine. One `KEY=VALUE` per line; `#` starts a comment line, and in an unquoted value a `#` after a space starts a comment too. An `export ` prefix is allowed. Values can be in single quotes (taken as written) or double quotes (`\n`, `\t`, `\"` and `\\` work). A malformed line stops the start with its line number.
+
+Variables already in the process environment win over the file. The engine reads the file into memory and does not change its own environment; `api_key_env` looks in both.
 
 ## Keys
 
 ```toml
 [server]
-bind = "127.0.0.1:7420"          # env only (OSHI_BIND); loopback unless a reverse proxy is in front
+bind = "127.0.0.1:7420"          # read at start only; loopback unless a reverse proxy is in front
 public_url = "https://oshi.example.com"
-chat_url = ""                    # planned: optional separate domains for parts of the UI
+chat_url = ""                    # optional separate domains for parts of the UI
 novel_url = ""
 settings_url = ""
-cors_origins = []                # the configured UI domains are always allowed (planned)
+cors_origins = []                # more browser origins; the UI domains above are always allowed, "*" allows any
 serve_ui = true                  # today: <data>/ui at /ui; planned: one UI at /, /novel and /settings
 
 [locale]
@@ -61,15 +103,17 @@ default = "en"
 [llm.providers.local]
 kind = "openai-compatible"       # anthropic and google are planned
 base_url = "http://127.0.0.1:8080/v1"
-api_key_env = "OPENROUTER_API_KEY"   # or api_key = "..."
+api_key_env = "OPENROUTER_API_KEY"   # process env or env file; or api_key = "..."
 timeout_secs = 180
 max_concurrency = 1              # 1 for a single local GPU
+headers = { "X-Title" = "Oshi" } # optional extra HTTP headers
 
 [llm.chat]
 provider = "local"
 model = "qwen3-14b"
 profile = "qwen"                 # optional, detected from the model name
 temperature = 0.8
+max_output_tokens = 1024
 context_window = 16384
 
 [llm.background]                 # optional, defaults to llm.chat
@@ -79,11 +123,13 @@ model = "qwen3-4b"
 [llm.embedding]                  # optional; without it recall uses keywords
 provider = "local"
 model = "nomic-embed-text"
+dimensions = 768                 # optional; longer vectors are cut to this size
 
 [character]
 name = "Oshi"
 timezone = "Europe/Rome"
 age = 24                         # or birth_date = "2002-05-14"
+gender = "female"                # optional
 chronotype = "intermediate"      # early | intermediate | night
 sociability = 0.6                # 0..1
 stubbornness = 0.5               # 0..1, scales stance lock time

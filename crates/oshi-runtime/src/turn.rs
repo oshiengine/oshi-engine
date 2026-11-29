@@ -591,7 +591,7 @@ async fn generate_and_deliver(
     situation: &Situation,
 ) -> Result<()> {
     let cfg = engine.config();
-    let mut model = engine.inner.llm.chat.clone();
+    let mut model = engine.llm().chat.clone();
     let mut messages = base;
     if fit_budget(&model, &mut messages) {
         request_compaction(engine, ctx.chat.id, "context window full");

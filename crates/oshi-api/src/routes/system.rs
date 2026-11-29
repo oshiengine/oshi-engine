@@ -73,8 +73,9 @@ pub async fn get_settings(State(s): State<ApiState>, auth: Auth) -> ApiResult<Js
     Ok(Json(v))
 }
 
-/// Replaces the whole config. Character, life, emotion, memory, stance,
-/// watcher and users sections apply at once; server and llm need a restart.
+/// Replaces the whole config and applies it live. Only a changed
+/// `server.bind` needs a restart. Values set from env cannot change here;
+/// attempts are listed in `locked_ignored`.
 pub async fn put_settings(
     State(s): State<ApiState>,
     auth: Auth,
@@ -85,9 +86,18 @@ pub async fn put_settings(
     unmask(&mut body, &current);
     let cfg: EngineConfig =
         serde_json::from_value(body).map_err(|e| Error::invalid(format!("settings: {e}")))?;
-    cfg.validate()?;
-    let restart = s.engine.apply_config(cfg)?;
-    Ok(Json(json!({ "saved": true, "restart_required": restart })))
+    let applied = s.engine.apply_config(cfg).await?;
+    Ok(Json(json!({
+        "saved": true,
+        "restart_required": applied.restart_required,
+        "locked_ignored": applied.locked_ignored,
+    })))
+}
+
+/// Settings set from env, with the variable each comes from.
+pub async fn locked_settings(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
+    auth.require(Scope::SettingsRead)?;
+    Ok(Json(json!({ "locked": s.engine.locked_settings() })))
 }
 
 pub async fn model_profiles(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {

@@ -26,6 +26,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use chrono::{DateTime, NaiveDate, Utc};
 use oshi_core::config::EngineConfig;
 use oshi_core::emotion::EmotionState;
+use oshi_core::env::{EnvVars, LayeredConfig};
 use oshi_core::event::{Audience, EngineEvent};
 use oshi_core::feature;
 use oshi_core::ids::{ChatId, MemoryId, StanceId, UserId};
@@ -81,6 +82,17 @@ pub struct EngineStatus {
     pub embeddings: bool,
 }
 
+/// What a config save did.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ConfigApplied {
+    /// `server.bind` differs from the address the API runs on. It is the
+    /// only setting read at start.
+    pub restart_required: bool,
+    /// Paths set from env that the save tried to change. They keep their
+    /// env value.
+    pub locked_ignored: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct PlatformPresence {
     pub platform: Platform,
@@ -98,11 +110,21 @@ pub(crate) struct PresenceTrack {
 }
 
 pub(crate) struct Inner {
+    /// Effective config: `oshi.toml` with env on top.
     pub cfg: RwLock<EngineConfig>,
+    /// Every saved config, for parts outside the engine (modules, updater, logging).
+    pub cfg_tx: watch::Sender<EngineConfig>,
+    /// The file and env layers behind `cfg`.
+    pub layers: Mutex<LayeredConfig>,
+    /// One save at a time.
+    pub save_lock: tokio::sync::Mutex<()>,
+    /// `server.bind` at start; the API keeps listening there.
+    pub start_bind: String,
     pub paths: DataPaths,
     pub clock: SharedClock,
     pub db: Db,
-    pub llm: LlmRouter,
+    /// Swapped when the LLM settings change. Running turns keep their copy.
+    pub llm: RwLock<Arc<LlmRouter>>,
     pub prompts: PromptLibrary,
     pub personality: RwLock<String>,
     pub short: ShortMemory,
@@ -147,11 +169,22 @@ const WATCHER_STATS_KEY: &str = "watcher.correction_stats";
 
 impl Engine {
     /// Loads every subsystem from the data directory and starts the loops.
+    /// `cfg` is taken as the whole file layer, with no env overrides.
     pub async fn start(paths: DataPaths, cfg: EngineConfig, clock: SharedClock) -> Result<Self> {
+        Self::start_layered(paths, LayeredConfig::from_config(cfg)?, clock).await
+    }
+
+    /// Starts from `oshi.toml` with env on top (see [`LayeredConfig::load`]).
+    pub async fn start_layered(
+        paths: DataPaths,
+        layers: LayeredConfig,
+        clock: SharedClock,
+    ) -> Result<Self> {
+        let cfg = layers.effective().clone();
         paths.ensure()?;
         let db = Db::open(&paths.database())?;
         let profiles = ProfileSet::load(Some(&paths.model_profiles_dir()))?;
-        let llm = LlmRouter::from_config(&cfg.llm, &profiles)?;
+        let llm = LlmRouter::from_config_env(&cfg.llm, &profiles, layers.env().vars())?;
         let prompts = PromptLibrary::load(Some(&paths.engine_prompts_dir()));
         let personality = std::fs::read_to_string(paths.personality()).unwrap_or_default();
         let short = ShortMemory::new(&paths, cfg.memory.short_memory_max_chars);
@@ -176,12 +209,18 @@ impl Engine {
         }
         let (bg_tx, bg_rx) = mpsc::unbounded_channel();
         let (shutdown, _) = watch::channel(false);
+        let (cfg_tx, _) = watch::channel(cfg.clone());
+        let start_bind = cfg.server.bind.trim().to_string();
         let inner = Arc::new(Inner {
             cfg: RwLock::new(cfg),
+            cfg_tx,
+            layers: Mutex::new(layers),
+            save_lock: tokio::sync::Mutex::new(()),
+            start_bind,
             paths,
             clock: clock.clone(),
             db,
-            llm,
+            llm: RwLock::new(Arc::new(llm)),
             prompts,
             personality: RwLock::new(personality),
             short,
@@ -222,31 +261,121 @@ impl Engine {
         &self.inner.paths
     }
 
-    /// Saves a new config to `oshi.toml` and applies what can change live:
-    /// character, life, emotion, memory and user settings. Returns `true`
-    /// when other sections changed and need a restart.
-    pub fn apply_config(&self, cfg: EngineConfig) -> Result<bool> {
-        cfg.validate()?;
-        let old = self.config();
+    /// Saves a config and applies it live. Paths set from env keep their
+    /// env value and are never written to `oshi.toml`. A config that does
+    /// not validate, or an LLM setup that cannot be built, is rejected and
+    /// nothing is written. Modules, updates and logging follow through
+    /// [`Self::subscribe_config`].
+    pub async fn apply_config(&self, desired: EngineConfig) -> Result<ConfigApplied> {
+        let _save = self.inner.save_lock.lock().await;
+        let (plan, old, vars) = {
+            let layers = self
+                .inner
+                .layers
+                .lock()
+                .map_err(|_| Error::internal("config lock poisoned"))?;
+            (
+                layers.plan_save(&desired)?,
+                layers.effective().clone(),
+                layers.env().vars().clone(),
+            )
+        };
+        let cfg = plan.effective.clone();
         let same = |a: &dyn erased::Section, b: &dyn erased::Section| a.json() == b.json();
-        let restart = !same(&old.server, &cfg.server)
-            || !same(&old.llm, &cfg.llm)
-            || !same(&old.watcher, &cfg.watcher)
-            || !same(&old.stance, &cfg.stance)
-            || !same(&old.modules, &cfg.modules)
-            || !same(&old.updates, &cfg.updates)
-            || !same(&old.logging, &cfg.logging);
-        oshi_core::paths::write_atomic(&self.inner.paths.config_file(), cfg.to_toml()?.as_bytes())?;
+        let router = if same(&old.llm, &cfg.llm) {
+            None
+        } else {
+            let profiles = ProfileSet::load(Some(&self.inner.paths.model_profiles_dir()))?;
+            Some(self.llm().rebuild(&cfg.llm, &profiles, &vars)?)
+        };
+        oshi_core::paths::write_atomic(
+            &self.inner.paths.config_file(),
+            plan.file_toml()?.as_bytes(),
+        )?;
+        if let Ok(mut layers) = self.inner.layers.lock() {
+            layers.commit(&plan);
+        }
+        if let Ok(mut c) = self.inner.cfg.write() {
+            *c = cfg.clone();
+        }
+
+        if let Some(router) = router {
+            let embedding = router.embedding.clone();
+            if let Ok(mut l) = self.inner.llm.write() {
+                *l = Arc::new(router);
+            }
+            tracing::info!(model = %cfg.llm.chat.model, "llm settings applied");
+            match self.inner.long.set_embedder(embedding).await {
+                Ok(true) => {
+                    tracing::info!("embedding model changed, memories will be embedded again");
+                    let _ = self.inner.background.send(BackgroundJob::Backfill);
+                }
+                Ok(false) => {}
+                Err(e) => tracing::warn!(error = %e, "could not reload the memory index"),
+            }
+        }
         if let Ok(mut l) = self.inner.life.write() {
             *l = LifeSim::new(cfg.character.clone(), cfg.life.clone());
         }
         if let Ok(mut e) = self.inner.emotion_engine.write() {
             *e = EmotionEngine::new(&cfg.emotion, &cfg.character);
         }
-        if let Ok(mut c) = self.inner.cfg.write() {
-            *c = cfg;
+        if !same(&old.watcher, &cfg.watcher) {
+            self.inner.watcher.set_config(cfg.watcher.clone());
+            if let Ok(mut sessions) = self.inner.sessions.lock() {
+                for s in sessions.values_mut() {
+                    s.tool_guard.set_config(&cfg.watcher);
+                }
+            }
         }
-        Ok(restart)
+        if let Ok(mut l) = self.inner.stances.lock() {
+            l.set_config(cfg.stance.clone());
+        }
+        self.inner
+            .short
+            .set_max_chars(cfg.memory.short_memory_max_chars);
+        self.inner
+            .profiles
+            .set_max_chars(cfg.memory.profile_max_chars);
+        let restart_required = cfg.server.bind.trim() != self.inner.start_bind;
+        self.inner.cfg_tx.send_replace(cfg);
+        self.inner.scheduler.wake();
+        Ok(ConfigApplied {
+            restart_required,
+            locked_ignored: plan.locked_ignored,
+        })
+    }
+
+    /// Yields the config each time it is saved.
+    pub fn subscribe_config(&self) -> watch::Receiver<EngineConfig> {
+        self.inner.cfg_tx.subscribe()
+    }
+
+    /// Settings set from env, by TOML path, with the variable that sets each.
+    pub fn locked_settings(&self) -> std::collections::BTreeMap<String, String> {
+        self.inner
+            .layers
+            .lock()
+            .map(|l| l.locked())
+            .unwrap_or_default()
+    }
+
+    /// Env variables the config was read from: process environment over the env file.
+    pub fn env_vars(&self) -> EnvVars {
+        self.inner
+            .layers
+            .lock()
+            .map(|l| l.env().vars().clone())
+            .unwrap_or_default()
+    }
+
+    /// The server section alone, cheaper than [`Self::config`] per request.
+    pub fn server_config(&self) -> oshi_core::config::ServerConfig {
+        self.inner
+            .cfg
+            .read()
+            .map(|c| c.server.clone())
+            .unwrap_or_default()
     }
 
     pub fn delete_user_profile(&self, user: &UserId) -> Result<()> {
@@ -261,8 +390,19 @@ impl Engine {
         &self.inner.bus
     }
 
-    pub fn llm(&self) -> &LlmRouter {
-        &self.inner.llm
+    /// The current models. Cheap; a later settings save does not change
+    /// the copy already taken.
+    pub fn llm(&self) -> Arc<LlmRouter> {
+        self.inner
+            .llm
+            .read()
+            .map(|l| l.clone())
+            .unwrap_or_else(|e| e.into_inner().clone())
+    }
+
+    /// Vector space of the long-memory embedder, e.g. `nomic-embed-text`.
+    pub fn embedding_space(&self) -> Option<String> {
+        self.inner.long.embedding_space()
     }
 
     /// Stops the loops and saves state.
@@ -328,10 +468,10 @@ impl Engine {
                 .read()
                 .map(|m| m.keys().cloned().collect())
                 .unwrap_or_default(),
-            chat_model: format!(
-                "{}/{}",
-                self.inner.llm.chat.provider_name, self.inner.llm.chat.model
-            ),
+            chat_model: {
+                let llm = self.llm();
+                format!("{}/{}", llm.chat.provider_name, llm.chat.model)
+            },
             embeddings: self.inner.long.has_embedder(),
         })
     }

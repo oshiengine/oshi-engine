@@ -7,9 +7,13 @@
 //! taken before the update (binary and data) and starts the old version
 //! again. The launcher itself is old code in memory, so a broken new
 //! binary cannot break the rollback.
+//!
+//! The daemon also exits with [`RESTART_CODE`] when the env file changes,
+//! so the new values are read on the next start.
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -17,11 +21,14 @@ use anyhow::Context;
 use async_trait::async_trait;
 use oshi_api::ApiState;
 use oshi_core::config::EngineConfig;
+use oshi_core::env::{ENV_FILE_VAR, LayeredConfig};
 use oshi_core::paths::DataPaths;
 use oshi_core::scope::{AccessLevel, Scope};
 use oshi_modules::{HealthProbe, KeyProvider, ModuleManager, Supervisor};
 use oshi_runtime::Engine;
 use oshi_update::{MarkerState, Updater};
+
+use crate::logging::Logging;
 
 /// Exit code the daemon uses to ask the launcher for a restart.
 pub const RESTART_CODE: u8 = 42;
@@ -47,32 +54,35 @@ async fn shutdown_signal() {
     }
 }
 
-fn init_logging(
-    paths: &DataPaths,
-    cfg: &EngineConfig,
-) -> Option<tracing_appender::non_blocking::WorkerGuard> {
-    use tracing_subscriber::layer::SubscriberExt;
-    use tracing_subscriber::util::SubscriberInitExt;
-    use tracing_subscriber::{EnvFilter, fmt};
-    let filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(&cfg.logging.level));
-    let stdout = fmt::layer().with_target(false);
-    if cfg.logging.file {
-        let appender = tracing_appender::rolling::daily(paths.logs_dir(), "oshi.log");
-        let (writer, guard) = tracing_appender::non_blocking(appender);
-        let file = fmt::layer().with_ansi(false).with_writer(writer);
-        let _ = tracing_subscriber::registry()
-            .with(filter)
-            .with(stdout)
-            .with(file)
-            .try_init();
-        Some(guard)
-    } else {
-        let _ = tracing_subscriber::registry()
-            .with(filter)
-            .with(stdout)
-            .try_init();
-        None
+/// Env file the daemon watches: `OSHI_ENV_FILE` from the process, else `<data>/.env`.
+fn env_file(paths: &DataPaths) -> PathBuf {
+    oshi_core::env::env_file_path(paths, std::env::var(ENV_FILE_VAR).ok().as_deref())
+}
+
+/// Resolves once the env file changed (created, edited or removed) and
+/// stayed the same for one more check, so a half-written file is not read.
+async fn env_file_changed(path: PathBuf, start: Option<u64>) {
+    let mut tick = tokio::time::interval(Duration::from_secs(3));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut seen = start;
+    loop {
+        tick.tick().await;
+        let now = oshi_core::env::file_fingerprint(&path);
+        if now != start && now == seen {
+            return;
+        }
+        seen = now;
+    }
+}
+
+/// Logs `OSHI_*` variables that are not settings.
+fn log_env_warnings(layers: &LayeredConfig) {
+    for w in layers.env().warnings() {
+        let msg = match &w.path {
+            Some(p) => oshi_i18n::ta("cli-env-unknown-path", &[("var", &w.var), ("path", p)]),
+            None => oshi_i18n::ta("cli-env-unknown", &[("var", &w.var)]),
+        };
+        tracing::warn!("{msg}");
     }
 }
 
@@ -142,10 +152,19 @@ impl HealthProbe for EngineHealth {
 }
 
 pub async fn daemon(paths: &DataPaths) -> anyhow::Result<u8> {
-    let cfg = EngineConfig::load(&paths.config_file())
-        .context("load oshi.toml (run `oshi init` first)")?;
-    let _log = init_logging(paths, &cfg);
-    let engine = Engine::start(paths.clone(), cfg.clone(), oshi_core::time::system_clock()).await?;
+    let env_path = env_file(paths);
+    // Taken before reading, so an edit during start still counts.
+    let env_print = oshi_core::env::file_fingerprint(&env_path);
+    let layers = LayeredConfig::load(paths).context("load oshi.toml and env")?;
+    let cfg = layers.effective().clone();
+    let logging = Logging::init(paths, &cfg.logging, layers.env().vars());
+    log_env_warnings(&layers);
+    let engine =
+        Engine::start_layered(paths.clone(), layers, oshi_core::time::system_clock()).await?;
+    tokio::spawn(crate::logging::follow(
+        logging.clone(),
+        engine.subscribe_config(),
+    ));
     let version: semver::Version = oshi_core::ENGINE_VERSION.parse()?;
     let modules = Arc::new(ModuleManager::open(
         paths,
@@ -180,10 +199,23 @@ pub async fn daemon(paths: &DataPaths) -> anyhow::Result<u8> {
     );
     modules.start_enabled().await;
 
-    let auto = tokio::spawn(auto_updates(state.clone(), cfg.clone()));
+    // Live `modules` and `updates` settings, and the update checks.
+    tokio::spawn(follow_config(
+        engine.subscribe_config(),
+        modules.clone(),
+        updater.clone(),
+    ));
+    let auto = tokio::spawn(auto_updates(state.clone(), engine.subscribe_config()));
     let code = tokio::select! {
         _ = shutdown_signal() => 0,
         _ = restart.notified() => RESTART_CODE,
+        _ = env_file_changed(env_path.clone(), env_print) => {
+            tracing::info!(
+                "{}",
+                oshi_i18n::ta("cli-serve-env-changed", &[("path", &env_path.display().to_string())])
+            );
+            RESTART_CODE
+        }
         r = server_died(&server) => { tracing::error!("api server stopped: {r}"); 1 }
     };
     tracing::info!("{}", oshi_i18n::t("cli-serve-stopping"));
@@ -192,6 +224,7 @@ pub async fn daemon(paths: &DataPaths) -> anyhow::Result<u8> {
     engine.shutdown().await;
     let _ = stop_tx.send(());
     let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+    logging.flush();
     Ok(code)
 }
 
@@ -204,49 +237,147 @@ async fn server_died(h: &tokio::task::JoinHandle<oshi_core::Result<()>>) -> Stri
     }
 }
 
-/// Periodic update checks for the engine and modules.
-async fn auto_updates(state: ApiState, cfg: EngineConfig) {
-    // First check a few minutes after start, then on the configured interval.
-    let mut wait = Duration::from_secs(300);
+/// Pushes each saved `modules` and `updates` section to the module
+/// manager (which passes it to its supervisor) and the updater.
+async fn follow_config(
+    mut rx: tokio::sync::watch::Receiver<EngineConfig>,
+    modules: Arc<ModuleManager>,
+    updater: Arc<Updater>,
+) {
+    while rx.changed().await.is_ok() {
+        let cfg = rx.borrow_and_update().clone();
+        modules.set_config(cfg.modules);
+        updater.set_config(cfg.updates);
+    }
+}
+
+/// First periodic check after start.
+const FIRST_CHECK: Duration = Duration::from_secs(300);
+
+fn check_interval(cfg: &EngineConfig) -> Duration {
+    Duration::from_secs(cfg.updates.check_interval_hours.max(1) * 3600)
+}
+
+fn log_module_updates(results: Vec<(String, oshi_core::Result<Option<semver::Version>>)>) {
+    for (id, r) in results {
+        match r {
+            Ok(Some(v)) => tracing::info!(module = %id, version = %v, "module updated"),
+            Ok(None) => {}
+            Err(e) => tracing::warn!(module = %id, error = %e, "module update failed"),
+        }
+    }
+}
+
+/// Periodic update checks for modules and the engine. The config is read
+/// again for every check, and a saved config moves the next check to
+/// the new interval at once.
+async fn auto_updates(state: ApiState, mut cfg_rx: tokio::sync::watch::Receiver<EngineConfig>) {
+    // Modules held by a core update get their first check right away.
+    if state.engine.config().modules.auto_update && !state.modules.held_ids().is_empty() {
+        log_module_updates(state.modules.update_held().await);
+    }
+    let mut last: Option<tokio::time::Instant> = None;
+    let mut due = tokio::time::Instant::now() + FIRST_CHECK;
     loop {
-        tokio::time::sleep(wait).await;
-        wait = Duration::from_secs(cfg.updates.check_interval_hours.max(1) * 3600);
-        if cfg.modules.auto_update {
-            for (id, r) in state.modules.update_all().await {
-                match r {
-                    Ok(Some(v)) => tracing::info!(module = %id, version = %v, "module updated"),
-                    Ok(None) => {}
-                    Err(e) => tracing::warn!(module = %id, error = %e, "module update failed"),
+        tokio::select! {
+            _ = tokio::time::sleep_until(due) => {}
+            changed = cfg_rx.changed() => {
+                if changed.is_err() {
+                    return;
                 }
+                if let Some(at) = last {
+                    due = at + check_interval(&state.engine.config());
+                }
+                continue;
             }
         }
-        match state.updater.check().await {
-            Ok(Some(rel)) if cfg.updates.auto => {
-                tracing::info!(version = %rel.version, "installing engine update");
-                match oshi_api::apply_update(&state, &rel).await {
-                    Ok(()) => {
-                        state.restart.notify_one();
-                        return;
-                    }
-                    Err(e) => tracing::warn!(error = %e, "engine update failed"),
-                }
-            }
-            Ok(Some(rel)) => tracing::info!(version = %rel.version, "engine update available"),
-            Ok(None) => {}
-            Err(e) => tracing::debug!(error = %e, "update check failed"),
+        let cfg = state.engine.config();
+        let now = tokio::time::Instant::now();
+        last = Some(now);
+        due = now + check_interval(&cfg);
+        if update_round(&state, &cfg).await {
+            return;
+        }
+    }
+}
+
+/// One round of checks. True when an engine update was installed and
+/// the restart was requested.
+async fn update_round(state: &ApiState, cfg: &EngineConfig) -> bool {
+    if cfg.modules.auto_update {
+        log_module_updates(state.modules.update_all().await);
+    }
+    let rel = match state.updater.check().await {
+        Ok(Some(rel)) => rel,
+        Ok(None) => return false,
+        Err(e) => {
+            tracing::debug!(error = %e, "update check failed");
+            return false;
+        }
+    };
+    if !cfg.updates.auto {
+        tracing::info!(version = %rel.version, "engine update available");
+        return false;
+    }
+    // Core auto-update waits until every enabled module can follow.
+    let waiting = state
+        .modules
+        .check_core(&rel.version)
+        .await
+        .auto_waits_for(cfg.modules.auto_update);
+    if !waiting.is_empty() {
+        tracing::info!(
+            version = %rel.version,
+            modules = %waiting.join(", "),
+            "engine update waits for modules without a release for it"
+        );
+        state.engine.events().publish(
+            oshi_core::event::Audience::Admin,
+            oshi_core::event::EngineEvent::UpdateStatus {
+                component: "engine".into(),
+                status: "waiting".into(),
+                detail: Some(format!("{}: {}", rel.version, waiting.join(", "))),
+            },
+        );
+        return false;
+    }
+    tracing::info!(version = %rel.version, "installing engine update");
+    match oshi_api::apply_update(state, &rel, &[]).await {
+        Ok(()) => {
+            state.restart.notify_one();
+            true
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "engine update failed");
+            false
         }
     }
 }
 
 pub async fn launcher(paths: &DataPaths) -> anyhow::Result<u8> {
     let exe = std::env::current_exe()?;
-    let cfg = EngineConfig::load(&paths.config_file())
-        .context("load oshi.toml (run `oshi init` first)")?;
     let version: semver::Version = oshi_core::ENGINE_VERSION.parse()?;
-    let updater = Updater::new(cfg.updates.clone(), paths.clone(), version);
-    let url = format!("http://{}", cfg.server.bind);
+    let mut last_good: Option<EngineConfig> = None;
     let mut crashes: VecDeque<Instant> = VecDeque::new();
     loop {
+        // Read again on every start: the env file, a save or a restore may
+        // have changed the bind address or the update settings.
+        let cfg = match EngineConfig::load_effective(paths) {
+            Ok(c) => c,
+            Err(e) => match &last_good {
+                Some(c) => {
+                    eprintln!(
+                        "{}",
+                        oshi_i18n::ta("cli-serve-config-error", &[("error", &e.to_string())])
+                    );
+                    c.clone()
+                }
+                None => return Err(anyhow::Error::new(e).context("load oshi.toml and env")),
+            },
+        };
+        last_good = Some(cfg.clone());
+        let updater = Updater::new(cfg.updates.clone(), paths.clone(), version.clone());
+        let url = format!("http://{}", cfg.server.bind);
         let mut child = tokio::process::Command::new(&exe)
             .arg("daemon")
             .arg("--home")

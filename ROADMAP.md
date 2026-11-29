@@ -34,10 +34,10 @@ Every milestone follows these rules:
 - [x] Engine self-update with backup and automatic restore
 - [x] Automatic update switches: `modules.auto_update` on by default, `updates.auto` (core) off by default
 - [x] Module updates move only to releases whose `engine` range includes the running core
-- [ ] Core auto-update waits until every enabled module has a release for the new core; a manual core update lists the modules it would leave behind and disables them until a compatible release exists
-- [ ] Live settings everywhere: LLM providers and models, watcher, stance, modules, updates and logging apply on save without a restart (only `server.bind` is read at start)
-- [ ] Env file: `OSHI_<SECTION>__<KEY>` for every setting, `OSHI_ENV_FILE` on bare metal, env values win over `oshi.toml` and show as locked in the UI
-- [ ] `.env.example` with every setting, most lines commented out
+- [x] Core auto-update waits until every enabled module has a release for the new core; a manual core update lists the modules it would leave behind and disables them until a compatible release exists
+- [x] Live settings everywhere: LLM providers and models, watcher, stance, modules, updates and logging apply on save without a restart (only `server.bind` is read at start)
+- [x] Env file: `OSHI_<SECTION>__<KEY>` for every setting, `OSHI_ENV_FILE` on bare metal, env values win over `oshi.toml` and show as locked in the UI
+- [x] `.env.example` with every setting, most lines commented out
 - [ ] Release pipeline: tagged builds for Linux x86_64 and aarch64, checksums, store index repository
 - [x] End-to-end run against a real local model (Ollama, qwen2.5 3B) in the harness
 - [ ] Prompt and default tuning on 7B+ models; a long multi-day run with a manual clock

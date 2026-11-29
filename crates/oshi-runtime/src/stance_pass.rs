@@ -37,7 +37,7 @@ pub(crate) async fn run(
         let relevant = ledger.relevant(Some(user.id), latest, None, cfg.stance.max_in_prompt);
         return oshi_stance::prompt_block(&relevant, now);
     }
-    let llm = &engine.inner.llm;
+    let llm = engine.llm();
     let persona = truncate_chars(&engine.personality(), 1500);
     let system = match engine.inner.prompts.raw("stance_extract") {
         Some(custom) => custom.to_string(),
@@ -90,10 +90,14 @@ pub(crate) async fn run(
         }
     }
 
-    let embed = |text: String| async move {
-        match &engine.inner.llm.embedding {
-            Some(e) => e.embed_one(&text).await.ok(),
-            None => None,
+    let embedder = llm.embedding.clone();
+    let embed = |text: String| {
+        let embedder = embedder.clone();
+        async move {
+            match embedder {
+                Some(e) => e.embed_one(&text).await.ok(),
+                None => None,
+            }
         }
     };
     let mut items = Vec::new();
