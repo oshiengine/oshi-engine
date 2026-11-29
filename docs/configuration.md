@@ -1,13 +1,59 @@
 # Configuration
 
-`oshi.toml` in the data directory. Every key has a default (`crates/oshi-core/src/config.rs`), so only changed values need to be written. `oshi config show` prints the effective config. `PUT /v1/settings` saves it and applies the `character`, `life`, `emotion`, `memory` and `users` sections at once; the others need a restart.
+Every key has a default (`crates/oshi-core/src/config.rs`). A setting can come from three places, highest first:
+
+1. The env file and process environment. `.env.example` lists every setting; most lines are commented out.
+2. `oshi.toml` in the data directory. The settings UI, `PUT /v1/settings` and the CLI write here.
+3. The built-in default.
+
+`oshi config show` prints the effective config.
+
+## When a restart is needed
+
+Only in two cases:
+
+- the env file (or the container environment) changed;
+- the software was updated. The launcher restarts on its own after an update.
+
+Everything changed in the settings UI applies live, LLM providers and models included. A setting that comes from the env file shows as locked in the UI with a marker saying where it is set, so nobody edits a value that the next start would override.
+
+Status: env loading and the locked markers are planned. Today `PUT /v1/settings` applies the `character`, `life`, `emotion`, `memory` and `users` sections live; `server`, `llm`, `watcher`, `stance`, `modules`, `updates` and `logging` still answer `restart_required: true`. See `ROADMAP.md`.
+
+## Env names
+
+`OSHI_` + the TOML path in capitals, with `__` between levels. Single underscores stay part of a key name.
+
+| TOML | Env |
+|---|---|
+| `llm.chat.model` | `OSHI_LLM__CHAT__MODEL` |
+| `llm.providers.local.base_url` | `OSHI_LLM__PROVIDERS__LOCAL__BASE_URL` |
+| `character.occupation.start` | `OSHI_CHARACTER__OCCUPATION__START` |
+| `life.user_quiet_hours` | `OSHI_LIFE__USER_QUIET_HOURS=[23, 8]` |
+
+Values are read as TOML values when they parse (numbers, booleans, arrays) and as strings otherwise. Values of keys ending in `api_key`, `token` or `password` are masked in the UI and the API.
+
+Deployment settings also have short names:
+
+| Env | Same as | Notes |
+|---|---|---|
+| `OSHI_BIND` | `server.bind` | env only: it is read when the process starts |
+| `OSHI_PUBLIC_URL` | `server.public_url` | main domain of the UI and API |
+| `OSHI_CHAT_URL`, `OSHI_NOVEL_URL`, `OSHI_SETTINGS_URL` | `server.chat_url`, `server.novel_url`, `server.settings_url` | optional separate domains for those parts of the UI (`deployment.md`) |
+| `OSHI_HOME` | | data directory, env only |
+| `OSHI_ENV_FILE` | | env file read on bare metal, default `<data>/.env`. Variables already in the environment win over the file |
+| `OSHI_INSTALL_MODULES` | | Docker: modules installed from the bundled store on first start |
+
+## Keys
 
 ```toml
 [server]
-bind = "127.0.0.1:7420"          # keep on loopback, use a reverse proxy for public access
+bind = "127.0.0.1:7420"          # env only (OSHI_BIND); loopback unless a reverse proxy is in front
 public_url = "https://oshi.example.com"
-cors_origins = []
-serve_ui = true                  # serve <data>/ui at /ui when present
+chat_url = ""                    # planned: optional separate domains for parts of the UI
+novel_url = ""
+settings_url = ""
+cors_origins = []                # the configured UI domains are always allowed (planned)
+serve_ui = true                  # today: <data>/ui at /ui; planned: one UI at /, /novel and /settings
 
 [locale]
 default = "en"
@@ -112,13 +158,13 @@ max_retries = 2
 
 [modules]
 registry_url = "https://raw.githubusercontent.com/oshiengine/oshi-modules/main/index.json"
-auto_update = true
+auto_update = true               # modules update on their own, only to releases this core can run
 health_timeout_secs = 30
 restart_backoff_secs = 5
 
 [updates]
 channel = "stable"               # stable | beta
-auto = true
+auto = false                     # core updates wait for the owner unless turned on
 check_interval_hours = 12
 github_repo = "oshiengine/oshi-engine"
 keep_backups = 3

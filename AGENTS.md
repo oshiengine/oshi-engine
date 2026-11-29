@@ -41,6 +41,8 @@ docs/              documentation for agents and contributors
 - Time-dependent algorithms take `now` as a parameter and never call `Utc::now()` themselves. The engine reads time through `oshi_core::time::Clock`.
 - The life simulation must stay deterministic for a given seed and date. Use `oshi_core::rng::SplitMix64`, not `rand`.
 - Integrations use the real service API (the real Telegram Bot API, a real OpenAI-compatible server). No mock implementations in the repo.
+- New settings must apply live when saved from the settings UI. A restart is only allowed for env file changes and software updates. Every setting also gets an env name (`docs/configuration.md`) and a commented line in `.env.example`.
+- Every UI view is designed for 16:9 and 1:2 first (`docs/frontend.md`).
 - `unsafe` is forbidden in the workspace.
 - Keep code comments short and plain.
 - Do not add AI co-author trailers to commits.
@@ -73,6 +75,7 @@ cargo run -p oshi-cli -- serve --home /tmp/oshi
 | Writing a module | `docs/modules.md`, `crates/oshi-module-sdk`, `modules/telegram` |
 | API routes and events | `docs/api.md`, `crates/oshi-api/src/routes` |
 | Updates and backups | `docs/updates.md` |
+| Docker, Dokploy, env file, UI domains | `docs/deployment.md` |
 | Config keys | `docs/configuration.md`, `crates/oshi-core/src/config.rs` |
 | UI conventions | `docs/frontend.md` |
 
