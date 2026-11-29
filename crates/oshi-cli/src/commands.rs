@@ -1,0 +1,894 @@
+//! Management commands. They all go through the API of a running engine,
+//! except `config` and the local parts of `doctor`.
+
+use std::path::PathBuf;
+
+use anyhow::{Context, bail};
+use clap::Subcommand;
+use oshi_core::config::EngineConfig;
+use oshi_core::paths::DataPaths;
+use serde_json::{Value, json};
+
+use crate::client::Api;
+
+fn s(v: &Value, ptr: &str) -> String {
+    match v.pointer(ptr) {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Null) | None => String::new(),
+        Some(other) => other.to_string(),
+    }
+}
+
+fn print_json(v: &Value) {
+    println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
+}
+
+fn edit_text(initial: &str) -> anyhow::Result<String> {
+    let editor = std::env::var("VISUAL")
+        .or_else(|_| std::env::var("EDITOR"))
+        .unwrap_or_else(|_| "nano".into());
+    let path = std::env::temp_dir().join(format!("oshi-edit-{}.md", std::process::id()));
+    std::fs::write(&path, initial)?;
+    let status = std::process::Command::new(&editor)
+        .arg(&path)
+        .status()
+        .with_context(|| format!("run editor `{editor}`"))?;
+    if !status.success() {
+        bail!("editor exited with {status}");
+    }
+    let text = std::fs::read_to_string(&path)?;
+    let _ = std::fs::remove_file(&path);
+    Ok(text)
+}
+
+pub async fn status(api: &Api) -> anyhow::Result<()> {
+    let v: Value = api.get("/v1/status").await?;
+    println!("{}  v{}", s(&v, "/character"), s(&v, "/version"));
+    println!("  doing    {}", s(&v, "/doing"));
+    println!("  mood     {}", s(&v, "/mood"));
+    println!(
+        "  model    {}  (embeddings: {})",
+        s(&v, "/chat_model"),
+        s(&v, "/embeddings")
+    );
+    println!(
+        "  memories {}  sessions {}  queued {}",
+        s(&v, "/memories"),
+        s(&v, "/open_sessions"),
+        s(&v, "/pending_jobs")
+    );
+    if let Some(list) = v["presence"].as_array() {
+        for p in list {
+            let on = if p["online"].as_bool().unwrap_or(false) {
+                "online "
+            } else {
+                "offline"
+            };
+            println!("  {:<10} {on}  until {}", s(p, "/platform"), s(p, "/until"));
+        }
+    }
+    if let Some(m) = v["modules"].as_array() {
+        let names: Vec<String> = m
+            .iter()
+            .filter_map(|x| x.as_str().map(str::to_string))
+            .collect();
+        println!(
+            "  modules  {}",
+            if names.is_empty() {
+                "-".into()
+            } else {
+                names.join(", ")
+            }
+        );
+    }
+    Ok(())
+}
+
+pub async fn doctor(
+    paths: &DataPaths,
+    url: Option<String>,
+    key: Option<String>,
+) -> anyhow::Result<()> {
+    let ok = oshi_i18n::t("cli-doctor-ok");
+    let fail = oshi_i18n::t("cli-doctor-fail");
+    print!("config     ");
+    let cfg = match EngineConfig::load(&paths.config_file()) {
+        Ok(c) => {
+            println!("{ok}  {}", paths.config_file().display());
+            c
+        }
+        Err(e) => {
+            println!("{fail}  {e}");
+            return Ok(());
+        }
+    };
+    print!("database   ");
+    match oshi_store::Db::open(&paths.database()) {
+        Ok(db) => println!("{ok}  schema v{}", db.schema_version().unwrap_or(0)),
+        Err(e) => println!("{fail}  {e}"),
+    }
+    print!("personality ");
+    match std::fs::read_to_string(paths.personality()) {
+        Ok(t) if !t.trim().is_empty() => println!("{ok}  {} words", t.split_whitespace().count()),
+        _ => println!("{fail}  empty: {}", paths.personality().display()),
+    }
+    let profiles = oshi_llm::ProfileSet::load(Some(&paths.model_profiles_dir()))?;
+    match oshi_llm::LlmRouter::from_config(&cfg.llm, &profiles) {
+        Ok(router) => {
+            println!(
+                "model      {} via {} (profile {})",
+                router.chat.model, router.chat.provider_name, router.chat.profile.id
+            );
+            for (name, r) in router.check().await {
+                match r {
+                    Ok(()) => println!("provider   {ok}  {name}"),
+                    Err(e) => println!("provider   {fail}  {name}: {e}"),
+                }
+            }
+            match &router.embedding {
+                Some(e) => match e.embed_one("hello").await {
+                    Ok(v) => println!("embedding  {ok}  {} ({} dims)", e.model, v.len()),
+                    Err(err) => println!("embedding  {fail}  {}: {err}", e.model),
+                },
+                None => println!("embedding  -  none configured, recall uses keywords"),
+            }
+        }
+        Err(e) => println!("model      {fail}  {e}"),
+    }
+    print!("engine     ");
+    match Api::new(paths, url, key) {
+        Ok(api) => match api.get::<Value>("/health").await {
+            Ok(v) => println!("{ok}  running v{} at {}", s(&v, "/version"), api.base),
+            Err(e) => println!("-  {e}"),
+        },
+        Err(e) => println!("-  {e}"),
+    }
+    Ok(())
+}
+
+#[derive(Subcommand)]
+pub enum KeyCmd {
+    /// Create a key. Levels: viewer, user, module, admin, owner
+    Create {
+        name: String,
+        #[arg(long, default_value = "viewer")]
+        level: String,
+        /// Bind a user-level key to this user id
+        #[arg(long)]
+        user: Option<String>,
+        /// Bind a module-level key to this module id
+        #[arg(long)]
+        module: Option<String>,
+        /// Narrow the scopes (repeatable), e.g. --scope chat:send
+        #[arg(long = "scope")]
+        scopes: Vec<String>,
+    },
+    List,
+    Revoke {
+        id: String,
+    },
+}
+
+pub async fn key(api: &Api, c: KeyCmd) -> anyhow::Result<()> {
+    match c {
+        KeyCmd::Create {
+            name,
+            level,
+            user,
+            module,
+            scopes,
+        } => {
+            let body = json!({
+                "name": name, "level": level, "user_id": user, "module_id": module,
+                "scopes": if scopes.is_empty() { Value::Null } else { json!(scopes) },
+            });
+            let v: Value = api.post("/v1/keys", &body).await?;
+            println!("{}", oshi_i18n::t("cli-key-created"));
+            println!("  {}", s(&v, "/token"));
+        }
+        KeyCmd::List => {
+            let v: Value = api.get("/v1/keys").await?;
+            for k in v.as_array().into_iter().flatten() {
+                let state = if k["revoked_at"].is_null() {
+                    "active "
+                } else {
+                    "revoked"
+                };
+                println!(
+                    "{}  {state}  {:<7} {:<20} oshi_{}_…",
+                    s(k, "/id"),
+                    s(k, "/level"),
+                    s(k, "/name"),
+                    s(k, "/prefix")
+                );
+            }
+        }
+        KeyCmd::Revoke { id } => {
+            let _: Value = api.delete(&format!("/v1/keys/{id}")).await?;
+            println!("{}", oshi_i18n::t("cli-key-revoked"));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Subcommand)]
+pub enum UserCmd {
+    Add {
+        name: String,
+        /// member, admin, guest
+        #[arg(long, default_value = "member")]
+        role: String,
+        #[arg(long)]
+        timezone: Option<String>,
+        #[arg(long)]
+        locale: Option<String>,
+    },
+    List,
+    Show {
+        id: String,
+    },
+    Remove {
+        id: String,
+    },
+    /// Approve a pending user or re-enable one
+    Enable {
+        id: String,
+    },
+    Disable {
+        id: String,
+    },
+    /// Link a platform account, e.g. `oshi user link <id> telegram 123456789`
+    Link {
+        id: String,
+        platform: String,
+        external_id: String,
+    },
+    Unlink {
+        id: String,
+        platform: String,
+        external_id: String,
+    },
+    /// Turn a feature on, off, or back to the default for one user
+    Feature {
+        id: String,
+        feature: String,
+        state: String,
+    },
+    /// Nudge her reply priority for this user (-1..1)
+    Priority {
+        id: String,
+        bias: f32,
+    },
+}
+
+pub async fn user(api: &Api, c: UserCmd) -> anyhow::Result<()> {
+    match c {
+        UserCmd::Add {
+            name,
+            role,
+            timezone,
+            locale,
+        } => {
+            let v: Value = api
+                .post("/v1/users", &json!({ "display_name": name, "role": role, "timezone": timezone, "locale": locale }))
+                .await?;
+            println!(
+                "{}",
+                oshi_i18n::ta(
+                    "cli-user-added",
+                    &[("name", &s(&v, "/display_name")), ("id", &s(&v, "/id"))]
+                )
+            );
+        }
+        UserCmd::List => {
+            let v: Value = api.get("/v1/users").await?;
+            for e in v.as_array().into_iter().flatten() {
+                let ids: Vec<String> = e["identities"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|i| format!("{}:{}", s(i, "/platform"), s(i, "/external_id")))
+                    .collect();
+                let on = if e["user"]["enabled"].as_bool().unwrap_or(false) {
+                    ""
+                } else {
+                    " (disabled)"
+                };
+                println!(
+                    "{}  {:<8} {}{on}  {}",
+                    s(e, "/user/id"),
+                    s(e, "/user/role"),
+                    s(e, "/user/display_name"),
+                    ids.join(" ")
+                );
+            }
+        }
+        UserCmd::Show { id } => {
+            let v: Value = api.get(&format!("/v1/users/{id}")).await?;
+            print_json(&v);
+            let r: Value = api.get(&format!("/v1/users/{id}/relationship")).await?;
+            print_json(&r);
+        }
+        UserCmd::Remove { id } => {
+            let _: Value = api.delete(&format!("/v1/users/{id}")).await?;
+            println!("{}", oshi_i18n::t("cli-user-removed"));
+        }
+        UserCmd::Enable { id } | UserCmd::Disable { id } if false => unreachable!("{id}"),
+        UserCmd::Enable { id } => {
+            let _: Value = api
+                .patch(&format!("/v1/users/{id}"), &json!({ "enabled": true }))
+                .await?;
+        }
+        UserCmd::Disable { id } => {
+            let _: Value = api
+                .patch(&format!("/v1/users/{id}"), &json!({ "enabled": false }))
+                .await?;
+        }
+        UserCmd::Link {
+            id,
+            platform,
+            external_id,
+        } => {
+            let _: Value = api
+                .post(
+                    &format!("/v1/users/{id}/identities"),
+                    &json!({ "platform": platform, "external_id": external_id }),
+                )
+                .await?;
+            println!(
+                "{}",
+                oshi_i18n::ta(
+                    "cli-user-linked",
+                    &[
+                        ("platform", &platform),
+                        ("external", &external_id),
+                        ("name", &id)
+                    ]
+                )
+            );
+        }
+        UserCmd::Unlink {
+            id,
+            platform,
+            external_id,
+        } => {
+            let _: Value = api
+                .delete(&format!(
+                    "/v1/users/{id}/identities/{platform}/{external_id}"
+                ))
+                .await?;
+        }
+        UserCmd::Feature { id, feature, state } => {
+            let enabled = match state.as_str() {
+                "on" | "true" | "yes" => json!(true),
+                "off" | "false" | "no" => json!(false),
+                "default" | "reset" => Value::Null,
+                other => bail!("state must be on, off or default, not `{other}`"),
+            };
+            let v: Value = api
+                .put(
+                    &format!("/v1/users/{id}/features/{feature}"),
+                    &json!({ "enabled": enabled }),
+                )
+                .await?;
+            let st = if v["enabled"].as_bool().unwrap_or(false) {
+                oshi_i18n::t("cli-state-on")
+            } else {
+                oshi_i18n::t("cli-state-off")
+            };
+            println!(
+                "{}",
+                oshi_i18n::ta(
+                    "cli-feature-set",
+                    &[("feature", &feature), ("state", &st), ("name", &id)]
+                )
+            );
+        }
+        UserCmd::Priority { id, bias } => {
+            let v: Value = api
+                .patch(
+                    &format!("/v1/users/{id}/relationship"),
+                    &json!({ "priority_bias": bias }),
+                )
+                .await?;
+            print_json(&v);
+        }
+    }
+    Ok(())
+}
+
+#[derive(Subcommand)]
+pub enum CharacterCmd {
+    /// Print the personality prompt
+    Show,
+    /// Edit the personality prompt in $EDITOR
+    Edit,
+    /// Print the structured profile (time zone, job, chronotype, ...)
+    Profile,
+    /// How she feels right now
+    Mood,
+}
+
+pub async fn character(_paths: &DataPaths, api: &Api, c: CharacterCmd) -> anyhow::Result<()> {
+    match c {
+        CharacterCmd::Show => {
+            let v: Value = api.get("/v1/character/personality").await?;
+            println!("{}", s(&v, "/text"));
+        }
+        CharacterCmd::Edit => {
+            let v: Value = api.get("/v1/character/personality").await?;
+            let text = edit_text(&s(&v, "/text"))?;
+            let _: Value = api
+                .put("/v1/character/personality", &json!({ "text": text }))
+                .await?;
+        }
+        CharacterCmd::Profile => print_json(&api.get::<Value>("/v1/character/profile").await?),
+        CharacterCmd::Mood => {
+            let v: Value = api.get("/v1/character/emotion").await?;
+            println!("{}", s(&v, "/description"));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Subcommand)]
+pub enum MemoryCmd {
+    /// Print (or --edit) the short memory note
+    Short {
+        #[arg(long)]
+        edit: bool,
+    },
+    /// Her notes about one user (or --edit)
+    Profile {
+        user: String,
+        #[arg(long)]
+        edit: bool,
+    },
+    /// Semantic search in long memory
+    Search {
+        query: String,
+        #[arg(long)]
+        user: Option<String>,
+    },
+    /// Latest long memories
+    List {
+        #[arg(long)]
+        user: Option<String>,
+        #[arg(long)]
+        kind: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    Forget {
+        id: String,
+    },
+    /// Questions and claims she rated, with lock timers
+    Stances {
+        #[arg(long)]
+        user: Option<String>,
+    },
+}
+
+pub async fn memory(_paths: &DataPaths, api: &Api, c: MemoryCmd) -> anyhow::Result<()> {
+    match c {
+        MemoryCmd::Short { edit } => {
+            let v: Value = api.get("/v1/memory/short").await?;
+            if edit {
+                let text = edit_text(&s(&v, "/text"))?;
+                let _: Value = api
+                    .put("/v1/memory/short", &json!({ "text": text }))
+                    .await?;
+            } else {
+                println!("{}", s(&v, "/text"));
+            }
+        }
+        MemoryCmd::Profile { user, edit } => {
+            let v: Value = api.get(&format!("/v1/users/{user}/profile")).await?;
+            if edit {
+                let text = edit_text(&s(&v, "/text"))?;
+                let _: Value = api
+                    .put(
+                        &format!("/v1/users/{user}/profile"),
+                        &json!({ "text": text }),
+                    )
+                    .await?;
+            } else {
+                println!("{}", s(&v, "/text"));
+            }
+        }
+        MemoryCmd::Search { query, user } => {
+            let mut path = format!("/v1/memory/recall?q={}", urlencode(&query));
+            if let Some(u) = user {
+                path.push_str(&format!("&user={u}"));
+            }
+            let v: Value = api.get(&path).await?;
+            for r in v.as_array().into_iter().flatten() {
+                println!(
+                    "{:.2}  {}  {}",
+                    r["score"].as_f64().unwrap_or(0.0),
+                    s(r, "/memory/created_at"),
+                    s(r, "/memory/content")
+                );
+            }
+        }
+        MemoryCmd::List { user, kind, limit } => {
+            let mut path = format!("/v1/memory?limit={limit}");
+            if let Some(u) = user {
+                path.push_str(&format!("&user={u}"));
+            }
+            if let Some(k) = kind {
+                path.push_str(&format!("&kind={k}"));
+            }
+            let v: Value = api.get(&path).await?;
+            for m in v.as_array().into_iter().flatten() {
+                println!(
+                    "{}  {:<10} {}  {}",
+                    s(m, "/id"),
+                    s(m, "/kind"),
+                    s(m, "/created_at"),
+                    s(m, "/content")
+                );
+            }
+        }
+        MemoryCmd::Forget { id } => {
+            let _: Value = api.delete(&format!("/v1/memory/{id}")).await?;
+        }
+        MemoryCmd::Stances { user } => {
+            let path = match user {
+                Some(u) => format!("/v1/stances?user={u}"),
+                None => "/v1/stances".into(),
+            };
+            let v: Value = api.get(&path).await?;
+            for e in v.as_array().into_iter().flatten() {
+                let lock = match e["remaining_secs"].as_i64() {
+                    Some(sec) if sec > 0 => {
+                        format!("locked {}h{:02}m", sec / 3600, (sec % 3600) / 60)
+                    }
+                    _ => "open".into(),
+                };
+                println!(
+                    "{:>2}/10  {:<16} {:<14} {}",
+                    s(e, "/stance/score"),
+                    s(e, "/label"),
+                    lock,
+                    s(e, "/stance/statement")
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn urlencode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+#[derive(Subcommand)]
+pub enum LifeCmd {
+    /// Her plan for a day (default today)
+    Day {
+        /// YYYY-MM-DD
+        #[arg(long)]
+        date: Option<String>,
+    },
+    /// Online or offline per platform
+    Presence,
+}
+
+pub async fn life(api: &Api, c: LifeCmd) -> anyhow::Result<()> {
+    match c {
+        LifeCmd::Day { date } => {
+            let path = match date {
+                Some(d) => format!("/v1/character/life?date={d}"),
+                None => "/v1/character/life".into(),
+            };
+            let v: Value = api.get(&path).await?;
+            println!("{}\n", s(&v, "/now"));
+            let tz: chrono_tz::Tz = s(&v, "/plan/timezone").parse().unwrap_or(chrono_tz::UTC);
+            for b in v["plan"]["blocks"].as_array().into_iter().flatten() {
+                let fmt = |p: &str| {
+                    chrono::DateTime::parse_from_rfc3339(&s(b, p))
+                        .map(|t| t.with_timezone(&tz).format("%H:%M").to_string())
+                        .unwrap_or_default()
+                };
+                let avail = b["availability"].as_f64().unwrap_or(0.0);
+                let bar = "▮".repeat((avail * 5.0).round() as usize);
+                println!(
+                    "{}–{}  {:<5} {}",
+                    fmt("/start"),
+                    fmt("/end"),
+                    bar,
+                    s(b, "/label")
+                );
+            }
+        }
+        LifeCmd::Presence => {
+            let v: Value = api.get("/v1/character/presence").await?;
+            for p in v.as_array().into_iter().flatten() {
+                let on = if p["online"].as_bool().unwrap_or(false) {
+                    "online "
+                } else {
+                    "offline"
+                };
+                println!(
+                    "{:<10} {on}  {}  until {}",
+                    s(p, "/platform"),
+                    s(p, "/activity_label"),
+                    s(p, "/until")
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Subcommand)]
+pub enum ModuleCmd {
+    /// Installed modules
+    List,
+    /// Browse the store
+    Search {
+        query: Option<String>,
+    },
+    /// Install from the store by id, or from a local directory
+    Install {
+        target: String,
+        #[arg(long)]
+        version: Option<String>,
+        /// With a directory: run it in place (development)
+        #[arg(long)]
+        link: bool,
+    },
+    Remove {
+        id: String,
+    },
+    Enable {
+        id: String,
+    },
+    Disable {
+        id: String,
+    },
+    /// Update one module, or all with --all
+    Update {
+        id: Option<String>,
+        #[arg(long)]
+        all: bool,
+    },
+    Rollback {
+        id: String,
+    },
+    /// Show settings, or set one: `oshi module config telegram bot_token 123:abc`
+    Config {
+        id: String,
+        key: Option<String>,
+        value: Option<String>,
+    },
+}
+
+pub async fn module(api: &Api, c: ModuleCmd) -> anyhow::Result<()> {
+    match c {
+        ModuleCmd::List => {
+            let v: Value = api.get("/v1/modules").await?;
+            for m in v["installed"].as_array().into_iter().flatten() {
+                let on = if m["module"]["installed"]["enabled"]
+                    .as_bool()
+                    .unwrap_or(false)
+                {
+                    "enabled "
+                } else {
+                    "disabled"
+                };
+                let live = if m["connected"].as_bool().unwrap_or(false) {
+                    "connected"
+                } else {
+                    ""
+                };
+                println!(
+                    "{:<14} {:<9} {on} {live}",
+                    s(m, "/module/installed/id"),
+                    s(m, "/module/installed/current")
+                );
+            }
+        }
+        ModuleCmd::Search { query } => {
+            let path = match query {
+                Some(q) => format!("/v1/store?q={}", urlencode(&q)),
+                None => "/v1/store".into(),
+            };
+            let v: Value = api.get(&path).await?;
+            for e in v.as_array().into_iter().flatten() {
+                let installed = s(e, "/installed");
+                let mark = if installed.is_empty() {
+                    String::new()
+                } else {
+                    format!("[installed {installed}]")
+                };
+                println!(
+                    "{:<14} {}  {mark}",
+                    s(e, "/module/id"),
+                    s(e, "/module/description")
+                );
+            }
+        }
+        ModuleCmd::Install {
+            target,
+            version,
+            link,
+        } => {
+            let path = PathBuf::from(&target);
+            let body = if path.join("oshi-module.toml").exists() {
+                let abs = std::fs::canonicalize(&path)?;
+                json!({ "path": abs, "link": link })
+            } else {
+                json!({ "id": target, "version": version })
+            };
+            let v: Value = api.post("/v1/modules/install", &body).await?;
+            println!(
+                "{}",
+                oshi_i18n::ta(
+                    "cli-module-installed",
+                    &[("id", &s(&v, "/id")), ("version", &s(&v, "/current"))]
+                )
+            );
+        }
+        ModuleCmd::Remove { id } => {
+            let _: Value = api.delete(&format!("/v1/modules/{id}")).await?;
+            println!("{}", oshi_i18n::ta("cli-module-removed", &[("id", &id)]));
+        }
+        ModuleCmd::Enable { id } => {
+            let _: Value = api
+                .post(&format!("/v1/modules/{id}/enable"), &json!({}))
+                .await?;
+            println!("{}", oshi_i18n::ta("cli-module-enabled", &[("id", &id)]));
+        }
+        ModuleCmd::Disable { id } => {
+            let _: Value = api
+                .post(&format!("/v1/modules/{id}/disable"), &json!({}))
+                .await?;
+            println!("{}", oshi_i18n::ta("cli-module-disabled", &[("id", &id)]));
+        }
+        ModuleCmd::Update { id, all } => {
+            let ids: Vec<String> = match (id, all) {
+                (Some(i), _) => vec![i],
+                (None, true) => {
+                    let v: Value = api.get("/v1/modules").await?;
+                    v["installed"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|m| s(m, "/module/installed/id"))
+                        .collect()
+                }
+                (None, false) => bail!("give a module id or --all"),
+            };
+            for i in ids {
+                let v: Value = api
+                    .post(&format!("/v1/modules/{i}/update"), &json!({}))
+                    .await?;
+                let to = s(&v, "/updated_to");
+                println!(
+                    "{i}: {}",
+                    if to.is_empty() {
+                        "up to date".into()
+                    } else {
+                        to
+                    }
+                );
+            }
+        }
+        ModuleCmd::Rollback { id } => {
+            let v: Value = api
+                .post(&format!("/v1/modules/{id}/rollback"), &json!({}))
+                .await?;
+            println!("{id}: {}", s(&v, "/version"));
+        }
+        ModuleCmd::Config { id, key, value } => match (key, value) {
+            (Some(k), Some(v)) => {
+                let parsed: Value = serde_json::from_str(&v).unwrap_or(Value::String(v));
+                let out: Value = api
+                    .put(&format!("/v1/modules/{id}/settings"), &json!({ k: parsed }))
+                    .await?;
+                print_json(&out);
+            }
+            _ => print_json(
+                &api.get::<Value>(&format!("/v1/modules/{id}/settings"))
+                    .await?,
+            ),
+        },
+    }
+    Ok(())
+}
+
+#[derive(Subcommand)]
+pub enum UpdateCmd {
+    /// Is a newer version available?
+    Check,
+    /// Download, back up, install and restart
+    Apply,
+    /// Backups kept by the updater
+    Backups,
+    /// Restore a backup by hand (stop the engine first)
+    Restore { dir: PathBuf },
+}
+
+pub async fn update(paths: &DataPaths, api: &Api, c: UpdateCmd) -> anyhow::Result<()> {
+    match c {
+        UpdateCmd::Check => {
+            let v: Value = api.get("/v1/updates").await?;
+            let current = s(&v, "/current");
+            match v.get("latest").filter(|l| !l.is_null()) {
+                Some(l) => println!(
+                    "{}",
+                    oshi_i18n::ta(
+                        "cli-update-available",
+                        &[("version", &s(l, "/version")), ("current", &current)]
+                    )
+                ),
+                None => println!(
+                    "{}",
+                    oshi_i18n::ta("cli-update-none", &[("version", &current)])
+                ),
+            }
+        }
+        UpdateCmd::Apply => {
+            let v: Value = api.post("/v1/updates/apply", &json!({})).await?;
+            println!(
+                "{}",
+                oshi_i18n::ta("cli-update-applied", &[("version", &s(&v, "/version"))])
+            );
+        }
+        UpdateCmd::Backups => {
+            let v: Value = api.get("/v1/updates/backups").await?;
+            print_json(&v);
+        }
+        UpdateCmd::Restore { dir } => {
+            let cfg = EngineConfig::load(&paths.config_file())?;
+            let updater = oshi_update::Updater::new(
+                cfg.updates,
+                paths.clone(),
+                oshi_core::ENGINE_VERSION.parse()?,
+            );
+            updater.restore(&dir, &std::env::current_exe()?)?;
+            println!("restored {}", dir.display());
+        }
+    }
+    Ok(())
+}
+
+#[derive(Subcommand)]
+pub enum ConfigCmd {
+    /// Data directory and important files
+    Paths,
+    /// The effective config (with defaults filled in)
+    Show,
+}
+
+pub fn config(paths: &DataPaths, c: ConfigCmd) -> anyhow::Result<()> {
+    match c {
+        ConfigCmd::Paths => {
+            println!("data         {}", paths.root.display());
+            println!("config       {}", paths.config_file().display());
+            println!("database     {}", paths.database().display());
+            println!("personality  {}", paths.personality().display());
+            println!("short memory {}", paths.short_memory().display());
+            println!("profiles     {}", paths.user_profiles_dir().display());
+            println!("stances      {}", paths.stances_file().display());
+            println!("prompts      {}", paths.prompts_dir().display());
+            println!("modules      {}", paths.modules_dir().display());
+            println!("backups      {}", paths.backups_dir().display());
+            println!("logs         {}", paths.logs_dir().display());
+        }
+        ConfigCmd::Show => {
+            let cfg = EngineConfig::load(&paths.config_file())?;
+            println!("{}", cfg.to_toml()?);
+        }
+    }
+    Ok(())
+}
