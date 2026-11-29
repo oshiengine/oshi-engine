@@ -1,0 +1,224 @@
+//! Client library for Oshi Engine modules.
+//!
+//! A module is a separate process started by the engine's supervisor. It
+//! gets the API address and its own module key through environment
+//! variables, says hello, then:
+//!
+//! - forwards platform messages with [`ModuleClient::send`];
+//! - receives events (`message_outbound`, `typing`, `presence`,
+//!   `tool_invoke`, ...) through [`ModuleClient::run`].
+//!
+//! ```no_run
+//! # async fn demo() -> anyhow::Result<()> {
+//! use oshi_module_sdk::{ModuleClient, ModuleHello};
+//! let client = ModuleClient::from_env()?;
+//! let hello = ModuleHello { module_id: client.module_id().into(), version: "0.1.0".into(),
+//!     platforms: vec!["example".into()], tools: vec![], features: vec![] };
+//! client.run(hello, |event| async move { println!("{event:?}"); }).await;
+//! # Ok(()) }
+//! ```
+
+use std::future::Future;
+use std::time::Duration;
+
+use futures::{SinkExt, StreamExt};
+use oshi_core::event::EventEnvelope;
+use oshi_core::message::{InboundMessage, Receipt};
+use oshi_core::tool::ToolResult;
+use serde::de::DeserializeOwned;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+pub use oshi_core;
+pub use oshi_core::module::{ModuleHello, ModuleTool};
+
+#[derive(Debug, thiserror::Error)]
+pub enum SdkError {
+    #[error("missing environment variable {0}")]
+    Env(&'static str),
+    #[error("http: {0}")]
+    Http(#[from] reqwest::Error),
+    #[error("engine returned {status}: {body}")]
+    Api { status: u16, body: String },
+    #[error("websocket: {0}")]
+    Ws(String),
+    #[error("json: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+pub type Result<T> = std::result::Result<T, SdkError>;
+
+#[derive(Clone)]
+pub struct ModuleClient {
+    http: reqwest::Client,
+    base: String,
+    token: String,
+    module_id: String,
+}
+
+impl ModuleClient {
+    pub fn new(
+        base: impl Into<String>,
+        token: impl Into<String>,
+        module_id: impl Into<String>,
+    ) -> Self {
+        Self {
+            http: reqwest::Client::builder()
+                .timeout(Duration::from_secs(30))
+                .build()
+                .unwrap_or_default(),
+            base: base.into().trim_end_matches('/').to_string(),
+            token: token.into(),
+            module_id: module_id.into(),
+        }
+    }
+
+    /// Reads `OSHI_API_URL`, `OSHI_API_KEY` and `OSHI_MODULE_ID`.
+    pub fn from_env() -> Result<Self> {
+        use oshi_core::module::env;
+        let get = |k: &'static str| std::env::var(k).map_err(|_| SdkError::Env(k));
+        Ok(Self::new(
+            get(env::API_URL)?,
+            get(env::API_KEY)?,
+            get(env::MODULE_ID)?,
+        ))
+    }
+
+    pub fn module_id(&self) -> &str {
+        &self.module_id
+    }
+
+    pub fn base_url(&self) -> &str {
+        &self.base
+    }
+
+    async fn check(resp: reqwest::Response) -> Result<reqwest::Response> {
+        if resp.status().is_success() {
+            return Ok(resp);
+        }
+        let status = resp.status().as_u16();
+        let body = resp.text().await.unwrap_or_default();
+        Err(SdkError::Api { status, body })
+    }
+
+    async fn post<B: serde::Serialize>(&self, path: &str, body: &B) -> Result<reqwest::Response> {
+        let resp = self
+            .http
+            .post(format!("{}{path}", self.base))
+            .bearer_auth(&self.token)
+            .json(body)
+            .send()
+            .await?;
+        Self::check(resp).await
+    }
+
+    async fn get(&self, path: &str) -> Result<reqwest::Response> {
+        let resp = self
+            .http
+            .get(format!("{}{path}", self.base))
+            .bearer_auth(&self.token)
+            .send()
+            .await?;
+        Self::check(resp).await
+    }
+
+    /// Registers platforms, tools and features with the engine.
+    pub async fn hello(&self, hello: &ModuleHello) -> Result<()> {
+        self.post("/v1/modules/hello", hello).await?;
+        Ok(())
+    }
+
+    /// This module's settings as configured by the owner.
+    pub async fn settings<T: DeserializeOwned>(&self) -> Result<T> {
+        Ok(self.get("/v1/modules/self/settings").await?.json().await?)
+    }
+
+    /// Hands a platform message to the engine.
+    pub async fn send(&self, msg: &InboundMessage) -> Result<Receipt> {
+        Ok(self.post("/v1/messages", msg).await?.json().await?)
+    }
+
+    /// Answers a `tool_invoke` event.
+    pub async fn tool_result(&self, result: &ToolResult) -> Result<()> {
+        self.post("/v1/tools/results", result).await?;
+        Ok(())
+    }
+
+    fn ws_url(&self) -> String {
+        let base = if let Some(rest) = self.base.strip_prefix("https://") {
+            format!("wss://{rest}")
+        } else if let Some(rest) = self.base.strip_prefix("http://") {
+            format!("ws://{rest}")
+        } else {
+            self.base.clone()
+        };
+        format!("{base}/v1/events")
+    }
+
+    /// Connects, says hello and calls `handler` for every event. Reconnects
+    /// with backoff when the engine restarts. Runs until the process ends.
+    pub async fn run<F, Fut>(&self, hello: ModuleHello, handler: F)
+    where
+        F: Fn(EventEnvelope) -> Fut,
+        Fut: Future<Output = ()>,
+    {
+        let mut backoff = Duration::from_secs(1);
+        loop {
+            match self.session(&hello, &handler).await {
+                Ok(()) => {
+                    tracing::info!("event stream closed, reconnecting");
+                    backoff = Duration::from_secs(1);
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, retry_in = ?backoff, "engine connection failed");
+                }
+            }
+            tokio::time::sleep(backoff).await;
+            backoff = (backoff * 2).min(Duration::from_secs(30));
+        }
+    }
+
+    async fn session<F, Fut>(&self, hello: &ModuleHello, handler: &F) -> Result<()>
+    where
+        F: Fn(EventEnvelope) -> Fut,
+        Fut: Future<Output = ()>,
+    {
+        let mut req = self
+            .ws_url()
+            .into_client_request()
+            .map_err(|e| SdkError::Ws(e.to_string()))?;
+        let auth = format!("Bearer {}", self.token)
+            .parse()
+            .map_err(|_| SdkError::Ws("bad token".into()))?;
+        req.headers_mut().insert("Authorization", auth);
+        let (ws, _) = tokio_tungstenite::connect_async(req)
+            .await
+            .map_err(|e| SdkError::Ws(e.to_string()))?;
+        self.hello(hello).await?;
+        tracing::info!(module = %self.module_id, "connected to engine");
+        let (mut tx, mut rx) = ws.split();
+        let mut ping = tokio::time::interval(Duration::from_secs(25));
+        loop {
+            tokio::select! {
+                msg = rx.next() => {
+                    let Some(msg) = msg else { return Ok(()) };
+                    match msg.map_err(|e| SdkError::Ws(e.to_string()))? {
+                        Message::Text(t) => {
+                            match serde_json::from_str::<EventEnvelope>(t.as_str()) {
+                                Ok(env) => handler(env).await,
+                                Err(_) => tracing::trace!("non-event frame"),
+                            }
+                        }
+                        Message::Close(_) => return Ok(()),
+                        _ => {}
+                    }
+                }
+                _ = ping.tick() => {
+                    tx.send(Message::Ping(Vec::new().into()))
+                        .await
+                        .map_err(|e| SdkError::Ws(e.to_string()))?;
+                }
+            }
+        }
+    }
+}
