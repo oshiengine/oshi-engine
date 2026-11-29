@@ -1,7 +1,10 @@
 # Builds release archives in the layouts the updaters expect:
 # - engine: oshi-<arch>-<os>.tar.gz with the `oshi` binary, plus .sha256
-# - modules: <id>-<version>-<arch>-<os>.tar.gz with oshi-module.toml and the
-#   module binary, plus .sha256, for the store index
+# - modules: <id>-<version>-<target>.tar.gz with oshi-module.toml and the
+#   module files, plus .sha256
+# - SHA256SUMS for everything, and store.json with the store index entries
+#   for the module tarballs. oshiengine/oshi-modules merges store.json from
+#   every release into its index.json.
 name: release
 
 on:
@@ -11,43 +14,72 @@ on:
 permissions:
   contents: write
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
   build:
     strategy:
+      fail-fast: true
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
             name: x86_64-linux
             os: ubuntu-latest
+            any: true
           - target: aarch64-unknown-linux-gnu
             name: aarch64-linux
             os: ubuntu-24.04-arm
+            any: false
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - run: cargo build --release --workspace --target ${{ matrix.target }}
+      - name: check tag matches the workspace version
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          test "v${version}" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} != v${version}"; exit 1; }
+      - run: cargo build --release --locked --workspace --target ${{ matrix.target }}
       - name: package engine
         run: |
-          mkdir -p dist/engine
-          cp target/${{ matrix.target }}/release/oshi dist/engine/
-          tar -C dist/engine -czf "oshi-${{ matrix.name }}.tar.gz" .
-          sha256sum "oshi-${{ matrix.name }}.tar.gz" > "oshi-${{ matrix.name }}.tar.gz.sha256"
-      - name: package telegram module
+          mkdir -p dist stage/engine
+          cp target/${{ matrix.target }}/release/oshi stage/engine/
+          tar -C stage/engine -czf "dist/oshi-${{ matrix.name }}.tar.gz" .
+          (cd dist && sha256sum "oshi-${{ matrix.name }}.tar.gz" > "oshi-${{ matrix.name }}.tar.gz.sha256")
+      - name: package modules
         run: |
-          version=$(grep -m1 '^version' modules/telegram/oshi-module.toml | cut -d'"' -f2)
-          mkdir -p dist/telegram
-          cp modules/telegram/oshi-module.toml dist/telegram/
-          cp target/${{ matrix.target }}/release/oshi-telegram dist/telegram/
-          tar -C dist/telegram -czf "telegram-${version}-${{ matrix.name }}.tar.gz" .
-          sha256sum "telegram-${version}-${{ matrix.name }}.tar.gz" > "telegram-${version}-${{ matrix.name }}.tar.gz.sha256"
+          flag=--native-only
+          if [ "${{ matrix.any }}" = "true" ]; then flag=; fi
+          python3 .github/scripts/package_modules.py target/${{ matrix.target }}/release ${{ matrix.name }} dist $flag
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.name }}
+          path: dist/*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: checksums and store fragment
+        run: |
+          (cd dist && sha256sum *.tar.gz > SHA256SUMS)
+          python3 .github/scripts/store_fragment.py dist \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}" \
+            "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
       - uses: softprops/action-gh-release@v2
         with:
           prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
           files: |
-            oshi-${{ matrix.name }}.tar.gz
-            oshi-${{ matrix.name }}.tar.gz.sha256
-            telegram-*.tar.gz
-            telegram-*.tar.gz.sha256
+            dist/*.tar.gz
+            dist/*.sha256
+            dist/SHA256SUMS
+            dist/store.json
