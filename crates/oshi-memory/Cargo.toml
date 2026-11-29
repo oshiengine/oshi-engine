@@ -1,0 +1,24 @@
+[package]
+name = "oshi-memory"
+description = "Short memory file, vector long memory, user profiles and sanitizer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+oshi-core.workspace = true
+oshi-store.workspace = true
+oshi-llm.workspace = true
+oshi-watcher.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+regex.workspace = true
+
+[lints]
+workspace = true
