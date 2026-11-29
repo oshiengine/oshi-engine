@@ -1,0 +1,23 @@
+[module]
+id = "telegram"
+name = "Telegram"
+version = "0.1.0"
+kind = "platform"
+description = "Talk with her through a Telegram bot."
+engine = ">=0.1.0"
+platforms = ["telegram"]
+scopes = ["status:read", "chat:send", "events:subscribe", "users:read"]
+
+[entry]
+command = "oshi-telegram"
+
+[settings.bot_token]
+type = "string"
+secret = true
+required = true
+description = "Bot token from @BotFather."
+
+[settings.allowed_chats]
+type = "array"
+default = []
+description = "Telegram chat ids to serve. Empty means every chat; unknown users are still filtered by the engine."
