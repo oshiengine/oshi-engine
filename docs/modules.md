@@ -13,7 +13,7 @@ name = "Telegram"
 version = "0.1.0"
 kind = "platform"               # platform | tool | ui | novel | other
 description = "..."
-engine = ">=0.1.0"              # engine versions it works with
+engine = ">=0.1.0"              # core versions this release can run on
 platforms = ["telegram"]
 scopes = ["status:read", "chat:send", "events:subscribe", "users:read"]
 
@@ -26,6 +26,15 @@ type = "string"
 secret = true
 required = true
 description = "Bot token from @BotFather."
+```
+
+Modules with a web UI part (chat, novel, settings) add a `[ui]` section. Planned, not read yet:
+
+```toml
+[ui]
+route = "/novel"                # path on the main domain
+entry = "ui/index.html"         # built files inside the module
+standalone = true               # can be served on its own domain (OSHI_NOVEL_URL)
 ```
 
 Settings are edited with `oshi module config <id> <key> <value>` or the UI form generated from this schema, and stored in `modules/<id>/settings.json` (0600). The module reads them from `GET /v1/modules/self/settings` and gets `module_settings_changed` when they change.
@@ -67,6 +76,10 @@ The store is a JSON index (`modules.registry_url`, also `file://` or a plain pat
 ```
 
 Targets are `<arch>-<os>` (`x86_64-linux`); `any` matches every machine (script modules). Relative URLs resolve against the index URL; a remote index cannot point to local files. Prereleases are offered only to prerelease engines or modules. The tarball has `oshi-module.toml` at its root or inside one top-level directory. `oshi module search`, `oshi module install <id>` and the UI store tab read the index. For development, `oshi module install ./path --link` runs a module in place.
+
+`modules.auto_update` is on by default. Each release states the core versions it runs on (`engine`), and an update only ever moves to a release whose range includes the running core. If the newest release needs a newer core, the module stays on its newest compatible release until the core is updated (`updates.md`). Module updates restart only that module, never the engine.
+
+The Docker image bundles first-party modules in a local store, and `OSHI_INSTALL_MODULES` picks which ones are installed on first start (`deployment.md`).
 
 An install or update downloads the tarball, verifies the checksum, extracts it next to the current version (absolute paths, `..`, escaping links and device files are rejected; setuid bits are stripped), validates the manifest (id, version, engine requirement), then starts the new version and waits for hello. If it does not become healthy within `modules.health_timeout_secs`, the new version is stopped and removed, the previous one is started again and `last_error` records why. The previous version is kept so `oshi module rollback <id>` works.
 
