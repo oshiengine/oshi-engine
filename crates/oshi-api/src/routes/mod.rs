@@ -1,0 +1,107 @@
+mod character;
+mod chat;
+mod events;
+mod modules;
+mod people;
+mod system;
+pub mod updates;
+
+use axum::Router;
+use axum::routing::{delete, get, post, put};
+
+use crate::ApiState;
+
+pub fn all() -> Router<ApiState> {
+    Router::new()
+        // system
+        .route("/health", get(system::health))
+        .route("/v1/status", get(system::status))
+        .route("/v1/time", get(system::time))
+        .route("/v1/i18n/{locale}", get(system::i18n))
+        .route(
+            "/v1/settings",
+            get(system::get_settings).put(system::put_settings),
+        )
+        .route("/v1/models/profiles", get(system::model_profiles))
+        .route("/v1/models/check", get(system::model_check))
+        .route("/v1/watcher/incidents", get(system::incidents))
+        // conversation
+        .route("/v1/messages", post(chat::inbound))
+        .route("/v1/chats", get(chat::list_chats))
+        .route("/v1/chats/{id}/messages", get(chat::chat_messages))
+        .route("/v1/tools", get(chat::list_tools))
+        .route("/v1/tools/results", post(chat::tool_result))
+        .route("/v1/events", get(events::stream))
+        // modules talking to the engine
+        .route("/v1/modules/hello", post(modules::hello))
+        .route("/v1/modules/self/settings", get(modules::self_settings))
+        // users and keys
+        .route(
+            "/v1/users",
+            get(people::list_users).post(people::create_user),
+        )
+        .route(
+            "/v1/users/{id}",
+            get(people::get_user)
+                .patch(people::update_user)
+                .delete(people::delete_user),
+        )
+        .route("/v1/users/{id}/identities", post(people::link_identity))
+        .route(
+            "/v1/users/{id}/identities/{platform}/{external}",
+            delete(people::unlink_identity),
+        )
+        .route("/v1/users/{id}/features", get(people::features))
+        .route(
+            "/v1/users/{id}/features/{feature}",
+            put(people::set_feature),
+        )
+        .route(
+            "/v1/users/{id}/relationship",
+            get(people::relationship).patch(people::patch_relationship),
+        )
+        .route(
+            "/v1/users/{id}/profile",
+            get(people::get_profile).put(people::put_profile),
+        )
+        .route("/v1/keys", get(people::list_keys).post(people::create_key))
+        .route("/v1/keys/{id}", delete(people::revoke_key))
+        // character
+        .route(
+            "/v1/character/personality",
+            get(character::get_personality).put(character::put_personality),
+        )
+        .route(
+            "/v1/character/profile",
+            get(character::get_profile).put(character::put_profile),
+        )
+        .route("/v1/character/emotion", get(character::emotion))
+        .route("/v1/character/life", get(character::life))
+        .route("/v1/character/presence", get(character::presence))
+        .route(
+            "/v1/memory/short",
+            get(character::get_short).put(character::put_short),
+        )
+        .route("/v1/memory", get(character::list_memories))
+        .route("/v1/memory/recall", get(character::recall))
+        .route("/v1/memory/{id}", delete(character::forget))
+        .route("/v1/stances", get(character::stances))
+        .route("/v1/stances/{id}", delete(character::delete_stance))
+        // module management and store
+        .route("/v1/modules", get(modules::list))
+        .route("/v1/store", get(modules::store))
+        .route("/v1/modules/install", post(modules::install))
+        .route("/v1/modules/{id}", delete(modules::remove))
+        .route("/v1/modules/{id}/enable", post(modules::enable))
+        .route("/v1/modules/{id}/disable", post(modules::disable))
+        .route("/v1/modules/{id}/update", post(modules::update))
+        .route("/v1/modules/{id}/rollback", post(modules::rollback))
+        .route(
+            "/v1/modules/{id}/settings",
+            get(modules::get_settings).put(modules::put_settings),
+        )
+        // engine updates
+        .route("/v1/updates", get(updates::check))
+        .route("/v1/updates/apply", post(updates::apply))
+        .route("/v1/updates/backups", get(updates::backups))
+}

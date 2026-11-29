@@ -1,0 +1,180 @@
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use oshi_core::Error;
+use oshi_core::event::{Audience, EngineEvent};
+use oshi_core::module::ModuleHello;
+use oshi_core::scope::{AccessLevel, Scope};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{ApiError, ApiResult, ApiState, Auth};
+
+fn to_json<T: serde::Serialize>(v: T) -> ApiResult<Json<Value>> {
+    Ok(Json(serde_json::to_value(v).map_err(Error::from)?))
+}
+
+/// A module announces its platforms and tools.
+pub async fn hello(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Json(h): Json<ModuleHello>,
+) -> ApiResult<Json<Value>> {
+    let p = &auth.0;
+    let allowed = p.is_admin()
+        || (p.level == AccessLevel::Module && p.module_id.as_deref() == Some(h.module_id.as_str()));
+    if !allowed {
+        return Err(ApiError(Error::forbidden(
+            "a module may only register itself",
+        )));
+    }
+    if !h.tools.is_empty() {
+        auth.require(Scope::ToolsProvide)?;
+    }
+    s.engine.register_module(h);
+    to_json(json!({ "engine_version": oshi_core::ENGINE_VERSION }))
+}
+
+/// Settings of the calling module, secrets included.
+pub async fn self_settings(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
+    let id = auth
+        .0
+        .module_id
+        .clone()
+        .ok_or_else(|| Error::forbidden("not a module key"))?;
+    to_json(s.modules.settings(&id, false)?)
+}
+
+pub async fn list(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
+    auth.require(Scope::ModulesRead)?;
+    let connected: Vec<String> = s
+        .engine
+        .modules()
+        .into_iter()
+        .map(|m| m.hello.module_id)
+        .collect();
+    let out: Vec<Value> = s
+        .modules
+        .list()
+        .into_iter()
+        .map(|m| {
+            let id = m.installed.id.clone();
+            json!({ "module": m, "connected": connected.contains(&id) })
+        })
+        .collect();
+    to_json(json!({ "installed": out, "connected": connected }))
+}
+
+#[derive(Deserialize)]
+pub struct StoreQuery {
+    q: Option<String>,
+}
+
+pub async fn store(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Query(q): Query<StoreQuery>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::ModulesRead)?;
+    to_json(s.modules.store(q.q.as_deref()).await?)
+}
+
+#[derive(Deserialize)]
+pub struct InstallBody {
+    id: Option<String>,
+    version: Option<semver::Version>,
+    /// Install from a local directory containing `oshi-module.toml`.
+    path: Option<std::path::PathBuf>,
+    /// With `path`: run in place instead of copying (development).
+    #[serde(default)]
+    link: bool,
+}
+
+pub async fn install(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Json(b): Json<InstallBody>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::ModulesManage)?;
+    let installed = match (b.path, b.id) {
+        (Some(p), _) => s.modules.install_path(&p, b.link).await?,
+        (None, Some(id)) => s.modules.install(&id, b.version).await?,
+        (None, None) => return Err(ApiError(Error::invalid("give `id` or `path`"))),
+    };
+    to_json(installed)
+}
+
+pub async fn remove(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::ModulesManage)?;
+    s.modules.remove(&id).await?;
+    s.engine.unregister_module(&id);
+    to_json(json!({ "removed": true }))
+}
+
+pub async fn enable(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::ModulesManage)?;
+    s.modules.enable(&id).await?;
+    to_json(json!({ "enabled": true }))
+}
+
+pub async fn disable(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::ModulesManage)?;
+    s.modules.disable(&id).await?;
+    s.engine.unregister_module(&id);
+    to_json(json!({ "enabled": false }))
+}
+
+pub async fn update(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::ModulesManage)?;
+    let v = s.modules.update(&id).await?;
+    to_json(json!({ "updated_to": v }))
+}
+
+pub async fn rollback(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::ModulesManage)?;
+    let v = s.modules.rollback(&id).await?;
+    to_json(json!({ "version": v }))
+}
+
+pub async fn get_settings(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::ModulesRead)?;
+    to_json(s.modules.settings(&id, true)?)
+}
+
+pub async fn put_settings(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(id): Path<String>,
+    Json(patch): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::ModulesManage)?;
+    let v = s.modules.set_settings(&id, patch).await?;
+    s.engine.events().publish(
+        Audience::Module(id.clone()),
+        EngineEvent::ModuleSettingsChanged { module_id: id },
+    );
+    to_json(v)
+}

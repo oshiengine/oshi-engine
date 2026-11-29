@@ -1,0 +1,106 @@
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use chrono::{DateTime, Utc};
+use oshi_core::Error;
+use oshi_core::ids::ChatId;
+use oshi_core::message::{InboundMessage, Receipt};
+use oshi_core::scope::{AccessLevel, Scope};
+use oshi_core::tool::ToolResult;
+use oshi_runtime::Sender;
+use oshi_store::chats;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{ApiError, ApiResult, ApiState, Auth};
+
+pub async fn inbound(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Json(mut msg): Json<InboundMessage>,
+) -> ApiResult<Json<Receipt>> {
+    auth.require(Scope::ChatSend)?;
+    let p = &auth.0;
+    let sender = match (p.level, &p.module_id, p.user_id) {
+        (AccessLevel::Module, Some(module_id), _) => {
+            let serves = s.engine.modules().iter().any(|m| {
+                &m.hello.module_id == module_id && m.hello.platforms.contains(&msg.platform)
+            });
+            if !serves {
+                return Err(ApiError(Error::forbidden(format!(
+                    "module `{module_id}` did not register platform `{}`; call /v1/modules/hello first",
+                    msg.platform
+                ))));
+            }
+            Sender::Module(module_id.clone())
+        }
+        (_, _, Some(user_id)) if p.level == AccessLevel::User => {
+            msg.sender.id = user_id.to_string();
+            Sender::User(user_id)
+        }
+        (level, _, _) if level >= AccessLevel::Admin => Sender::Admin,
+        _ => return Err(ApiError(Error::forbidden("this key cannot send messages"))),
+    };
+    Ok(Json(s.engine.receive(sender, msg).await?))
+}
+
+pub async fn list_chats(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
+    auth.require(Scope::ChatRead)?;
+    let user = auth.0.user_id.filter(|_| !auth.0.is_admin());
+    let list = s.engine.db().call(|c| chats::list(c)).await?;
+    let list: Vec<_> = list
+        .into_iter()
+        .filter(|c| user.is_none() || c.user_id == user)
+        .collect();
+    Ok(Json(serde_json::to_value(list).map_err(Error::from)?))
+}
+
+#[derive(Deserialize)]
+pub struct PageQuery {
+    before: Option<DateTime<Utc>>,
+    limit: Option<usize>,
+}
+
+pub async fn chat_messages(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(id): Path<ChatId>,
+    Query(q): Query<PageQuery>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::ChatRead)?;
+    let chat = s
+        .engine
+        .db()
+        .call(move |c| chats::get(c, &id))
+        .await?
+        .ok_or_else(|| Error::not_found("chat"))?;
+    if !auth.0.is_admin() && auth.0.user_id.is_some() && chat.user_id != auth.0.user_id {
+        return Err(ApiError(Error::forbidden("not your chat")));
+    }
+    let limit = q.limit.unwrap_or(50).min(500);
+    let before = q.before;
+    let msgs = s
+        .engine
+        .db()
+        .call(move |c| chats::page(c, &id, before, limit))
+        .await?;
+    // Engine notes are internal and never leave the server.
+    let msgs: Vec<_> = msgs.into_iter().filter(|m| m.is_memorable()).collect();
+    Ok(Json(json!({ "chat": chat, "messages": msgs })))
+}
+
+pub async fn list_tools(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
+    auth.require(Scope::StatusRead)?;
+    Ok(Json(
+        serde_json::to_value(s.engine.tools()).map_err(Error::from)?,
+    ))
+}
+
+pub async fn tool_result(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Json(result): Json<ToolResult>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::ToolsProvide)?;
+    s.engine.tool_result(result)?;
+    Ok(Json(json!({ "ok": true })))
+}

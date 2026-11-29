@@ -1,0 +1,392 @@
+use axum::Json;
+use axum::extract::{Path, State};
+use chrono::{DateTime, Utc};
+use oshi_auth::NewKey;
+use oshi_core::Error;
+use oshi_core::ids::{ApiKeyId, UserId};
+use oshi_core::platform::Platform;
+use oshi_core::scope::{AccessLevel, Scope};
+use oshi_core::user::{Identity, User, UserRole};
+use oshi_store::users;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{ApiError, ApiResult, ApiState, Auth};
+
+fn to_json<T: serde::Serialize>(v: T) -> ApiResult<Json<Value>> {
+    Ok(Json(serde_json::to_value(v).map_err(Error::from)?))
+}
+
+/// User keys may read their own user; everything else needs `users:*`.
+fn can_read(auth: &Auth, id: &UserId) -> Result<(), ApiError> {
+    if auth.0.user_id.as_ref() == Some(id) || auth.0.has(Scope::UsersRead) {
+        Ok(())
+    } else {
+        Err(ApiError(Error::forbidden("missing scope `users:read`")))
+    }
+}
+
+async fn load_user(s: &ApiState, id: UserId) -> ApiResult<User> {
+    Ok(s.engine
+        .db()
+        .call(move |c| users::get(c, &id))
+        .await?
+        .ok_or_else(|| Error::not_found(format!("user {id}")))?)
+}
+
+pub async fn list_users(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
+    auth.require(Scope::UsersRead)?;
+    let list = s.engine.db().call(|c| users::list(c)).await?;
+    let mut out = Vec::new();
+    for u in list {
+        let id = u.id;
+        let identities = s
+            .engine
+            .db()
+            .call(move |c| users::identities(c, &id))
+            .await?;
+        let features = s.engine.features_of(&u);
+        out.push(json!({ "user": u, "identities": identities, "features": features }));
+    }
+    to_json(out)
+}
+
+#[derive(Deserialize)]
+pub struct NewUser {
+    display_name: String,
+    #[serde(default)]
+    role: Option<UserRole>,
+    #[serde(default)]
+    locale: Option<String>,
+    #[serde(default)]
+    timezone: Option<String>,
+}
+
+pub async fn create_user(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Json(b): Json<NewUser>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::UsersWrite)?;
+    let role = b.role.unwrap_or_default();
+    if role == UserRole::Owner && auth.0.level < AccessLevel::Owner {
+        return Err(ApiError(Error::forbidden(
+            "only the owner can create owners",
+        )));
+    }
+    if b.display_name.trim().is_empty() {
+        return Err(ApiError(Error::invalid("display_name is empty")));
+    }
+    if let Some(tz) = &b.timezone
+        && tz.parse::<chrono_tz::Tz>().is_err()
+    {
+        return Err(ApiError(Error::invalid(format!(
+            "unknown time zone `{tz}`"
+        ))));
+    }
+    let u = User {
+        id: UserId::new(),
+        display_name: b.display_name.trim().to_string(),
+        role,
+        locale: b.locale.unwrap_or_else(|| s.engine.config().locale.default),
+        timezone: b.timezone,
+        enabled: true,
+        created_at: s.engine.now(),
+        features: Default::default(),
+    };
+    let stored = u.clone();
+    s.engine
+        .db()
+        .call(move |c| users::create(c, &stored))
+        .await?;
+    to_json(u)
+}
+
+pub async fn get_user(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(id): Path<UserId>,
+) -> ApiResult<Json<Value>> {
+    can_read(&auth, &id)?;
+    let u = load_user(&s, id).await?;
+    let identities = s
+        .engine
+        .db()
+        .call(move |c| users::identities(c, &id))
+        .await?;
+    let features = s.engine.features_of(&u);
+    to_json(json!({ "user": u, "identities": identities, "features": features }))
+}
+
+#[derive(Deserialize)]
+pub struct PatchUser {
+    display_name: Option<String>,
+    role: Option<UserRole>,
+    locale: Option<String>,
+    timezone: Option<Option<String>>,
+    enabled: Option<bool>,
+}
+
+pub async fn update_user(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(id): Path<UserId>,
+    Json(b): Json<PatchUser>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::UsersWrite)?;
+    let mut u = load_user(&s, id).await?;
+    if (u.role == UserRole::Owner || b.role == Some(UserRole::Owner))
+        && auth.0.level < AccessLevel::Owner
+    {
+        return Err(ApiError(Error::forbidden(
+            "only the owner can change owners",
+        )));
+    }
+    if let Some(n) = b.display_name.filter(|n| !n.trim().is_empty()) {
+        u.display_name = n.trim().to_string();
+    }
+    if let Some(r) = b.role {
+        u.role = r;
+    }
+    if let Some(l) = b.locale {
+        u.locale = l;
+    }
+    if let Some(tz) = b.timezone {
+        if let Some(t) = &tz
+            && t.parse::<chrono_tz::Tz>().is_err()
+        {
+            return Err(ApiError(Error::invalid(format!("unknown time zone `{t}`"))));
+        }
+        u.timezone = tz;
+    }
+    if let Some(e) = b.enabled {
+        u.enabled = e;
+    }
+    let stored = u.clone();
+    s.engine
+        .db()
+        .call(move |c| users::update(c, &stored))
+        .await?;
+    to_json(u)
+}
+
+pub async fn delete_user(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(id): Path<UserId>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::UsersWrite)?;
+    let u = load_user(&s, id).await?;
+    if u.role == UserRole::Owner {
+        return Err(ApiError(Error::forbidden("the owner cannot be deleted")));
+    }
+    s.engine.db().call(move |c| users::delete(c, &id)).await?;
+    s.engine.delete_user_profile(&id)?;
+    to_json(json!({ "deleted": true }))
+}
+
+#[derive(Deserialize)]
+pub struct LinkBody {
+    platform: String,
+    external_id: String,
+    display_name: Option<String>,
+    username: Option<String>,
+}
+
+pub async fn link_identity(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(id): Path<UserId>,
+    Json(b): Json<LinkBody>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::UsersWrite)?;
+    load_user(&s, id).await?;
+    let ident = Identity {
+        platform: Platform::new(b.platform),
+        external_id: b.external_id.trim().to_string(),
+        user_id: id,
+        display_name: b.display_name,
+        username: b.username,
+    };
+    let stored = ident.clone();
+    s.engine
+        .db()
+        .call(move |c| users::link_identity(c, &stored))
+        .await?;
+    to_json(ident)
+}
+
+pub async fn unlink_identity(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path((_id, platform, external)): Path<(UserId, String, String)>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::UsersWrite)?;
+    let p = Platform::new(platform);
+    let removed = s
+        .engine
+        .db()
+        .call(move |c| users::unlink_identity(c, &p, &external))
+        .await?;
+    to_json(json!({ "removed": removed }))
+}
+
+pub async fn features(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(id): Path<UserId>,
+) -> ApiResult<Json<Value>> {
+    can_read(&auth, &id)?;
+    let u = load_user(&s, id).await?;
+    let list: Vec<Value> = s
+        .engine
+        .features_of(&u)
+        .into_iter()
+        .map(|(name, on)| json!({ "feature": name, "enabled": on, "overridden": u.features.contains_key(&name) }))
+        .collect();
+    to_json(list)
+}
+
+#[derive(Deserialize)]
+pub struct FeatureBody {
+    /// `null` removes the override.
+    enabled: Option<bool>,
+}
+
+pub async fn set_feature(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path((id, feature)): Path<(UserId, String)>,
+    Json(b): Json<FeatureBody>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::UsersWrite)?;
+    load_user(&s, id).await?;
+    let f = feature.clone();
+    s.engine
+        .db()
+        .call(move |c| users::set_feature(c, &id, &f, b.enabled))
+        .await?;
+    let u = load_user(&s, id).await?;
+    to_json(json!({ "feature": feature, "enabled": s.engine.feature_enabled(&u, &feature) }))
+}
+
+pub async fn relationship(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(id): Path<UserId>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::UsersRead)?;
+    let r = s
+        .engine
+        .db()
+        .call(move |c| users::relationship(c, &id))
+        .await?;
+    to_json(json!({ "relationship": r, "preference": r.preference() }))
+}
+
+#[derive(Deserialize)]
+pub struct RelPatch {
+    /// Manual nudge for reply priority, -1..1.
+    priority_bias: Option<f32>,
+}
+
+pub async fn patch_relationship(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(id): Path<UserId>,
+    Json(b): Json<RelPatch>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::UsersWrite)?;
+    let r = s
+        .engine
+        .db()
+        .call(move |c| {
+            let mut r = users::relationship(c, &id)?;
+            if let Some(p) = b.priority_bias {
+                r.priority_bias = p.clamp(-1.0, 1.0);
+            }
+            users::upsert_relationship(c, &r)?;
+            Ok(r)
+        })
+        .await?;
+    to_json(r)
+}
+
+pub async fn get_profile(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(id): Path<UserId>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::MemoryRead)?;
+    to_json(json!({ "text": s.engine.user_profile(&id)? }))
+}
+
+#[derive(Deserialize)]
+pub struct TextBody {
+    pub text: String,
+}
+
+pub async fn put_profile(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(id): Path<UserId>,
+    Json(b): Json<TextBody>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::MemoryWrite)?;
+    to_json(json!({ "text": s.engine.set_user_profile(&id, &b.text)? }))
+}
+
+pub async fn list_keys(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
+    auth.require(Scope::KeysManage)?;
+    let keys = s.engine.db().call(|c| oshi_store::keys::list(c)).await?;
+    to_json(keys)
+}
+
+#[derive(Deserialize)]
+pub struct KeyBody {
+    name: String,
+    level: AccessLevel,
+    scopes: Option<Vec<Scope>>,
+    user_id: Option<UserId>,
+    module_id: Option<String>,
+    expires_at: Option<DateTime<Utc>>,
+}
+
+pub async fn create_key(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Json(b): Json<KeyBody>,
+) -> ApiResult<Json<Value>> {
+    let issuer = auth.0.clone();
+    let now = s.engine.now();
+    let req = NewKey {
+        name: b.name,
+        level: b.level,
+        scopes: b.scopes,
+        user_id: b.user_id,
+        module_id: b.module_id,
+        expires_at: b.expires_at,
+    };
+    let issued = s
+        .engine
+        .db()
+        .call(move |c| oshi_auth::issue_by(c, &issuer, req, now))
+        .await?;
+    to_json(issued)
+}
+
+pub async fn revoke_key(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(id): Path<ApiKeyId>,
+) -> ApiResult<Json<Value>> {
+    let issuer = auth.0.clone();
+    let now = s.engine.now();
+    let revoked = s
+        .engine
+        .db()
+        .call(move |c| oshi_auth::revoke_by(c, &issuer, &id, now))
+        .await?;
+    s.auth_cache.clear();
+    to_json(json!({ "revoked": revoked }))
+}

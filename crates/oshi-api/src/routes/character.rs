@@ -1,0 +1,189 @@
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use chrono::NaiveDate;
+use oshi_core::Error;
+use oshi_core::character::CharacterProfile;
+use oshi_core::ids::{MemoryId, StanceId, UserId};
+use oshi_core::scope::Scope;
+use oshi_store::{MemoryKind, MemoryQuery};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::people::TextBody;
+use crate::{ApiResult, ApiState, Auth};
+
+fn to_json<T: serde::Serialize>(v: T) -> ApiResult<Json<Value>> {
+    Ok(Json(serde_json::to_value(v).map_err(Error::from)?))
+}
+
+pub async fn get_personality(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
+    auth.require(Scope::CharacterRead)?;
+    to_json(json!({ "text": s.engine.personality() }))
+}
+
+pub async fn put_personality(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Json(b): Json<TextBody>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::CharacterWrite)?;
+    s.engine.set_personality(&b.text)?;
+    to_json(json!({ "saved": true }))
+}
+
+pub async fn get_profile(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
+    auth.require(Scope::CharacterRead)?;
+    to_json(s.engine.config().character)
+}
+
+pub async fn put_profile(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Json(p): Json<CharacterProfile>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::CharacterWrite)?;
+    let mut cfg = s.engine.config();
+    cfg.character = p;
+    cfg.validate()?;
+    s.engine.apply_config(cfg)?;
+    to_json(json!({ "saved": true }))
+}
+
+pub async fn emotion(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
+    auth.require(Scope::CharacterRead)?;
+    let e = s.engine.emotion();
+    let (p, a, d) = e.pad();
+    to_json(
+        json!({ "state": e, "description": e.describe(), "pad": { "pleasure": p, "arousal": a, "dominance": d } }),
+    )
+}
+
+#[derive(Deserialize)]
+pub struct DateQuery {
+    date: Option<NaiveDate>,
+}
+
+pub async fn life(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Query(q): Query<DateQuery>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::CharacterRead)?;
+    let tz = s.engine.config().character.tz();
+    let date = q
+        .date
+        .unwrap_or_else(|| s.engine.now().with_timezone(&tz).date_naive());
+    to_json(json!({ "plan": s.engine.day_plan(date), "now": s.engine.describe_now() }))
+}
+
+pub async fn presence(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
+    auth.require(Scope::StatusRead)?;
+    to_json(s.engine.presence_all())
+}
+
+pub async fn get_short(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
+    auth.require(Scope::MemoryRead)?;
+    to_json(json!({ "text": s.engine.short_memory()? }))
+}
+
+pub async fn put_short(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Json(b): Json<TextBody>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::MemoryWrite)?;
+    to_json(json!({ "text": s.engine.set_short_memory(&b.text)? }))
+}
+
+#[derive(Deserialize)]
+pub struct MemQuery {
+    user: Option<UserId>,
+    kind: Option<String>,
+    q: Option<String>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+}
+
+pub async fn list_memories(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Query(q): Query<MemQuery>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::MemoryRead)?;
+    let list = s
+        .engine
+        .memories(MemoryQuery {
+            user_id: q.user,
+            include_global: false,
+            kind: q.kind.as_deref().map(MemoryKind::parse),
+            text: q.q,
+            limit: q.limit.unwrap_or(50).min(500),
+            offset: q.offset.unwrap_or(0),
+        })
+        .await?;
+    to_json(list)
+}
+
+#[derive(Deserialize)]
+pub struct RecallQuery {
+    q: String,
+    user: Option<UserId>,
+    k: Option<usize>,
+}
+
+pub async fn recall(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Query(q): Query<RecallQuery>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::MemoryRead)?;
+    to_json(
+        s.engine
+            .recall(&q.q, q.user, q.k.unwrap_or(8).min(50))
+            .await?,
+    )
+}
+
+pub async fn forget(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(id): Path<MemoryId>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::MemoryWrite)?;
+    to_json(json!({ "deleted": s.engine.forget(id).await? }))
+}
+
+#[derive(Deserialize)]
+pub struct UserQuery {
+    user: Option<UserId>,
+}
+
+pub async fn stances(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Query(q): Query<UserQuery>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::MemoryRead)?;
+    let now = s.engine.now();
+    let list: Vec<Value> = s
+        .engine
+        .stances(q.user)
+        .into_iter()
+        .map(|st| {
+            let locked = st.is_locked(now);
+            let remaining = st.remaining(now).map(|d| d.num_seconds());
+            let label = st.agreement_label();
+            json!({ "stance": st, "locked": locked, "remaining_secs": remaining, "label": label })
+        })
+        .collect();
+    to_json(list)
+}
+
+pub async fn delete_stance(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(id): Path<StanceId>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::MemoryWrite)?;
+    to_json(json!({ "deleted": s.engine.delete_stance(id)? }))
+}
