@@ -1,0 +1,497 @@
+//! `oshi.toml`. Every section has defaults, so an empty file is valid and
+//! `oshi init` only writes what the user chose.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::character::CharacterProfile;
+use crate::{Error, Result};
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EngineConfig {
+    pub server: ServerConfig,
+    pub locale: LocaleConfig,
+    pub llm: LlmConfig,
+    pub character: CharacterProfile,
+    pub users: UsersConfig,
+    pub memory: MemoryConfig,
+    pub emotion: EmotionConfig,
+    pub life: LifeConfig,
+    pub stance: StanceConfig,
+    pub watcher: WatcherConfig,
+    pub modules: ModulesConfig,
+    pub updates: UpdateConfig,
+    pub logging: LoggingConfig,
+}
+
+impl EngineConfig {
+    pub fn load(path: &Path) -> Result<Self> {
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        let raw = std::fs::read_to_string(path)?;
+        let cfg: Self =
+            toml::from_str(&raw).map_err(|e| Error::config(format!("{}: {e}", path.display())))?;
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    pub fn to_toml(&self) -> Result<String> {
+        Ok(toml::to_string_pretty(self)?)
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        if self.character.timezone.parse::<chrono_tz::Tz>().is_err() {
+            return Err(Error::config(format!(
+                "character.timezone `{}` is not an IANA time zone",
+                self.character.timezone
+            )));
+        }
+        for (name, p) in &self.llm.providers {
+            if p.base_url.trim().is_empty() {
+                return Err(Error::config(format!(
+                    "llm.providers.{name}.base_url is empty"
+                )));
+            }
+        }
+        if !self.llm.providers.is_empty()
+            && !self.llm.providers.contains_key(&self.llm.chat.provider)
+        {
+            return Err(Error::config(format!(
+                "llm.chat.provider `{}` is not defined in llm.providers",
+                self.llm.chat.provider
+            )));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ServerConfig {
+    /// Address the API listens on. Keep it on loopback and put a reverse
+    /// proxy in front when exposing it.
+    pub bind: String,
+    /// Public base URL, used in links and by the web chat module.
+    pub public_url: Option<String>,
+    pub cors_origins: Vec<String>,
+    /// Serve the settings UI from `<data>/ui` at `/ui`, when present.
+    pub serve_ui: bool,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            bind: "127.0.0.1:7420".into(),
+            public_url: None,
+            cors_origins: Vec::new(),
+            serve_ui: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LocaleConfig {
+    /// Language for CLI and UI strings.
+    pub default: String,
+}
+
+impl Default for LocaleConfig {
+    fn default() -> Self {
+        Self {
+            default: "en".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProviderKind {
+    /// Any server that speaks the OpenAI chat completions API: llama.cpp,
+    /// Ollama, vLLM, LM Studio, OpenRouter, OpenAI itself.
+    #[default]
+    OpenaiCompatible,
+    /// Planned.
+    Anthropic,
+    /// Planned.
+    Google,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProviderConfig {
+    pub kind: ProviderKind,
+    pub base_url: String,
+    /// Inline key. Prefer `api_key_env`.
+    pub api_key: Option<String>,
+    /// Environment variable holding the key.
+    pub api_key_env: Option<String>,
+    pub headers: BTreeMap<String, String>,
+    pub timeout_secs: u64,
+    /// Parallel requests allowed. Keep 1 for a single local GPU.
+    pub max_concurrency: usize,
+}
+
+impl Default for ProviderConfig {
+    fn default() -> Self {
+        Self {
+            kind: ProviderKind::OpenaiCompatible,
+            base_url: "http://127.0.0.1:8080/v1".into(),
+            api_key: None,
+            api_key_env: None,
+            headers: BTreeMap::new(),
+            timeout_secs: 180,
+            max_concurrency: 1,
+        }
+    }
+}
+
+impl ProviderConfig {
+    pub fn resolve_api_key(&self) -> Option<String> {
+        if let Some(env) = &self.api_key_env
+            && let Ok(v) = std::env::var(env)
+            && !v.is_empty()
+        {
+            return Some(v);
+        }
+        self.api_key.clone().filter(|k| !k.is_empty())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModelRoute {
+    pub provider: String,
+    pub model: String,
+    /// Model profile id (see `prompts/models`). Detected from the model name when empty.
+    pub profile: Option<String>,
+    pub temperature: Option<f32>,
+    pub max_output_tokens: Option<u32>,
+    /// Overrides the profile's context window.
+    pub context_window: Option<u32>,
+}
+
+impl Default for ModelRoute {
+    fn default() -> Self {
+        Self {
+            provider: "local".into(),
+            model: "default".into(),
+            profile: None,
+            temperature: None,
+            max_output_tokens: None,
+            context_window: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EmbeddingRoute {
+    pub provider: String,
+    pub model: String,
+    pub dimensions: Option<usize>,
+}
+
+impl Default for EmbeddingRoute {
+    fn default() -> Self {
+        Self {
+            provider: "local".into(),
+            model: "nomic-embed-text".into(),
+            dimensions: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LlmConfig {
+    pub providers: BTreeMap<String, ProviderConfig>,
+    /// Model that speaks as the character.
+    pub chat: ModelRoute,
+    /// Model for background work (memory, appraisal, stance extraction).
+    /// Falls back to `chat`.
+    pub background: Option<ModelRoute>,
+    /// Embedding model for long memory. Without it recall falls back to keyword search.
+    pub embedding: Option<EmbeddingRoute>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum UnknownUserPolicy {
+    /// Drop messages from people not linked to a user.
+    #[default]
+    Ignore,
+    /// Create a disabled user that an admin can approve.
+    Pending,
+    /// Create a guest user right away.
+    Guest,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UsersConfig {
+    pub unknown_users: UnknownUserPolicy,
+    /// Overrides for feature defaults, e.g. `{ browser = true }`.
+    pub default_features: BTreeMap<String, bool>,
+    /// Guests get only these features.
+    pub guest_features: Vec<String>,
+}
+
+impl Default for UsersConfig {
+    fn default() -> Self {
+        Self {
+            unknown_users: UnknownUserPolicy::Ignore,
+            default_features: BTreeMap::new(),
+            guest_features: vec!["chat".into()],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MemoryConfig {
+    /// Messages from the chat read on activation as fresh context.
+    pub fresh_context_messages: usize,
+    pub short_memory_max_chars: usize,
+    pub profile_max_chars: usize,
+    pub recall_top_k: usize,
+    /// Minimum similarity for a memory to be recalled automatically.
+    pub recall_min_score: f32,
+    /// Recall related memories on activation without waiting for a tool call.
+    pub auto_recall: bool,
+    /// Similarity under which the topic counts as changed.
+    pub topic_shift_threshold: f32,
+    /// How many recent user messages define the current topic.
+    pub topic_window: usize,
+    /// Minutes of silence after which the chat session ends.
+    pub session_idle_minutes: u64,
+    /// Compact when the context reaches this share of the context window.
+    pub context_budget_ratio: f32,
+    /// Messages kept verbatim after a compaction.
+    pub keep_after_compaction: usize,
+}
+
+impl Default for MemoryConfig {
+    fn default() -> Self {
+        Self {
+            fresh_context_messages: 3,
+            short_memory_max_chars: 6000,
+            profile_max_chars: 4000,
+            recall_top_k: 5,
+            recall_min_score: 0.35,
+            auto_recall: true,
+            topic_shift_threshold: 0.42,
+            topic_window: 3,
+            session_idle_minutes: 30,
+            context_budget_ratio: 0.7,
+            keep_after_compaction: 4,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EmotionConfig {
+    /// Minutes for an emotion to fall halfway back to baseline.
+    pub half_life_minutes: f32,
+    /// Run an appraisal after each exchange to update emotions.
+    pub appraisal: bool,
+    /// Resting levels, e.g. `{ joy = 0.3, trust = 0.3 }`.
+    pub baseline: BTreeMap<String, f32>,
+}
+
+impl Default for EmotionConfig {
+    fn default() -> Self {
+        let mut baseline = BTreeMap::new();
+        baseline.insert("joy".into(), 0.3);
+        baseline.insert("trust".into(), 0.3);
+        Self {
+            half_life_minutes: 90.0,
+            appraisal: true,
+            baseline,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LifeConfig {
+    pub enabled: bool,
+    /// Seconds between simulation ticks.
+    pub tick_seconds: u64,
+    /// Allow spontaneous messages.
+    pub initiative: bool,
+    pub min_initiative_gap_minutes: u64,
+    pub max_initiatives_per_day: u32,
+    /// Local hours (`start`, `end`) when users should not be messaged first.
+    pub user_quiet_hours: (u8, u8),
+    /// Seconds she waits for a reply after saying goodbye before going offline.
+    pub goodbye_grace_seconds: u64,
+    /// Platforms that ignore presence (always reachable), e.g. the terminal.
+    pub always_online: Vec<String>,
+}
+
+impl Default for LifeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            tick_seconds: 60,
+            initiative: true,
+            min_initiative_gap_minutes: 120,
+            max_initiatives_per_day: 4,
+            user_quiet_hours: (23, 8),
+            goodbye_grace_seconds: 90,
+            always_online: vec!["terminal".into()],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StanceConfig {
+    pub enabled: bool,
+    /// Lock time for a neutral score with a calm mood.
+    pub base_lock_minutes: f32,
+    pub min_lock_minutes: f32,
+    pub max_lock_hours: f32,
+    /// Similarity above which a new statement counts as the same as a ledger entry.
+    pub match_threshold: f32,
+    /// Entries shown in the prompt per turn.
+    pub max_in_prompt: usize,
+}
+
+impl Default for StanceConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            base_lock_minutes: 240.0,
+            min_lock_minutes: 20.0,
+            max_lock_hours: 24.0 * 14.0,
+            match_threshold: 0.8,
+            max_in_prompt: 6,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WatcherConfig {
+    pub enabled: bool,
+    /// Identical tool call attempts before the working context is flushed.
+    pub identical_call_flush_at: u32,
+    pub max_tool_calls_per_turn: u32,
+    pub max_compactions_per_hour: u32,
+    pub min_compaction_interval_secs: u64,
+    /// Hard cap on a single reply.
+    pub max_reply_chars: usize,
+    /// A phrase of this many words repeated `repetition_limit` times is a loop.
+    pub repetition_ngram: usize,
+    pub repetition_limit: usize,
+    /// Share of garbage characters that marks output as broken.
+    pub artifact_ratio: f32,
+    pub autocorrect_tools: bool,
+    /// Minimum name similarity for tool name auto-correction.
+    pub tool_name_similarity: f64,
+    /// Retries after a flush before the turn is abandoned.
+    pub max_retries: u32,
+}
+
+impl Default for WatcherConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            identical_call_flush_at: 3,
+            max_tool_calls_per_turn: 8,
+            max_compactions_per_hour: 6,
+            min_compaction_interval_secs: 120,
+            max_reply_chars: 4000,
+            repetition_ngram: 6,
+            repetition_limit: 3,
+            artifact_ratio: 0.3,
+            autocorrect_tools: true,
+            tool_name_similarity: 0.75,
+            max_retries: 2,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModulesConfig {
+    /// Store index. JSON file listing modules and release artifacts.
+    pub registry_url: String,
+    pub auto_update: bool,
+    /// Seconds a freshly started module has to say hello before it counts as failed.
+    pub health_timeout_secs: u64,
+    pub restart_backoff_secs: u64,
+}
+
+impl Default for ModulesConfig {
+    fn default() -> Self {
+        Self {
+            registry_url:
+                "https://raw.githubusercontent.com/oshiengine/oshi-modules/main/index.json".into(),
+            auto_update: true,
+            health_timeout_secs: 30,
+            restart_backoff_secs: 5,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateChannel {
+    #[default]
+    Stable,
+    Beta,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateConfig {
+    pub channel: UpdateChannel,
+    /// Install updates without asking.
+    pub auto: bool,
+    pub check_interval_hours: u64,
+    /// GitHub `owner/repo` that publishes engine releases.
+    pub github_repo: String,
+    /// Backups kept after successful updates.
+    pub keep_backups: usize,
+    /// Seconds the new version has to report healthy before it is rolled back.
+    pub health_timeout_secs: u64,
+}
+
+impl Default for UpdateConfig {
+    fn default() -> Self {
+        Self {
+            channel: UpdateChannel::Stable,
+            auto: true,
+            check_interval_hours: 12,
+            github_repo: "oshiengine/oshi-engine".into(),
+            keep_backups: 3,
+            health_timeout_secs: 60,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LoggingConfig {
+    /// `tracing` filter, e.g. `info,oshi_runtime=debug`.
+    pub level: String,
+    /// Also write logs to `<data>/logs`.
+    pub file: bool,
+}
+
+impl Default for LoggingConfig {
+    fn default() -> Self {
+        Self {
+            level: "info".into(),
+            file: true,
+        }
+    }
+}

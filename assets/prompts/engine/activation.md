@@ -1,0 +1,1 @@
+You are picking up your phone and opening this chat. The last messages here are shown below, the newest at the bottom. Read them first, then answer the newest message as you would after a gap of {{gap}}.

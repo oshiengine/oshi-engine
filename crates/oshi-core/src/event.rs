@@ -1,0 +1,138 @@
+//! Events the engine pushes to modules and UIs over the event stream.
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::emotion::EmotionState;
+use crate::ids::{ChatId, UserId};
+use crate::message::OutboundMessage;
+use crate::platform::Platform;
+
+/// Who is allowed to receive an event. The API filters by key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+pub enum Audience {
+    /// Any subscriber with `events:subscribe`.
+    All,
+    /// Modules serving this platform, admins, and the user bound to the chat.
+    Platform(Platform),
+    /// One module only (tool invocations, settings changes).
+    Module(String),
+    /// One user's clients, plus admins.
+    User(UserId),
+    /// Admin and owner keys only.
+    Admin,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum EngineEvent {
+    /// Deliver a message on a platform.
+    MessageOutbound {
+        message: OutboundMessage,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        user_id: Option<UserId>,
+    },
+    /// Show or hide the typing indicator.
+    Typing {
+        platform: Platform,
+        external_chat_id: String,
+        active: bool,
+    },
+    /// The character went online or offline on a platform.
+    Presence {
+        platform: Platform,
+        online: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<DateTime<Utc>>,
+        /// What she is doing, e.g. "at work". Shown as a status by modules that support it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        activity: Option<String>,
+    },
+    EmotionChanged {
+        state: EmotionState,
+    },
+    /// Novel mode: the scene moved to another location.
+    SceneChanged {
+        chat_id: ChatId,
+        location: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        background: Option<String>,
+        /// Whether the character is in the same virtual space as the user.
+        character_present: bool,
+    },
+    /// Novel mode: play a Live2D motion/expression. Clients start it at
+    /// `start_at` (server clock) so every open instance stays in sync.
+    Animation {
+        chat_id: ChatId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        motion: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expression: Option<String>,
+        start_at: DateTime<Utc>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duration_ms: Option<u64>,
+    },
+    /// Ask a module to run one of its tools. The module answers through
+    /// `POST /v1/tools/results/{call_id}`.
+    ToolInvoke {
+        call_id: String,
+        module_id: String,
+        tool: String,
+        arguments: serde_json::Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chat_id: Option<ChatId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        user_id: Option<UserId>,
+    },
+    WatcherIncident {
+        kind: String,
+        detail: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chat_id: Option<ChatId>,
+    },
+    ModuleStatus {
+        module_id: String,
+        status: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+    },
+    UpdateStatus {
+        component: String,
+        status: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+    },
+    /// Settings for a module changed; the module should reload them.
+    ModuleSettingsChanged {
+        module_id: String,
+    },
+}
+
+impl EngineEvent {
+    pub fn name(&self) -> &'static str {
+        match self {
+            EngineEvent::MessageOutbound { .. } => "message_outbound",
+            EngineEvent::Typing { .. } => "typing",
+            EngineEvent::Presence { .. } => "presence",
+            EngineEvent::EmotionChanged { .. } => "emotion_changed",
+            EngineEvent::SceneChanged { .. } => "scene_changed",
+            EngineEvent::Animation { .. } => "animation",
+            EngineEvent::ToolInvoke { .. } => "tool_invoke",
+            EngineEvent::WatcherIncident { .. } => "watcher_incident",
+            EngineEvent::ModuleStatus { .. } => "module_status",
+            EngineEvent::UpdateStatus { .. } => "update_status",
+            EngineEvent::ModuleSettingsChanged { .. } => "module_settings_changed",
+        }
+    }
+}
+
+/// Event plus routing metadata, as sent over the wire.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EventEnvelope {
+    /// Monotonic sequence number, lets clients detect gaps.
+    pub seq: u64,
+    pub at: DateTime<Utc>,
+    pub audience: Audience,
+    pub event: EngineEvent,
+}

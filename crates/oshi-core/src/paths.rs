@@ -1,0 +1,145 @@
+//! Layout of the data directory. One directory holds everything an instance
+//! owns, so a backup is a copy of it.
+
+use std::path::{Path, PathBuf};
+
+use crate::ids::UserId;
+
+#[derive(Debug, Clone)]
+pub struct DataPaths {
+    pub root: PathBuf,
+}
+
+impl DataPaths {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    /// Default location: `$OSHI_HOME`, else the platform data dir
+    /// (`~/.local/share/oshi` on Linux).
+    pub fn default_root() -> PathBuf {
+        if let Ok(p) = std::env::var("OSHI_HOME")
+            && !p.trim().is_empty()
+        {
+            return PathBuf::from(p);
+        }
+        if let Ok(home) = std::env::var("XDG_DATA_HOME")
+            && !home.trim().is_empty()
+        {
+            return Path::new(&home).join("oshi");
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            return Path::new(&home).join(".local/share/oshi");
+        }
+        PathBuf::from("./oshi-data")
+    }
+
+    pub fn config_file(&self) -> PathBuf {
+        self.root.join("oshi.toml")
+    }
+    pub fn database(&self) -> PathBuf {
+        self.root.join("oshi.db")
+    }
+    pub fn character_dir(&self) -> PathBuf {
+        self.root.join("character")
+    }
+    pub fn personality(&self) -> PathBuf {
+        self.character_dir().join("personality.md")
+    }
+    /// Novel mode locations (`<name>.toml` + background images).
+    pub fn scenes_dir(&self) -> PathBuf {
+        self.character_dir().join("scenes")
+    }
+    pub fn prompts_dir(&self) -> PathBuf {
+        self.root.join("prompts")
+    }
+    /// User overrides for model profiles (`<id>.toml`).
+    pub fn model_profiles_dir(&self) -> PathBuf {
+        self.prompts_dir().join("models")
+    }
+    /// User overrides for engine prompt templates (`<name>.md`).
+    pub fn engine_prompts_dir(&self) -> PathBuf {
+        self.prompts_dir().join("engine")
+    }
+    pub fn memory_dir(&self) -> PathBuf {
+        self.root.join("memory")
+    }
+    pub fn short_memory(&self) -> PathBuf {
+        self.memory_dir().join("short.md")
+    }
+    pub fn user_profiles_dir(&self) -> PathBuf {
+        self.memory_dir().join("users")
+    }
+    pub fn user_profile(&self, user: &UserId) -> PathBuf {
+        self.user_profiles_dir().join(format!("{user}.md"))
+    }
+    pub fn stances_file(&self) -> PathBuf {
+        self.memory_dir().join("stances.json")
+    }
+    pub fn modules_dir(&self) -> PathBuf {
+        self.root.join("modules")
+    }
+    pub fn module_dir(&self, id: &str, version: &str) -> PathBuf {
+        self.modules_dir().join(id).join(version)
+    }
+    pub fn backups_dir(&self) -> PathBuf {
+        self.root.join("backups")
+    }
+    pub fn logs_dir(&self) -> PathBuf {
+        self.root.join("logs")
+    }
+    pub fn run_dir(&self) -> PathBuf {
+        self.root.join("run")
+    }
+    /// Marker written by the updater before switching binaries.
+    pub fn update_marker(&self) -> PathBuf {
+        self.run_dir().join("update.json")
+    }
+    /// Owner key used by the local CLI. Created by `oshi init`, mode 0600.
+    pub fn cli_key(&self) -> PathBuf {
+        self.root.join("cli.key")
+    }
+    /// Directory with the built settings UI, when installed.
+    pub fn ui_dir(&self) -> PathBuf {
+        self.root.join("ui")
+    }
+
+    /// Creates every directory the engine writes to.
+    pub fn ensure(&self) -> std::io::Result<()> {
+        for d in [
+            self.root.clone(),
+            self.character_dir(),
+            self.scenes_dir(),
+            self.model_profiles_dir(),
+            self.engine_prompts_dir(),
+            self.memory_dir(),
+            self.user_profiles_dir(),
+            self.modules_dir(),
+            self.backups_dir(),
+            self.logs_dir(),
+            self.run_dir(),
+        ] {
+            std::fs::create_dir_all(d)?;
+        }
+        Ok(())
+    }
+}
+
+/// Writes a file atomically: temp file in the same directory, fsync, rename.
+/// Memory and ledger files go through this so a crash never leaves them half written.
+pub fn write_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".into());
+    let tmp = dir.join(format!(".{name}.tmp-{}", std::process::id()));
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(contents)?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, path)
+}

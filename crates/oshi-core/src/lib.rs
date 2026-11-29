@@ -1,0 +1,29 @@
+//! Shared contracts for every Oshi Engine crate and module.
+//!
+//! Everything that crosses a crate or process boundary lives here: ids,
+//! messages, events, configuration, scopes and the emotion data model.
+//! Behaviour lives in the subsystem crates.
+
+pub mod character;
+pub mod config;
+pub mod emotion;
+pub mod error;
+pub mod event;
+pub mod feature;
+pub mod ids;
+pub mod message;
+pub mod module;
+pub mod paths;
+pub mod platform;
+pub mod prompts;
+pub mod rng;
+pub mod scope;
+pub mod text;
+pub mod time;
+pub mod tool;
+pub mod user;
+
+pub use error::{Error, ErrorKind, Result};
+
+/// Engine version, used by modules and the updater for compatibility checks.
+pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");

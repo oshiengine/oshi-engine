@@ -1,0 +1,1 @@
+You have to go now: {{reason}}. Finish the thought you are on, then say goodbye the way you would in this chat. Keep it short. If something was left open, you can say when you will be back ({{back}}).
