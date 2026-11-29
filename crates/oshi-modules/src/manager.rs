@@ -1,0 +1,927 @@
+//! Installs, updates, rolls back and configures modules.
+//!
+//! Install and update: resolve the release, download it into
+//! `<modules>/.staging`, verify its sha256, unpack it into
+//! `<id>/<version>.partial`, check the manifest, move it to `<id>/<version>`.
+//! When the module is enabled and a supervisor is attached, the old
+//! version is stopped and the new one must connect within
+//! `health_timeout_secs`; otherwise the old version is put back and
+//! started again, and the new directory is deleted.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use oshi_core::config::ModulesConfig;
+use oshi_core::paths::DataPaths;
+use oshi_core::time::{SharedClock, system_clock};
+use oshi_core::{Error, Result};
+use oshi_update::archive::checksum_eq;
+use oshi_update::fsutil::{copy_dir, remove_path};
+use semver::Version;
+use serde_json::{Map, Value};
+
+use crate::installed::{
+    InstalledModule, ModuleInfo, STAGING_DIR, Source, StoreEntry, data_dir, installed_ids,
+    load_settings, load_state, module_root, save_settings, save_state, version_dirs,
+};
+use crate::manifest::{Entry, MANIFEST_FILE, Manifest, ModuleKind, ModuleMeta, check_id};
+use crate::registry::{Artifact, Registry, Release, current_target};
+use crate::supervisor::Supervisor;
+
+/// Shown instead of a secret value. Sending it back keeps the secret.
+pub const SECRET_MASK: &str = "••••";
+
+/// Directory names left out when copying a module from a local directory.
+const COPY_SKIP: [&str; 3] = ["target", ".git", "node_modules"];
+
+/// A release unpacked and checked, not yet in place.
+struct Staged {
+    /// Directory holding `oshi-module.toml`.
+    root: PathBuf,
+    /// `<version>.partial` to delete afterwards; none for linked modules.
+    wrapper: Option<PathBuf>,
+    manifest: Manifest,
+}
+
+impl Staged {
+    fn discard(&self) {
+        if let Some(w) = &self.wrapper {
+            let _ = remove_path(w);
+        }
+    }
+}
+
+pub struct ModuleManager {
+    paths: DataPaths,
+    cfg: ModulesConfig,
+    engine: Version,
+    target: String,
+    registry: Registry,
+    supervisor: RwLock<Option<Arc<Supervisor>>>,
+    op: tokio::sync::Mutex<()>,
+    clock: SharedClock,
+}
+
+impl ModuleManager {
+    pub fn open(paths: &DataPaths, cfg: ModulesConfig, engine_version: Version) -> Result<Self> {
+        std::fs::create_dir_all(paths.modules_dir())?;
+        let m = Self {
+            paths: paths.clone(),
+            cfg,
+            engine: engine_version,
+            target: current_target(),
+            registry: Registry::new(),
+            supervisor: RwLock::new(None),
+            op: tokio::sync::Mutex::new(()),
+            clock: system_clock(),
+        };
+        m.recover();
+        Ok(m)
+    }
+
+    /// Clock for `installed_at` / `updated_at`.
+    pub fn with_clock(mut self, clock: SharedClock) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    /// Artifact target to install, `<arch>-<os>` by default.
+    pub fn with_target(mut self, target: &str) -> Self {
+        self.target = target.to_string();
+        self
+    }
+
+    pub fn registry(&self) -> &Registry {
+        &self.registry
+    }
+
+    pub fn engine_version(&self) -> &Version {
+        &self.engine
+    }
+
+    /// Without a supervisor, install and enable only change state on disk.
+    pub fn attach_supervisor(&self, sup: Arc<Supervisor>) {
+        if let Ok(mut s) = self.supervisor.write() {
+            *s = Some(sup);
+        }
+    }
+
+    fn sup(&self) -> Option<Arc<Supervisor>> {
+        self.supervisor.read().ok().and_then(|s| s.clone())
+    }
+
+    fn now(&self) -> chrono::DateTime<chrono::Utc> {
+        self.clock.now()
+    }
+
+    fn health_timeout(&self) -> Duration {
+        Duration::from_secs(self.cfg.health_timeout_secs.max(1))
+    }
+
+    fn allow_pre(&self, current: Option<&Version>) -> bool {
+        !self.engine.pre.is_empty() || current.is_some_and(|c| !c.pre.is_empty())
+    }
+
+    /// Cleans up after an interrupted install.
+    fn recover(&self) {
+        let _ = remove_path(&self.paths.modules_dir().join(STAGING_DIR));
+        let Ok(rd) = std::fs::read_dir(self.paths.modules_dir()) else {
+            return;
+        };
+        for m in rd.flatten() {
+            let Some(id) = m.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if !crate::manifest::valid_id(&id) {
+                continue;
+            }
+            let Ok(entries) = std::fs::read_dir(m.path()) else {
+                continue;
+            };
+            for e in entries.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name.ends_with(".partial") {
+                    let _ = remove_path(&e.path());
+                } else if let Some(v) = name.strip_prefix('.').and_then(|n| n.strip_suffix(".old"))
+                {
+                    let back = m.path().join(v);
+                    if back.exists() {
+                        let _ = remove_path(&e.path());
+                    } else {
+                        let _ = std::fs::rename(e.path(), back);
+                    }
+                }
+            }
+        }
+    }
+
+    pub async fn start_enabled(&self) {
+        let Some(sup) = self.sup() else {
+            return;
+        };
+        let _g = self.op.lock().await;
+        for id in installed_ids(&self.paths) {
+            let Ok(Some(mut st)) = load_state(&self.paths, &id) else {
+                continue;
+            };
+            if !st.enabled {
+                continue;
+            }
+            let dir = st.dir(&self.paths);
+            let r = async {
+                let man = Manifest::load(&dir)?;
+                man.validate(&self.engine)?;
+                let missing = man.missing_required(&load_settings(&self.paths, &id)?);
+                if !missing.is_empty() {
+                    return Err(Error::invalid(format!(
+                        "configure required settings: {}",
+                        missing.join(", ")
+                    )));
+                }
+                sup.start(&id, &dir, &man).await
+            }
+            .await;
+            if let Err(e) = r {
+                tracing::warn!(module = %id, error = %e, "module not started");
+                st.last_error = Some(e.message.clone());
+                let _ = save_state(&self.paths, &st);
+            }
+        }
+    }
+
+    pub async fn stop_all(&self) {
+        if let Some(sup) = self.sup() {
+            sup.stop_all().await;
+        }
+    }
+
+    pub fn list(&self) -> Vec<ModuleInfo> {
+        installed_ids(&self.paths)
+            .into_iter()
+            .filter_map(|id| match load_state(&self.paths, &id) {
+                Ok(Some(st)) => Some(self.info(st)),
+                Ok(None) => None,
+                Err(e) => {
+                    tracing::warn!(module = %id, error = %e, "unreadable module state");
+                    None
+                }
+            })
+            .collect()
+    }
+
+    pub fn get(&self, id: &str) -> Result<ModuleInfo> {
+        Ok(self.info(self.require(id)?))
+    }
+
+    pub fn installed(&self, id: &str) -> Result<Option<InstalledModule>> {
+        check_id(id)?;
+        load_state(&self.paths, id)
+    }
+
+    fn require(&self, id: &str) -> Result<InstalledModule> {
+        check_id(id)?;
+        load_state(&self.paths, id)?
+            .ok_or_else(|| Error::not_found(format!("module `{id}` is not installed")))
+    }
+
+    fn info(&self, mut st: InstalledModule) -> ModuleInfo {
+        let sup = self.sup();
+        let running = sup.as_ref().is_some_and(|s| s.is_running(&st.id));
+        let last = sup.as_ref().and_then(|s| s.status(&st.id));
+        let dir = st.dir(&self.paths);
+        match Manifest::load(&dir) {
+            Ok(manifest) => {
+                let missing = load_settings(&self.paths, &st.id)
+                    .map(|s| manifest.missing_required(&s))
+                    .unwrap_or_default();
+                let status = if running {
+                    match last.as_deref() {
+                        Some(s @ ("starting" | "running" | "rolled_back")) => s.to_string(),
+                        _ => "running".into(),
+                    }
+                } else if !st.enabled {
+                    "disabled".into()
+                } else if let Some(s @ ("crashed" | "failed")) = last.as_deref() {
+                    s.to_string()
+                } else if st.last_error.is_some() {
+                    "error".into()
+                } else {
+                    "stopped".into()
+                };
+                ModuleInfo {
+                    installed: st,
+                    manifest,
+                    running,
+                    status,
+                    missing_settings: missing,
+                }
+            }
+            Err(e) => {
+                let manifest = placeholder(&st);
+                if st.last_error.is_none() {
+                    st.last_error = Some(e.message.clone());
+                }
+                ModuleInfo {
+                    installed: st,
+                    manifest,
+                    running,
+                    status: "broken".into(),
+                    missing_settings: Vec::new(),
+                }
+            }
+        }
+    }
+
+    /// Store modules matching `query` (id, name or description).
+    pub async fn store(&self, query: Option<&str>) -> Result<Vec<StoreEntry>> {
+        let idx = self.registry.fetch(&self.cfg.registry_url).await?;
+        let q = query.unwrap_or("");
+        Ok(idx
+            .modules
+            .into_iter()
+            .filter(|m| crate::manifest::valid_id(&m.id) && m.matches(q))
+            .map(|m| {
+                let installed = load_state(&self.paths, &m.id)
+                    .ok()
+                    .flatten()
+                    .map(|s| s.current);
+                let latest = m
+                    .best_release(
+                        &self.engine,
+                        &self.target,
+                        self.allow_pre(installed.as_ref()),
+                    )
+                    .map(|(r, _)| r.version.clone());
+                StoreEntry {
+                    compatible: latest.is_some(),
+                    installed,
+                    latest,
+                    module: m,
+                }
+            })
+            .collect())
+    }
+
+    /// Installs from the store: the newest fitting release, or `version`.
+    /// Installing the version already present is a no-op.
+    pub async fn install(&self, id: &str, version: Option<Version>) -> Result<InstalledModule> {
+        check_id(id)?;
+        let _g = self.op.lock().await;
+        let registry = self.cfg.registry_url.clone();
+        let existing = load_state(&self.paths, id)?;
+        let idx = self.registry.fetch(&registry).await?;
+        let sm = idx
+            .find(id)
+            .ok_or_else(|| Error::not_found(format!("no module `{id}` in the store")))?;
+        let (rel, art) = match &version {
+            Some(v) => {
+                let r = sm
+                    .release(v)
+                    .ok_or_else(|| Error::not_found(format!("{id} has no release {v}")))?;
+                if !r.supports_engine(&self.engine) {
+                    return Err(Error::conflict(format!(
+                        "{id} {v} needs engine {}, this is {}",
+                        r.engine, self.engine
+                    )));
+                }
+                let a = r.artifact_for(&self.target).ok_or_else(|| {
+                    Error::not_found(format!("{id} {v} has no build for {}", self.target))
+                })?;
+                (r, a)
+            }
+            None => sm
+                .best_release(
+                    &self.engine,
+                    &self.target,
+                    self.allow_pre(existing.as_ref().map(|e| &e.current)),
+                )
+                .ok_or_else(|| {
+                    Error::not_found(format!(
+                        "no release of {id} works with engine {} on {}",
+                        self.engine, self.target
+                    ))
+                })?,
+        };
+        if let Some(ex) = &existing
+            && ex.current == rel.version
+            && matches!(ex.source, Source::Store { .. })
+            && ex.dir(&self.paths).is_dir()
+        {
+            return Ok(ex.clone());
+        }
+        let staged = self.fetch_release(id, &registry, rel, art).await?;
+        self.commit(id, staged, existing, Source::Store { registry })
+            .await
+    }
+
+    /// Installs from a local directory with an `oshi-module.toml`. Copies it
+    /// (without `target/`, `.git/`, `node_modules/`) unless `link`, in which
+    /// case the module runs from `dir`.
+    pub async fn install_path(&self, dir: &Path, link: bool) -> Result<InstalledModule> {
+        let _g = self.op.lock().await;
+        let src = dir
+            .canonicalize()
+            .map_err(|e| Error::from(e).context(dir.display()))?;
+        let manifest = Manifest::load(&src)?;
+        manifest.validate(&self.engine)?;
+        let id = manifest.module.id.clone();
+        let existing = load_state(&self.paths, &id)?;
+        let staged = if link {
+            Staged {
+                root: src.clone(),
+                wrapper: None,
+                manifest,
+            }
+        } else {
+            let fresh = !module_root(&self.paths, &id).exists();
+            let partial =
+                module_root(&self.paths, &id).join(format!("{}.partial", manifest.module.version));
+            remove_path(&partial)?;
+            let (s, p) = (src.clone(), partial.clone());
+            let copied = tokio::task::spawn_blocking(move || {
+                copy_dir(&s, &p, &|rel: &Path| {
+                    rel.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| COPY_SKIP.contains(&n))
+                })
+            })
+            .await
+            .map_err(|e| Error::internal(format!("copy task: {e}")))?;
+            if let Err(e) = copied {
+                self.cleanup_partial(&id, &partial, fresh);
+                return Err(e);
+            }
+            Staged {
+                root: partial.clone(),
+                wrapper: Some(partial),
+                manifest,
+            }
+        };
+        self.commit(&id, staged, existing, Source::Path { path: src, link })
+            .await
+    }
+
+    /// Stops the module and deletes everything under `<modules>/<id>`,
+    /// including settings and data. A linked source directory is left alone.
+    pub async fn remove(&self, id: &str) -> Result<()> {
+        check_id(id)?;
+        let _g = self.op.lock().await;
+        let root = module_root(&self.paths, id);
+        if !root.exists() {
+            return Err(Error::not_found(format!("module `{id}` is not installed")));
+        }
+        if let Some(sup) = self.sup() {
+            sup.stop(id).await;
+        }
+        remove_path(&root)?;
+        tracing::info!(module = id, "module removed");
+        Ok(())
+    }
+
+    /// Enables and starts a module. Fails when required settings are missing.
+    pub async fn enable(&self, id: &str) -> Result<()> {
+        let _g = self.op.lock().await;
+        let mut st = self.require(id)?;
+        let dir = st.dir(&self.paths);
+        let man = Manifest::load(&dir)?;
+        man.validate(&self.engine)?;
+        let missing = man.missing_required(&load_settings(&self.paths, id)?);
+        if !missing.is_empty() {
+            return Err(Error::invalid(format!(
+                "configure required settings: {}",
+                missing.join(", ")
+            )));
+        }
+        st.enabled = true;
+        st.last_error = None;
+        save_state(&self.paths, &st)?;
+        if let Some(sup) = self.sup()
+            && !sup.is_running(id)
+            && let Err(e) = sup.start(id, &dir, &man).await
+        {
+            st.enabled = false;
+            st.last_error = Some(e.message.clone());
+            save_state(&self.paths, &st)?;
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    pub async fn disable(&self, id: &str) -> Result<()> {
+        let _g = self.op.lock().await;
+        let mut st = self.require(id)?;
+        st.enabled = false;
+        save_state(&self.paths, &st)?;
+        if let Some(sup) = self.sup() {
+            sup.stop(id).await;
+        }
+        Ok(())
+    }
+
+    /// Updates to the newest fitting store release. `None` when already
+    /// up to date or installed from a directory.
+    pub async fn update(&self, id: &str) -> Result<Option<Version>> {
+        let _g = self.op.lock().await;
+        let st = self.require(id)?;
+        let Source::Store { registry } = st.source.clone() else {
+            return Ok(None);
+        };
+        let idx = self.registry.fetch(&registry).await?;
+        let sm = idx
+            .find(id)
+            .ok_or_else(|| Error::not_found(format!("{id} is no longer in the store")))?;
+        let Some((rel, art)) = sm.best_release(
+            &self.engine,
+            &self.target,
+            self.allow_pre(Some(&st.current)),
+        ) else {
+            return Ok(None);
+        };
+        if rel.version <= st.current {
+            return Ok(None);
+        }
+        let staged = self.fetch_release(id, &registry, rel, art).await?;
+        let new = self
+            .commit(id, staged, Some(st), Source::Store { registry })
+            .await?;
+        Ok(Some(new.current))
+    }
+
+    pub async fn update_all(&self) -> Vec<(String, Result<Option<Version>>)> {
+        let mut out = Vec::new();
+        for id in installed_ids(&self.paths) {
+            let r = self.update(&id).await;
+            out.push((id, r));
+        }
+        out
+    }
+
+    /// Switches to the previous version and restarts the module.
+    pub async fn rollback(&self, id: &str) -> Result<Version> {
+        let _g = self.op.lock().await;
+        let mut st = self.require(id)?;
+        if st.source.is_link() {
+            return Err(Error::invalid(format!(
+                "{id} runs from a linked directory and has no versions"
+            )));
+        }
+        let prev = st
+            .previous
+            .clone()
+            .ok_or_else(|| Error::conflict(format!("{id} has no previous version")))?;
+        let dir = self.paths.module_dir(id, &prev.to_string());
+        if !dir.is_dir() {
+            return Err(Error::not_found(format!(
+                "{id} {prev} is no longer on disk"
+            )));
+        }
+        let man = Manifest::load(&dir)?;
+        man.validate(&self.engine)?;
+        if st.enabled
+            && let Some(sup) = self.sup()
+        {
+            sup.stop(id).await;
+            if let Err(e) = sup.start(id, &dir, &man).await {
+                let cur = st.dir(&self.paths);
+                if let Ok(cm) = Manifest::load(&cur)
+                    && let Err(e2) = sup.start(id, &cur, &cm).await
+                {
+                    tracing::warn!(module = id, error = %e2, "restarting the current version failed");
+                }
+                return Err(e);
+            }
+        }
+        st.previous = Some(st.current.clone());
+        st.current = prev.clone();
+        st.updated_at = self.now();
+        st.last_error = None;
+        save_state(&self.paths, &st)?;
+        tracing::info!(module = id, version = %prev, "module rolled back");
+        Ok(prev)
+    }
+
+    /// Settings with defaults filled. With `mask_secrets`, set secrets
+    /// read as [`SECRET_MASK`].
+    pub fn settings(&self, id: &str, mask_secrets: bool) -> Result<Value> {
+        let st = self.require(id)?;
+        let man = Manifest::load(&st.dir(&self.paths))?;
+        let eff = man.effective_settings(&load_settings(&self.paths, id)?);
+        Ok(if mask_secrets { mask(&man, eff) } else { eff })
+    }
+
+    /// Merges `patch` into the stored settings. A secret sent as
+    /// [`SECRET_MASK`] keeps its value; `null` resets a key to its default.
+    /// Saves with mode 0600, restarts the module when it is enabled and
+    /// returns the masked result.
+    pub async fn set_settings(&self, id: &str, patch: Value) -> Result<Value> {
+        let _g = self.op.lock().await;
+        let mut st = self.require(id)?;
+        let dir = st.dir(&self.paths);
+        let man = Manifest::load(&dir)?;
+        let Value::Object(patch) = patch else {
+            return Err(Error::invalid("settings must be a JSON object"));
+        };
+        let stored = load_settings(&self.paths, id)?;
+        let mut merged: Map<String, Value> = stored
+            .as_object()
+            .map(|o| {
+                o.iter()
+                    .filter(|(k, v)| {
+                        man.settings
+                            .get(k.as_str())
+                            .is_some_and(|s| s.kind.accepts(v))
+                    })
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (k, v) in patch {
+            let secret = man.settings.get(&k).is_some_and(|s| s.secret);
+            if secret && v.as_str() == Some(SECRET_MASK) {
+                continue;
+            }
+            if v.is_null() {
+                merged.remove(&k);
+            } else {
+                merged.insert(k, v);
+            }
+        }
+        let merged = Value::Object(merged);
+        man.check_settings(&merged, false)?;
+        let missing = man.missing_required(&merged);
+        if st.enabled && !missing.is_empty() {
+            return Err(Error::invalid(format!(
+                "{} is required while {id} is enabled",
+                missing.join(", ")
+            )));
+        }
+        save_settings(&self.paths, id, &merged)?;
+        if missing.is_empty()
+            && st
+                .last_error
+                .as_deref()
+                .is_some_and(|e| e.starts_with("configure required settings"))
+        {
+            st.last_error = None;
+            save_state(&self.paths, &st)?;
+        }
+        if st.enabled
+            && let Some(sup) = self.sup()
+            && let Err(e) = sup.start(id, &dir, &man).await
+        {
+            tracing::warn!(module = id, error = %e, "restart after settings change failed");
+            st.last_error = Some(e.message.clone());
+            save_state(&self.paths, &st)?;
+        }
+        Ok(mask(&man, man.effective_settings(&merged)))
+    }
+
+    fn cleanup_partial(&self, id: &str, partial: &Path, fresh: bool) {
+        let _ = remove_path(partial);
+        if fresh {
+            let _ = std::fs::remove_dir(module_root(&self.paths, id));
+        }
+    }
+
+    /// Download, verify, unpack and check one release.
+    async fn fetch_release(
+        &self,
+        id: &str,
+        index_url: &str,
+        rel: &Release,
+        art: &Artifact,
+    ) -> Result<Staged> {
+        let staging = self.paths.modules_dir().join(STAGING_DIR);
+        tokio::fs::create_dir_all(&staging).await?;
+        let file = staging.join(format!("{id}-{}.tar.gz", rel.version));
+        let _ = remove_path(&file);
+        let got = self.registry.download(index_url, &art.url, &file).await?;
+        if !checksum_eq(&art.sha256, &got) {
+            let _ = remove_path(&file);
+            return Err(Error::invalid(format!(
+                "checksum mismatch for {id} {}: expected {}, got {got}",
+                rel.version,
+                art.sha256.trim()
+            )));
+        }
+        let fresh = !module_root(&self.paths, id).exists();
+        let partial = module_root(&self.paths, id).join(format!("{}.partial", rel.version));
+        let _ = remove_path(&partial);
+        let (f, p) = (file.clone(), partial.clone());
+        let unpacked =
+            tokio::task::spawn_blocking(move || oshi_update::archive::extract_tar_gz(&f, &p))
+                .await
+                .map_err(|e| Error::internal(format!("extract task: {e}")));
+        let _ = remove_path(&file);
+        let checked = unpacked.and_then(|r| r).and_then(|()| {
+            let root = manifest_root(&partial)?;
+            let manifest = Manifest::load(&root)?;
+            manifest.validate(&self.engine)?;
+            if manifest.module.id != id {
+                return Err(Error::invalid(format!(
+                    "artifact is module `{}`, expected `{id}`",
+                    manifest.module.id
+                )));
+            }
+            if manifest.module.version != rel.version {
+                return Err(Error::invalid(format!(
+                    "artifact is version {}, the store says {}",
+                    manifest.module.version, rel.version
+                )));
+            }
+            Ok((root, manifest))
+        });
+        match checked {
+            Ok((root, manifest)) => Ok(Staged {
+                root,
+                wrapper: Some(partial),
+                manifest,
+            }),
+            Err(e) => {
+                self.cleanup_partial(id, &partial, fresh);
+                Err(e.context(format!("{id} {}", rel.version)))
+            }
+        }
+    }
+
+    /// Starts a module and waits for it to connect.
+    async fn start_checked(
+        &self,
+        sup: &Supervisor,
+        id: &str,
+        dir: &Path,
+        man: &Manifest,
+    ) -> std::result::Result<(), String> {
+        sup.start(id, dir, man).await.map_err(|e| e.message)?;
+        let t = self.health_timeout();
+        if sup.wait_healthy(id, t).await {
+            Ok(())
+        } else {
+            Err(format!("did not connect within {}s", t.as_secs()))
+        }
+    }
+
+    /// Moves a staged release into place and switches to it, with health
+    /// check and rollback when the module was running.
+    async fn commit(
+        &self,
+        id: &str,
+        staged: Staged,
+        existing: Option<InstalledModule>,
+        source: Source,
+    ) -> Result<InstalledModule> {
+        let man = staged.manifest.clone();
+        let version = man.module.version.clone();
+        let link = source.is_link();
+        let missing = man.missing_required(&load_settings(&self.paths, id)?);
+        if let Some(old) = &existing
+            && old.enabled
+            && !missing.is_empty()
+        {
+            staged.discard();
+            return Err(Error::conflict(format!(
+                "{id} {version} adds required settings: {}. Disable it, update, then configure them",
+                missing.join(", ")
+            )));
+        }
+
+        let root = module_root(&self.paths, id);
+        std::fs::create_dir_all(&root)?;
+        std::fs::create_dir_all(data_dir(&self.paths, id))?;
+        let final_dir = if link {
+            staged.root.clone()
+        } else {
+            self.paths.module_dir(id, &version.to_string())
+        };
+        let mut aside: Option<PathBuf> = None;
+        if !link {
+            if final_dir.exists() {
+                let a = root.join(format!(".{version}.old"));
+                remove_path(&a)?;
+                std::fs::rename(&final_dir, &a)?;
+                aside = Some(a);
+            }
+            if let Err(e) = std::fs::rename(&staged.root, &final_dir) {
+                if let Some(a) = &aside {
+                    let _ = std::fs::rename(a, &final_dir);
+                }
+                staged.discard();
+                return Err(e.into());
+            }
+            staged.discard();
+        }
+        let now = self.now();
+        let sup = self.sup();
+        let configure_msg = (!missing.is_empty())
+            .then(|| format!("configure required settings: {}", missing.join(", ")));
+
+        let Some(old) = existing else {
+            if let Some(a) = &aside {
+                let _ = remove_path(a);
+            }
+            let mut st = InstalledModule {
+                id: id.to_string(),
+                current: version,
+                previous: None,
+                enabled: missing.is_empty(),
+                source,
+                installed_at: now,
+                updated_at: now,
+                last_error: configure_msg,
+            };
+            save_state(&self.paths, &st)?;
+            tracing::info!(module = id, version = %st.current, "module installed");
+            if st.enabled
+                && let Some(sup) = sup
+                && let Err(msg) = self.start_checked(&sup, id, &final_dir, &man).await
+            {
+                sup.stop(id).await;
+                let msg = format!("{id} {} {msg}; installed but disabled", st.current);
+                st.enabled = false;
+                st.last_error = Some(msg.clone());
+                save_state(&self.paths, &st)?;
+                sup.report(id, "failed", Some(&msg));
+                return Err(Error::unavailable(msg));
+            }
+            return Ok(st);
+        };
+
+        let old_dir = old.dir(&self.paths);
+        if old.enabled
+            && let Some(sup) = sup
+        {
+            sup.stop(id).await;
+            if let Err(msg) = self.start_checked(&sup, id, &final_dir, &man).await {
+                sup.stop(id).await;
+                if !link {
+                    match &aside {
+                        Some(a) => {
+                            let _ = remove_path(&final_dir);
+                            let _ = std::fs::rename(a, &final_dir);
+                        }
+                        None if final_dir != old_dir => {
+                            let _ = remove_path(&final_dir);
+                        }
+                        None => {}
+                    }
+                }
+                let restored = if final_dir != old_dir || aside.is_some() {
+                    match Manifest::load(&old_dir) {
+                        Ok(om) => sup.start(id, &old_dir, &om).await.map_err(|e| e.message),
+                        Err(e) => Err(e.message),
+                    }
+                } else {
+                    Err("the old files were replaced in place".to_string())
+                };
+                let mut st = old.clone();
+                let (status, text) = match restored {
+                    Ok(()) => (
+                        "rolled_back",
+                        format!("{id} {version} {msg}; rolled back to {}", old.current),
+                    ),
+                    Err(e) => (
+                        "failed",
+                        format!("{id} {version} {msg}; {} did not restart: {e}", old.current),
+                    ),
+                };
+                st.last_error = Some(text.clone());
+                save_state(&self.paths, &st)?;
+                sup.report(id, status, Some(&text));
+                return Err(Error::unavailable(text));
+            }
+        }
+
+        if let Some(a) = &aside {
+            let _ = remove_path(a);
+        }
+        let mut st = old.clone();
+        st.previous = if link || old.source.is_link() {
+            None
+        } else if old.current != version {
+            Some(old.current.clone())
+        } else {
+            old.previous.clone()
+        };
+        st.current = version;
+        st.source = source;
+        st.updated_at = now;
+        st.last_error = configure_msg;
+        save_state(&self.paths, &st)?;
+        let keep: Vec<Version> = if link {
+            Vec::new()
+        } else {
+            std::iter::once(st.current.clone())
+                .chain(st.previous.clone())
+                .collect()
+        };
+        for (v, p) in version_dirs(&self.paths, id) {
+            if !keep.contains(&v) {
+                let _ = remove_path(&p);
+            }
+        }
+        tracing::info!(module = id, from = %old.current, to = %st.current, "module updated");
+        Ok(st)
+    }
+}
+
+/// Finds the directory holding the manifest: the archive root, or its only
+/// top-level directory.
+fn manifest_root(dir: &Path) -> Result<PathBuf> {
+    if dir.join(MANIFEST_FILE).is_file() {
+        return Ok(dir.to_path_buf());
+    }
+    let entries: Vec<_> = std::fs::read_dir(dir)?.flatten().collect();
+    if let [only] = entries.as_slice()
+        && only.file_type().is_ok_and(|t| t.is_dir())
+        && only.path().join(MANIFEST_FILE).is_file()
+    {
+        return Ok(only.path());
+    }
+    Err(Error::invalid(format!(
+        "archive has no {MANIFEST_FILE} at its root"
+    )))
+}
+
+fn mask(man: &Manifest, mut v: Value) -> Value {
+    if let Value::Object(o) = &mut v {
+        for (k, spec) in &man.settings {
+            if !spec.secret {
+                continue;
+            }
+            if let Some(val) = o.get_mut(k) {
+                let set = match val {
+                    Value::Null => false,
+                    Value::String(s) => !s.is_empty(),
+                    _ => true,
+                };
+                if set {
+                    *val = Value::String(SECRET_MASK.into());
+                }
+            }
+        }
+    }
+    v
+}
+
+fn placeholder(st: &InstalledModule) -> Manifest {
+    Manifest {
+        module: ModuleMeta {
+            id: st.id.clone(),
+            name: st.id.clone(),
+            version: st.current.clone(),
+            kind: ModuleKind::Other,
+            description: String::new(),
+            engine: semver::VersionReq::STAR,
+            platforms: Vec::new(),
+            scopes: Vec::new(),
+            homepage: None,
+        },
+        entry: Entry {
+            command: String::new(),
+            args: Vec::new(),
+            env: Default::default(),
+        },
+        settings: Default::default(),
+    }
+}

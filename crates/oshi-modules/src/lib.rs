@@ -1,0 +1,21 @@
+//! Module manifests, store registry, installer and process supervisor.
+//!
+//! Modules are separate processes (platform bots, web chat, novel mode)
+//! that talk to the engine over its API. [`ModuleManager`] installs them
+//! from a store index or a local directory, keeps their state and
+//! settings under `<data>/modules/<id>/`, and hands running to an attached
+//! [`Supervisor`], which spawns, restarts and stops the processes.
+
+pub mod installed;
+pub mod manager;
+pub mod manifest;
+pub mod registry;
+pub mod supervisor;
+
+pub use installed::{InstalledModule, ModuleInfo, Source, StoreEntry};
+pub use manager::{ModuleManager, SECRET_MASK};
+pub use manifest::{
+    Entry, MANIFEST_FILE, Manifest, ModuleKind, ModuleMeta, SettingSpec, SettingType, valid_id,
+};
+pub use registry::{Artifact, Index, Registry, Release, StoreModule, current_target};
+pub use supervisor::{HealthProbe, KeyProvider, Supervisor};
