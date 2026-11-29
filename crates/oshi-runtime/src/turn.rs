@@ -1,0 +1,1322 @@
+//! Reply worker and turn execution.
+//!
+//! A turn: sync the chat session, run the stance pass, recall memories,
+//! build the prompt, stream the reply under the watcher, run tools, then
+//! deliver the reply and queue background upkeep. Only one turn runs at a
+//! time, so she never answers two people at once and a reply is never cut
+//! off by presence changes: the life tick waits for the turn to finish.
+
+use chrono::{DateTime, Duration, Utc};
+use futures::StreamExt;
+use oshi_core::event::{Audience, EngineEvent};
+use oshi_core::feature;
+use oshi_core::ids::{ChatId, MessageId, UserId};
+use oshi_core::message::{Origin, OutboundMessage, Role, StoredMessage};
+use oshi_core::platform::{ChatKind, Platform};
+use oshi_core::text::{estimate_tokens, truncate_chars};
+use oshi_core::tool::{ToolCall, ToolOwner, ToolResult, ToolSpec};
+use oshi_core::user::User;
+use oshi_core::{Error, Result};
+use oshi_life::InitiativeReason;
+use oshi_llm::{ChatMessage, ChatRole, FinishReason, ModelHandle, StreamEvent};
+use oshi_store::chats::{self, Chat};
+use oshi_store::users;
+use oshi_watcher::{Incident, IncidentKind, Recovery, ToolVerdict};
+
+use crate::background::BackgroundJob;
+use crate::prompt::{self, PromptInput, human_gap};
+use crate::scheduler::{Job, JobKind};
+use crate::session::{ChatSession, GoodbyeState};
+use crate::{Engine, stance_pass, tools};
+
+/// Tool rounds allowed in one turn before a plain reply is forced.
+const MAX_TOOL_ROUNDS: usize = 5;
+/// Unread messages read on activation at most.
+const MAX_UNREAD: usize = 30;
+
+pub(crate) async fn worker(engine: Engine) {
+    let mut shutdown = engine.shutdown_rx();
+    loop {
+        if *shutdown.borrow() {
+            break;
+        }
+        let now = engine.now();
+        let job = engine
+            .inner
+            .scheduler
+            .take_ready(now, &|p: &Platform| engine.is_online(p));
+        match job {
+            Some(job) => {
+                engine.inner.scheduler.set_busy(true);
+                let label = format!("{:?}", job.kind);
+                if let Err(e) = run_job(&engine, job).await {
+                    tracing::error!(job = %label, error = %e, "turn failed");
+                }
+                engine.inner.scheduler.set_busy(false);
+            }
+            None => {
+                let wait = engine
+                    .inner
+                    .scheduler
+                    .next_due()
+                    .map(|t| (t - now).to_std().unwrap_or_default())
+                    .unwrap_or(std::time::Duration::from_secs(5))
+                    .min(std::time::Duration::from_secs(5));
+                tokio::select! {
+                    _ = engine.inner.scheduler.notified() => {}
+                    _ = tokio::time::sleep(wait) => {}
+                    _ = shutdown.changed() => {}
+                }
+            }
+        }
+    }
+}
+
+/// What kind of turn this is; decides the closing instruction.
+#[derive(Debug, Clone)]
+pub(crate) enum Situation {
+    Reply,
+    Initiative {
+        user_id: UserId,
+        reason: InitiativeReason,
+        channels: String,
+        preferred: String,
+    },
+    Goodbye {
+        reason: String,
+        back: String,
+    },
+}
+
+async fn run_job(engine: &Engine, job: Job) -> Result<()> {
+    match job.kind {
+        JobKind::Reply => {
+            let chat_id = job
+                .chat_id
+                .ok_or_else(|| Error::internal("reply job without chat"))?;
+            run_turn(engine, chat_id, Situation::Reply).await
+        }
+        JobKind::Goodbye { reason, back } => {
+            let chat_id = job
+                .chat_id
+                .ok_or_else(|| Error::internal("goodbye job without chat"))?;
+            run_turn(engine, chat_id, Situation::Goodbye { reason, back }).await
+        }
+        JobKind::Initiative { user_id, reason } => run_initiative(engine, user_id, reason).await,
+    }
+}
+
+pub(crate) async fn load_chat(engine: &Engine, id: ChatId) -> Result<Chat> {
+    engine
+        .inner
+        .db
+        .call(move |c| chats::get(c, &id))
+        .await?
+        .ok_or_else(|| Error::not_found(format!("chat {id}")))
+}
+
+/// Opens or refreshes the session of a chat and pulls in new messages.
+/// Returns `(fresh, gap since the last exchange, first unread message time)`.
+async fn sync_session(
+    engine: &Engine,
+    chat: &Chat,
+) -> Result<(bool, Option<Duration>, Option<DateTime<Utc>>)> {
+    let cfg = engine.config();
+    let now = engine.now();
+    let idle = Duration::minutes(cfg.memory.session_idle_minutes as i64);
+    // Platforms report send times that can be a little older than the
+    // moment the engine stored the message, so read back with a margin;
+    // `absorb` skips what the session has already seen.
+    let existing = engine.inner.sessions.lock().ok().and_then(|s| {
+        s.get(&chat.id)
+            .filter(|s| now - s.last_activity < idle)
+            .map(|s| s.synced_at)
+    });
+    let chat_id = chat.id;
+    if let Some(synced_at) = existing {
+        let since = synced_at - Duration::minutes(10);
+        let new = engine
+            .inner
+            .db
+            .call(move |c| chats::since(c, &chat_id, since))
+            .await?;
+        if let Ok(mut sessions) = engine.inner.sessions.lock()
+            && let Some(s) = sessions.get_mut(&chat.id)
+        {
+            s.absorb(new.into_iter().filter(|m| m.is_memorable()));
+            s.synced_at = now;
+            s.chat = chat.clone();
+        }
+        return Ok((false, None, None));
+    }
+
+    // Activation: read the unread messages plus the last few before them.
+    let recent = engine
+        .inner
+        .db
+        .call(move |c| chats::recent(c, &chat_id, MAX_UNREAD + 10))
+        .await?;
+    let recent: Vec<StoredMessage> = recent.into_iter().filter(|m| m.is_memorable()).collect();
+    let last_reply = recent.iter().rposition(|m| m.role == Role::Assistant);
+    let unread_start = last_reply.map(|i| i + 1).unwrap_or(0);
+    let fresh_n = cfg.memory.fresh_context_messages.max(1);
+    let start = unread_start
+        .min(recent.len().saturating_sub(fresh_n))
+        .max(recent.len().saturating_sub(MAX_UNREAD));
+    let context: Vec<StoredMessage> = recent[start..].to_vec();
+    let first_unread = recent.get(unread_start).map(|m| m.created_at);
+    let gap = last_reply
+        .and_then(|i| recent.get(i))
+        .map(|m| now - m.created_at);
+
+    let record = engine
+        .inner
+        .db
+        .call(move |c| chats::start_session(c, &chat_id, now))
+        .await?;
+    let persisted: Option<DateTime<Utc>> = engine
+        .inner
+        .db
+        .call(move |c| oshi_store::settings::get(c, &crate::background::consolidated_key(&chat_id)))
+        .await?;
+    let tracker =
+        oshi_memory::TopicTracker::new(cfg.memory.topic_window, cfg.memory.topic_shift_threshold);
+    let mut session = ChatSession::new(
+        chat.clone(),
+        record.id,
+        now,
+        tracker,
+        engine.inner.watcher.tool_guard(),
+    );
+    session.absorb(context);
+    session.since_consolidation = 0;
+    session.consolidated_until = persisted.or_else(|| {
+        session
+            .context
+            .first()
+            .map(|m| m.created_at - Duration::milliseconds(1))
+    });
+    if let Ok(mut sessions) = engine.inner.sessions.lock()
+        && let Some(old) = sessions.insert(chat.id, session)
+    {
+        // The previous session expired without the ticker noticing; close it.
+        let _ = engine.inner.background.send(BackgroundJob::EndSession {
+            chat_id: chat.id,
+            session_id: old.id,
+            user_id: old.chat.user_id,
+            consolidated_until: old.consolidated_until,
+        });
+    }
+    Ok((true, gap, first_unread))
+}
+
+fn latest_user_text(context: &[StoredMessage]) -> String {
+    let start = context
+        .iter()
+        .rposition(|m| m.role == Role::Assistant)
+        .map(|i| i + 1)
+        .unwrap_or(0);
+    context[start..]
+        .iter()
+        .filter(|m| m.role == Role::User)
+        .map(|m| m.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+async fn chat_user(
+    engine: &Engine,
+    chat: &Chat,
+    context: &[StoredMessage],
+) -> Result<Option<User>> {
+    let uid = chat.user_id.or_else(|| {
+        context
+            .iter()
+            .rev()
+            .find_map(|m| m.user_id.filter(|_| m.role == Role::User))
+    });
+    match uid {
+        Some(id) => engine.inner.db.call(move |c| users::get(c, &id)).await,
+        None => Ok(None),
+    }
+}
+
+/// Recent messages with the same person on other apps, last two hours.
+async fn elsewhere(engine: &Engine, user: &User, chat: &Chat, tz: chrono_tz::Tz) -> Result<String> {
+    let now = engine.now();
+    let uid = user.id;
+    let current = chat.id;
+    let rows = engine
+        .inner
+        .db
+        .call(move |c| {
+            let mut out = Vec::new();
+            for ch in chats::private_chats_of(c, &uid)? {
+                if ch.id == current {
+                    continue;
+                }
+                if ch
+                    .last_message_at
+                    .is_none_or(|t| now - t > Duration::hours(2))
+                {
+                    continue;
+                }
+                let msgs = chats::recent(c, &ch.id, 4)?;
+                out.push((ch, msgs));
+            }
+            Ok(out)
+        })
+        .await?;
+    let mut text = String::new();
+    for (ch, msgs) in rows {
+        for m in msgs.into_iter().filter(|m| m.is_memorable()) {
+            let who = if m.role == Role::Assistant {
+                "you"
+            } else {
+                "them"
+            };
+            text.push_str(&format!(
+                "- on {} ({}), {who}: {}\n",
+                ch.platform,
+                prompt::when(m.created_at, now, tz),
+                truncate_chars(&m.content, 200)
+            ));
+        }
+    }
+    Ok(text)
+}
+
+fn situation_text(
+    engine: &Engine,
+    s: &Situation,
+    fresh: bool,
+    gap: Option<Duration>,
+    first_unread: Option<DateTime<Utc>>,
+    user: Option<&User>,
+    last_contact: Option<DateTime<Utc>>,
+) -> String {
+    let p = &engine.inner.prompts;
+    let now = engine.now();
+    match s {
+        Situation::Reply => {
+            let mut parts = Vec::new();
+            if fresh {
+                let g = gap.map(human_gap).unwrap_or_else(|| "a while".into());
+                parts.push(p.render("activation", &[("gap", &g)]));
+                if let Some(first) = first_unread
+                    && now - first > Duration::minutes(10)
+                {
+                    let activity = engine.life().block_at(first).label;
+                    let waited = human_gap(now - first);
+                    parts.push(
+                        p.render("returning", &[("activity", &activity), ("waited", &waited)]),
+                    );
+                }
+            }
+            parts.join("\n\n")
+        }
+        Situation::Goodbye { reason, back } => {
+            p.render("goodbye", &[("reason", reason), ("back", back)])
+        }
+        Situation::Initiative {
+            reason,
+            channels,
+            preferred,
+            ..
+        } => {
+            let name = user.map(|u| u.display_name.as_str()).unwrap_or("them");
+            let last = last_contact
+                .map(|t| format!("{} ago", human_gap(now - t)))
+                .unwrap_or_else(|| "never".into());
+            p.render(
+                "initiative",
+                &[
+                    ("user", name),
+                    ("hint", reason.hint()),
+                    ("last_contact", &last),
+                    ("channels", channels),
+                    ("preferred", preferred),
+                ],
+            )
+        }
+    }
+}
+
+struct TurnContext {
+    chat: Chat,
+    user: Option<User>,
+    tools: Vec<ToolSpec>,
+    /// She replied during a planned offline period; she leaves right after.
+    stolen_moment: bool,
+}
+
+pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situation) -> Result<()> {
+    let cfg = engine.config();
+    let chat = load_chat(engine, chat_id).await?;
+    let (fresh, gap, first_unread) = sync_session(engine, &chat).await?;
+    let (context, summary) = engine
+        .inner
+        .sessions
+        .lock()
+        .ok()
+        .and_then(|s| {
+            s.get(&chat_id)
+                .map(|s| (s.context.clone(), s.summary.clone()))
+        })
+        .unwrap_or_default();
+    let user = chat_user(engine, &chat, &context).await?;
+    if matches!(situation, Situation::Reply) && latest_user_text(&context).trim().is_empty() {
+        // Nothing new to answer (e.g. merged jobs).
+        return Ok(());
+    }
+    let relationship = match &user {
+        Some(u) => {
+            let id = u.id;
+            Some(
+                engine
+                    .inner
+                    .db
+                    .call(move |c| users::relationship(c, &id))
+                    .await?,
+            )
+        }
+        None => None,
+    };
+    let enabled = |f: &str| user.as_ref().is_some_and(|u| engine.feature_enabled(u, f));
+    let tools = engine.inner.tools.available(&enabled);
+
+    // Answering while her schedule says offline: a quick look at the phone.
+    let planned = engine
+        .life()
+        .presence(engine.now(), chat.platform.as_str(), &engine.emotion());
+    let stolen_moment = matches!(situation, Situation::Reply)
+        && !engine.is_always_online(&chat.platform)
+        && !planned.online;
+
+    // she is looking at this chat now
+    set_online(engine, &chat.platform, true);
+    engine.inner.bus.publish(
+        Audience::Platform(chat.platform.clone()),
+        EngineEvent::Typing {
+            platform: chat.platform.clone(),
+            external_chat_id: chat.external_id.clone(),
+            active: true,
+        },
+    );
+
+    let result = async {
+        let tz = cfg.character.tz();
+        let now = engine.now();
+        let latest = latest_user_text(&context);
+        let recent_text: String = context
+            .iter()
+            .rev()
+            .take(6)
+            .rev()
+            .map(|m| {
+                format!(
+                    "{}: {}",
+                    if m.role == Role::Assistant {
+                        "her"
+                    } else {
+                        "them"
+                    },
+                    m.content
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let stance = match (&situation, &user) {
+            (Situation::Reply, Some(u)) => {
+                stance_pass::run(engine, u, chat.platform.as_str(), &latest, &recent_text).await
+            }
+            _ => String::new(),
+        };
+        let recalled = if cfg.memory.auto_recall && enabled(feature::MEMORY) {
+            let q = if latest.trim().is_empty() {
+                recent_text.clone()
+            } else {
+                latest.clone()
+            };
+            match engine
+                .inner
+                .long
+                .recall(
+                    &q,
+                    user.as_ref().map(|u| u.id),
+                    cfg.memory.recall_top_k,
+                    cfg.memory.recall_min_score,
+                    now,
+                )
+                .await
+            {
+                Ok(r) => oshi_memory::render_recalled(&r, tz),
+                Err(e) => {
+                    tracing::debug!(error = %e, "auto recall failed");
+                    String::new()
+                }
+            }
+        } else {
+            String::new()
+        };
+        let (profile, elsewhere_text, last_contact) = match &user {
+            Some(u) => {
+                let id = u.id;
+                let last = engine
+                    .inner
+                    .db
+                    .call(move |c| chats::last_interaction(c, &id))
+                    .await?;
+                (
+                    engine.inner.profiles.read(&u.id).unwrap_or_default(),
+                    elsewhere(engine, u, &chat, tz).await.unwrap_or_default(),
+                    last,
+                )
+            }
+            None => (String::new(), String::new(), None),
+        };
+        let life = engine.life();
+        let mut now_block = life.describe_now(now);
+        if let Some((at, why)) = life.next_offline(now, chat.platform.as_str(), &engine.emotion())
+            && at - now < Duration::minutes(45)
+        {
+            now_block.push_str(&format!(
+                "\nYou will have to stop chatting around {} ({why}).",
+                at.with_timezone(&tz).format("%H:%M")
+            ));
+        }
+        let emotion_block = engine
+            .inner
+            .emotion_engine
+            .read()
+            .map(|e| e.prompt_block(&engine.emotion()))
+            .unwrap_or_default();
+        let with_user = match (&user, chat.kind) {
+            (_, ChatKind::Group | ChatKind::Channel) => {
+                format!(" in the group {}", chat.title.clone().unwrap_or_default())
+            }
+            (Some(u), _) => format!(" with {}", u.display_name),
+            (None, _) => String::new(),
+        };
+        let core = engine.inner.prompts.render(
+            "core",
+            &[
+                ("name", &cfg.character.name),
+                ("platform", &chat.platform.label()),
+                ("chat_kind", chat.kind.as_str()),
+                ("with_user", &with_user),
+            ],
+        );
+        let mut situation_block = situation_text(
+            engine,
+            &situation,
+            fresh,
+            gap,
+            first_unread,
+            user.as_ref(),
+            last_contact,
+        );
+        if stolen_moment {
+            let busy = engine
+                .inner
+                .prompts
+                .render("busy", &[("activity", &planned.activity_label)]);
+            situation_block = format!("{situation_block}\n\n{busy}").trim().to_string();
+        }
+        let personality = engine.personality();
+        let input = PromptInput {
+            personality: &personality,
+            chat: &chat,
+            user: user.as_ref(),
+            relationship: relationship.as_ref(),
+            now_block,
+            emotion_block,
+            short_memory: engine.inner.short.read().unwrap_or_default(),
+            profile,
+            summary: &summary,
+            recalled,
+            elsewhere: elsewhere_text,
+            stance,
+            reminders: engine.inner.watcher.reminders(),
+            situation: situation_block,
+            context: &context,
+            tz,
+            now,
+        };
+        let messages = prompt::build(input, core);
+        let ctx = TurnContext {
+            chat: chat.clone(),
+            user: user.clone(),
+            tools,
+            stolen_moment,
+        };
+        generate_and_deliver(engine, &ctx, messages, &situation).await
+    }
+    .await;
+
+    engine.inner.bus.publish(
+        Audience::Platform(chat.platform.clone()),
+        EngineEvent::Typing {
+            platform: chat.platform.clone(),
+            external_chat_id: chat.external_id.clone(),
+            active: false,
+        },
+    );
+    result
+}
+
+/// Fits the request into the context window by dropping the oldest
+/// conversation messages (the session itself is compacted later).
+fn fit_budget(model: &ModelHandle, messages: &mut Vec<ChatMessage>) -> bool {
+    let window = model.context_window() as usize;
+    let reserve = model.max_output_tokens() as usize + 256;
+    let total = |m: &[ChatMessage]| {
+        m.iter()
+            .map(|x| estimate_tokens(&x.content) + 6)
+            .sum::<usize>()
+    };
+    let mut trimmed = false;
+    while total(messages) + reserve > window && messages.len() > 3 {
+        messages.remove(1);
+        trimmed = true;
+    }
+    trimmed
+}
+
+async fn generate_and_deliver(
+    engine: &Engine,
+    ctx: &TurnContext,
+    base: Vec<ChatMessage>,
+    situation: &Situation,
+) -> Result<()> {
+    let cfg = engine.config();
+    let mut model = engine.inner.llm.chat.clone();
+    let mut messages = base;
+    if fit_budget(&model, &mut messages) {
+        request_compaction(engine, ctx.chat.id, "context window full");
+    }
+    let mut guard = engine
+        .inner
+        .sessions
+        .lock()
+        .ok()
+        .and_then(|mut s| {
+            s.get_mut(&ctx.chat.id)
+                .map(|s| std::mem::replace(&mut s.tool_guard, engine.inner.watcher.tool_guard()))
+        })
+        .unwrap_or_else(|| engine.inner.watcher.tool_guard());
+    guard.begin_turn(engine.now());
+
+    let mut scratch: Vec<ChatMessage> = Vec::new();
+    let mut attempt: u32 = 0;
+    let mut rounds = 0usize;
+    let mut tools_allowed = true;
+    let mut leave_reason: Option<String> = None;
+    let max_retries = cfg.watcher.max_retries;
+
+    let final_text = 'outer: loop {
+        rounds += 1;
+        if rounds > MAX_TOOL_ROUNDS {
+            tools_allowed = false;
+        }
+        let mut req = messages.clone();
+        req.extend(scratch.iter().cloned());
+        let tool_specs: &[ToolSpec] = if tools_allowed { &ctx.tools } else { &[] };
+        let mut stream = match model.stream(req, tool_specs).await {
+            Ok(s) => s,
+            Err(e) if oshi_llm::is_context_overflow(&e) && attempt < max_retries => {
+                // The server's window is smaller than the profile says.
+                engine.record_incident(
+                    Incident::new(IncidentKind::ContextOverflow, e.to_string()),
+                    Some(ctx.chat.id),
+                );
+                attempt += 1;
+                model.profile.context_window = (model.profile.context_window / 4 * 3).max(2048);
+                messages = flush_context(engine, ctx, &messages, "").await;
+                scratch.clear();
+                request_compaction(engine, ctx.chat.id, "context overflow");
+                continue;
+            }
+            Err(e) => {
+                engine.record_incident(
+                    Incident::new(IncidentKind::ProviderError, e.to_string()),
+                    Some(ctx.chat.id),
+                );
+                return Err(e);
+            }
+        };
+        let mut monitor = engine.inner.watcher.stream_monitor();
+        let mut incident: Option<Incident> = None;
+        let mut done = None;
+        while let Some(ev) = stream.next().await {
+            match ev {
+                Ok(StreamEvent::Delta(d)) => {
+                    if let Some(i) = monitor.push(&d) {
+                        incident = Some(i);
+                        break;
+                    }
+                }
+                Ok(StreamEvent::Done(resp)) => {
+                    done = Some(resp);
+                    break;
+                }
+                Err(e) => {
+                    incident = Some(Incident {
+                        kind: IncidentKind::ProviderError,
+                        detail: e.to_string(),
+                    });
+                    break;
+                }
+            }
+        }
+        drop(stream);
+        if incident.is_none() && done.is_some() {
+            incident = monitor.check_final();
+        }
+        let resp = done.unwrap_or_default();
+
+        if let Some(inc) = incident {
+            let kind = inc.kind;
+            engine.record_incident(inc, Some(ctx.chat.id));
+            let text = monitor.text().to_string();
+            match oshi_watcher::plan_recovery(kind, &text, attempt, &cfg.watcher) {
+                Recovery::Continue => {}
+                Recovery::Truncate { at } => {
+                    let cut = text.get(..at).unwrap_or(&text).trim().to_string();
+                    if !cut.is_empty() {
+                        break 'outer cut;
+                    }
+                    attempt += 1;
+                    continue;
+                }
+                Recovery::Retry {
+                    temperature_delta,
+                    note,
+                } => {
+                    attempt += 1;
+                    model.profile.temperature =
+                        (model.profile.temperature + temperature_delta).clamp(0.1, 1.5);
+                    append_system_note(&mut messages, &note);
+                    continue;
+                }
+                Recovery::FlushAndRetry { note } => {
+                    attempt += 1;
+                    messages = flush_context(engine, ctx, &messages, &note).await;
+                    scratch.clear();
+                    guard.reset();
+                    continue;
+                }
+                Recovery::Abort { reason } => {
+                    return Err(Error::unavailable(format!("reply abandoned: {reason}")));
+                }
+            }
+        }
+
+        if !resp.tool_calls.is_empty() && tools_allowed {
+            let mut assistant = ChatMessage::assistant(resp.content.clone());
+            assistant.tool_calls = resp.tool_calls.clone();
+            scratch.push(assistant);
+            for raw in &resp.tool_calls {
+                let now = engine.now();
+                match guard.inspect(raw, &ctx.tools, now) {
+                    ToolVerdict::Run {
+                        call,
+                        corrections,
+                        notice,
+                    } => {
+                        if !corrections.is_empty() {
+                            engine
+                                .inner
+                                .watcher
+                                .note_corrections(&call.name, &corrections);
+                            engine.record_incident(
+                                Incident {
+                                    kind: IncidentKind::MalformedToolCall,
+                                    detail: format!("auto-corrected call to `{}`", call.name),
+                                },
+                                Some(ctx.chat.id),
+                            );
+                        }
+                        let mut out = execute_tool(engine, ctx, &call, &mut leave_reason).await;
+                        if let Some(n) = notice {
+                            out.push_str("\n\n");
+                            out.push_str(&n);
+                        }
+                        scratch.push(ChatMessage::tool(raw.id.clone(), out));
+                    }
+                    ToolVerdict::Reject { message, incident }
+                    | ToolVerdict::Duplicate {
+                        message, incident, ..
+                    } => {
+                        engine.record_incident(incident, Some(ctx.chat.id));
+                        scratch.push(ChatMessage::tool(raw.id.clone(), message));
+                    }
+                    ToolVerdict::Limit { message, incident } => {
+                        engine.record_incident(incident, Some(ctx.chat.id));
+                        scratch.push(ChatMessage::tool(raw.id.clone(), message));
+                        tools_allowed = false;
+                    }
+                    ToolVerdict::Flush {
+                        message, incident, ..
+                    } => {
+                        engine.record_incident(incident, Some(ctx.chat.id));
+                        attempt += 1;
+                        if attempt > max_retries {
+                            return Err(Error::unavailable(
+                                "reply abandoned after repeated tool loops",
+                            ));
+                        }
+                        messages = flush_context(engine, ctx, &messages, &message).await;
+                        scratch.clear();
+                        guard.reset();
+                        guard.begin_turn(now);
+                        continue 'outer;
+                    }
+                }
+            }
+            continue;
+        }
+
+        let text = prompt::strip_echoed_tag(&resp.content);
+        let text = text.trim();
+        let text = text[..oshi_watcher::truncation_point(text, cfg.watcher.max_reply_chars)]
+            .trim()
+            .to_string();
+        if let Some(prev) = repeats_earlier_reply(&messages, &text) {
+            engine.record_incident(
+                Incident::new(
+                    IncidentKind::Loop,
+                    format!("same as an earlier reply: {}", truncate_chars(&prev, 80)),
+                ),
+                Some(ctx.chat.id),
+            );
+            match oshi_watcher::plan_recovery(IncidentKind::Loop, &text, attempt, &cfg.watcher) {
+                Recovery::Retry {
+                    temperature_delta,
+                    note,
+                } => {
+                    attempt += 1;
+                    model.profile.temperature =
+                        (model.profile.temperature + temperature_delta.abs()).clamp(0.1, 1.5);
+                    append_system_note(
+                        &mut messages,
+                        &format!(
+                            "{note} You already wrote \"{}\". Say something new.",
+                            truncate_chars(&prev, 200)
+                        ),
+                    );
+                    continue;
+                }
+                Recovery::FlushAndRetry { note } => {
+                    attempt += 1;
+                    messages = flush_context(engine, ctx, &messages, &note).await;
+                    scratch.clear();
+                    guard.reset();
+                    continue;
+                }
+                // Out of retries: a repeated line is still better than silence.
+                _ => break text,
+            }
+        }
+        if text.trim().is_empty() {
+            let inc = Incident {
+                kind: IncidentKind::EmptyReply,
+                detail: format!("finish reason {:?}", resp.finish_reason),
+            };
+            engine.record_incident(inc, Some(ctx.chat.id));
+            match oshi_watcher::recovery_for(IncidentKind::EmptyReply, attempt, max_retries) {
+                Recovery::Abort { reason } => return Err(Error::unavailable(reason)),
+                _ => {
+                    attempt += 1;
+                    if resp.finish_reason == FinishReason::Length {
+                        model.profile.max_output_tokens =
+                            model.profile.max_output_tokens.saturating_mul(2).min(4096);
+                    }
+                    tools_allowed = false;
+                    continue;
+                }
+            }
+        }
+        break text;
+    };
+
+    // put the guard back
+    if let Ok(mut s) = engine.inner.sessions.lock()
+        && let Some(s) = s.get_mut(&ctx.chat.id)
+    {
+        s.tool_guard = guard;
+    }
+
+    let sent = deliver(
+        engine,
+        &ctx.chat,
+        ctx.user.as_ref().map(|u| u.id),
+        &final_text,
+    )
+    .await?;
+    after_turn(engine, ctx, situation, &sent, leave_reason).await
+}
+
+/// Her last few replies in this request; returns one that `text` repeats.
+fn repeats_earlier_reply(messages: &[ChatMessage], text: &str) -> Option<String> {
+    if oshi_core::text::words(text).len() < 4 {
+        return None;
+    }
+    messages
+        .iter()
+        .rev()
+        .filter(|m| m.role == ChatRole::Assistant)
+        .take(3)
+        .find(|m| oshi_core::text::jaccard(&m.content, text) >= 0.85)
+        .map(|m| m.content.clone())
+}
+
+fn append_system_note(messages: &mut [ChatMessage], note: &str) {
+    if let Some(first) = messages.first_mut()
+        && first.role == ChatRole::System
+        && !note.is_empty()
+    {
+        first.content.push_str("\n\n");
+        first.content.push_str(note);
+    }
+}
+
+/// Watcher asked for a flush: drop the working context and rebuild the
+/// request from the system prompt and the last few messages only.
+async fn flush_context(
+    engine: &Engine,
+    ctx: &TurnContext,
+    messages: &[ChatMessage],
+    note: &str,
+) -> Vec<ChatMessage> {
+    let keep = engine.config().memory.fresh_context_messages.max(1);
+    if let Ok(mut s) = engine.inner.sessions.lock()
+        && let Some(s) = s.get_mut(&ctx.chat.id)
+    {
+        s.flush(keep);
+    }
+    let mut out: Vec<ChatMessage> = Vec::new();
+    if let Some(sys) = messages.first().filter(|m| m.role == ChatRole::System) {
+        let mut sys = sys.clone();
+        sys.content.push_str("\n\n");
+        sys.content
+            .push_str(&engine.inner.prompts.render("flush", &[]));
+        if !note.is_empty() {
+            sys.content.push('\n');
+            sys.content.push_str(note);
+        }
+        out.push(sys);
+    }
+    let tail: Vec<ChatMessage> = messages
+        .iter()
+        .skip(1)
+        .rev()
+        .take(keep)
+        .cloned()
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    out.extend(tail);
+    if out.last().is_none_or(|m| m.role != ChatRole::User) {
+        out.push(ChatMessage::user("[continue]"));
+    }
+    out
+}
+
+async fn execute_tool(
+    engine: &Engine,
+    ctx: &TurnContext,
+    call: &ToolCall,
+    leave: &mut Option<String>,
+) -> String {
+    let arg = |k: &str| {
+        call.arguments
+            .get(k)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    let spec = ctx.tools.iter().find(|t| t.name == call.name);
+    match spec.map(|s| &s.owner) {
+        Some(ToolOwner::Module(module_id)) => {
+            let call_id = format!("{}-{}", call.id, MessageId::new());
+            let rx = engine.inner.tools.expect(&call_id);
+            engine.inner.bus.publish(
+                Audience::Module(module_id.clone()),
+                EngineEvent::ToolInvoke {
+                    call_id: call_id.clone(),
+                    module_id: module_id.clone(),
+                    tool: call.name.clone(),
+                    arguments: call.arguments.clone(),
+                    chat_id: Some(ctx.chat.id),
+                    user_id: ctx.user.as_ref().map(|u| u.id),
+                },
+            );
+            match tokio::time::timeout(tools::MODULE_TOOL_TIMEOUT, rx).await {
+                Ok(Ok(ToolResult { content, ok, .. })) => {
+                    if ok {
+                        content
+                    } else {
+                        format!("That did not work: {content}")
+                    }
+                }
+                _ => {
+                    engine.inner.tools.forget(&call_id);
+                    "That did not work right now.".into()
+                }
+            }
+        }
+        _ => match call.name.as_str() {
+            tools::RECALL => {
+                let q = arg("query");
+                let only_user = call
+                    .arguments
+                    .get("about_this_person")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let user = if only_user {
+                    ctx.user.as_ref().map(|u| u.id)
+                } else {
+                    None
+                };
+                let cfg = engine.config();
+                match engine
+                    .inner
+                    .long
+                    .recall(
+                        &q,
+                        user,
+                        cfg.memory.recall_top_k,
+                        cfg.memory.recall_min_score * 0.8,
+                        engine.now(),
+                    )
+                    .await
+                {
+                    Ok(r) if !r.is_empty() => oshi_memory::render_recalled(&r, cfg.character.tz()),
+                    Ok(_) => "You cannot remember anything about that.".into(),
+                    Err(_) => "Your memory is foggy right now.".into(),
+                }
+            }
+            tools::TOPIC_CHANGED => {
+                let topic = arg("new_topic");
+                request_compaction(engine, ctx.chat.id, &format!("topic changed: {topic}"));
+                "Noted.".into()
+            }
+            tools::SEND_MESSAGE => {
+                send_elsewhere(engine, ctx, &arg("platform"), &arg("text")).await
+            }
+            tools::LEAVE => {
+                *leave = Some(arg("reason"));
+                "Okay. Say goodbye in your reply.".into()
+            }
+            other => format!("There is no tool called `{other}`."),
+        },
+    }
+}
+
+async fn send_elsewhere(engine: &Engine, ctx: &TurnContext, platform: &str, text: &str) -> String {
+    let Some(user) = &ctx.user else {
+        return "You cannot do that here.".into();
+    };
+    if text.trim().is_empty() {
+        return "The message was empty.".into();
+    }
+    let uid = user.id;
+    let chats = engine
+        .inner
+        .db
+        .call(move |c| chats::private_chats_of(c, &uid))
+        .await
+        .unwrap_or_default();
+    let active = engine.active_platforms();
+    let target = chats.iter().find(|c| {
+        c.platform.as_str().eq_ignore_ascii_case(platform.trim()) && active.contains(&c.platform)
+    });
+    match target {
+        Some(chat) => match deliver(engine, chat, Some(uid), text).await {
+            Ok(_) => format!("Sent on {}.", chat.platform),
+            Err(_) => "It did not go through.".into(),
+        },
+        None => {
+            let options: Vec<String> = chats
+                .iter()
+                .filter(|c| active.contains(&c.platform))
+                .map(|c| c.platform.to_string())
+                .collect();
+            format!(
+                "You cannot reach them on {platform}. You can reach them on: {}.",
+                if options.is_empty() {
+                    "only this chat".into()
+                } else {
+                    options.join(", ")
+                }
+            )
+        }
+    }
+}
+
+/// Splits a reply into chat bubbles where she would naturally hit send.
+fn bubbles(platform: &Platform, text: &str) -> Vec<String> {
+    if !platform.is_realtime() || platform.as_str() == Platform::NOVEL {
+        return vec![text.to_string()];
+    }
+    let parts: Vec<String> = text
+        .split("\n\n")
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .collect();
+    if parts.len() <= 1 || parts.len() > 4 || parts.iter().any(|p| p.chars().count() > 400) {
+        return vec![text.trim().to_string()];
+    }
+    parts
+}
+
+/// Stores and sends a reply. Returns the stored messages.
+pub(crate) async fn deliver(
+    engine: &Engine,
+    chat: &Chat,
+    user: Option<UserId>,
+    text: &str,
+) -> Result<Vec<StoredMessage>> {
+    let energy = engine.emotion().energy;
+    let mut out = Vec::new();
+    for (i, part) in bubbles(&chat.platform, text).into_iter().enumerate() {
+        let now = engine.now() + Duration::milliseconds(i as i64);
+        // About 5-8 characters per second on a phone, slower when tired.
+        let cps = 5.0 + 3.0 * energy as f64;
+        let typing_ms = ((part.chars().count() as f64 / cps) * 1000.0).clamp(600.0, 9000.0) as u64;
+        let stored = StoredMessage {
+            id: MessageId::new(),
+            chat_id: chat.id,
+            user_id: None,
+            role: Role::Assistant,
+            origin: Origin::Character,
+            platform: chat.platform.clone(),
+            content: part.clone(),
+            created_at: now,
+            external_id: None,
+            meta: serde_json::json!({}),
+        };
+        let row = stored.clone();
+        engine
+            .inner
+            .db
+            .call(move |c| chats::insert_message(c, &row))
+            .await?;
+        engine.inner.bus.publish(
+            Audience::Platform(chat.platform.clone()),
+            EngineEvent::MessageOutbound {
+                message: OutboundMessage {
+                    id: stored.id,
+                    chat_id: chat.id,
+                    platform: chat.platform.clone(),
+                    external_chat_id: chat.external_id.clone(),
+                    text: part,
+                    attachments: Vec::new(),
+                    reply_to_external_id: None,
+                    typing_ms,
+                },
+                user_id: user.or(chat.user_id),
+            },
+        );
+        out.push(stored);
+    }
+    if let Ok(mut s) = engine.inner.sessions.lock()
+        && let Some(s) = s.get_mut(&chat.id)
+    {
+        s.absorb(out.clone());
+        s.fresh = false;
+    }
+    Ok(out)
+}
+
+pub(crate) fn request_compaction(engine: &Engine, chat: ChatId, reason: &str) {
+    let mut send = false;
+    if let Ok(mut s) = engine.inner.sessions.lock()
+        && let Some(s) = s.get_mut(&chat)
+        && s.compaction_requested.is_none()
+        && !s.compacting
+    {
+        s.compaction_requested = Some(reason.to_string());
+        send = true;
+    }
+    if send {
+        let _ = engine.inner.background.send(BackgroundJob::Compact {
+            chat_id: chat,
+            reason: reason.to_string(),
+        });
+    }
+}
+
+pub(crate) fn set_online(engine: &Engine, platform: &Platform, online: bool) {
+    if engine.is_always_online(platform) {
+        return;
+    }
+    let now = engine.now();
+    let life = engine.life();
+    let state = life.presence(now, platform.as_str(), &engine.emotion());
+    let changed = engine
+        .inner
+        .presence
+        .lock()
+        .map(|mut m| {
+            let t = m.entry(platform.clone()).or_insert(crate::PresenceTrack {
+                online: !online,
+                until: now,
+                leaving: false,
+                away_until: None,
+            });
+            let changed = t.online != online;
+            t.online = online;
+            t.until = state.until;
+            if online {
+                t.leaving = false;
+            }
+            changed
+        })
+        .unwrap_or(false);
+    if changed {
+        engine.inner.bus.publish(
+            Audience::Platform(platform.clone()),
+            EngineEvent::Presence {
+                platform: platform.clone(),
+                online,
+                until: Some(state.until),
+                activity: Some(state.activity_label),
+            },
+        );
+    }
+}
+
+async fn after_turn(
+    engine: &Engine,
+    ctx: &TurnContext,
+    situation: &Situation,
+    sent: &[StoredMessage],
+    leave: Option<String>,
+) -> Result<()> {
+    let cfg = engine.config();
+    let now = engine.now();
+    let reply: String = sent
+        .iter()
+        .map(|m| m.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (user_text, consolidate) = engine
+        .inner
+        .sessions
+        .lock()
+        .ok()
+        .and_then(|mut s| {
+            s.get_mut(&ctx.chat.id).map(|s| {
+                s.last_activity = now;
+                let before: Vec<StoredMessage> = s
+                    .context
+                    .iter()
+                    .filter(|m| !sent.iter().any(|x| x.id == m.id))
+                    .cloned()
+                    .collect();
+                let text = latest_user_text(&before);
+                let consolidate = s.since_consolidation >= 20;
+                (text, consolidate)
+            })
+        })
+        .unwrap_or_default();
+
+    let bg = &engine.inner.background;
+    if let Some(u) = &ctx.user {
+        let _ = bg.send(BackgroundJob::Appraise {
+            user_id: u.id,
+            user_text: user_text.clone(),
+            reply: reply.clone(),
+        });
+    }
+    if !user_text.trim().is_empty() {
+        let _ = bg.send(BackgroundJob::ObserveTopic {
+            chat_id: ctx.chat.id,
+            text: user_text,
+        });
+    }
+    if consolidate {
+        let _ = bg.send(BackgroundJob::Consolidate {
+            chat_id: ctx.chat.id,
+            until: now,
+            summary: None,
+        });
+    }
+
+    let goodbye = matches!(situation, Situation::Goodbye { .. }) || ctx.stolen_moment;
+    if goodbye || leave.is_some() {
+        let grace = Duration::seconds(cfg.life.goodbye_grace_seconds as i64);
+        if let Ok(mut s) = engine.inner.sessions.lock()
+            && let Some(s) = s.get_mut(&ctx.chat.id)
+        {
+            s.goodbye = Some(GoodbyeState {
+                said_at: now,
+                offline_at: now + grace,
+            });
+        }
+        if leave.is_some()
+            && let Ok(mut m) = engine.inner.presence.lock()
+        {
+            let t = m
+                .entry(ctx.chat.platform.clone())
+                .or_insert(crate::PresenceTrack {
+                    online: true,
+                    until: now,
+                    leaving: true,
+                    away_until: None,
+                });
+            t.leaving = true;
+            t.away_until = Some(now + grace + Duration::minutes(45));
+        }
+    }
+    if let Situation::Initiative { user_id, .. } = situation {
+        crate::life::note_initiative(engine, *user_id, now).await?;
+    }
+    Ok(())
+}
+
+/// Picks the chat to write in and runs an initiative turn.
+async fn run_initiative(engine: &Engine, user_id: UserId, reason: InitiativeReason) -> Result<()> {
+    let cfg = engine.config();
+    let uid = user_id;
+    let chats_of = engine
+        .inner
+        .db
+        .call(move |c| chats::private_chats_of(c, &uid))
+        .await?;
+    let active = engine.active_platforms();
+    let mut candidates: Vec<Chat> = chats_of
+        .into_iter()
+        .filter(|c| active.contains(&c.platform))
+        .collect();
+    if candidates.is_empty() {
+        return Ok(());
+    }
+    candidates.sort_by_key(|c| {
+        (
+            cfg.character.platform_rank(c.platform.as_str()),
+            std::cmp::Reverse(c.last_message_at),
+        )
+    });
+    let chosen = candidates[0].clone();
+    let channels = candidates
+        .iter()
+        .map(|c| c.platform.to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    run_turn(
+        engine,
+        chosen.id,
+        Situation::Initiative {
+            user_id,
+            reason,
+            channels,
+            preferred: chosen.platform.to_string(),
+        },
+    )
+    .await
+}

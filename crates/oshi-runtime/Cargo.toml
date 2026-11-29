@@ -1,0 +1,29 @@
+[package]
+name = "oshi-runtime"
+description = "Conversation engine that ties every subsystem together"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+oshi-core.workspace = true
+oshi-store.workspace = true
+oshi-llm.workspace = true
+oshi-memory.workspace = true
+oshi-emotion.workspace = true
+oshi-life.workspace = true
+oshi-stance.workspace = true
+oshi-watcher.workspace = true
+oshi-i18n.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+tokio.workspace = true
+futures.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

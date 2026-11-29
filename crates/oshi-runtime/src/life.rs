@@ -1,0 +1,386 @@
+//! Life tick. Moves her day forward: mood decay and loneliness, going
+//! online and offline per platform (with a goodbye first when she is in a
+//! conversation), spontaneous messages, and closing idle sessions.
+
+use chrono::{DateTime, Duration, Utc};
+use oshi_core::Result;
+use oshi_core::event::{Audience, EngineEvent};
+use oshi_core::feature;
+use oshi_core::ids::{ChatId, UserId};
+use oshi_core::platform::Platform;
+use oshi_core::rng::stable_hash;
+use oshi_core::user::UserRole;
+use oshi_life::{InitiativeContext, InitiativeDecision};
+use oshi_store::{chats, settings, users};
+use serde::{Deserialize, Serialize};
+
+use crate::background::BackgroundJob;
+use crate::scheduler::{Job, JobKind};
+use crate::{Engine, PresenceTrack};
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct InitiativeLog {
+    last: Option<DateTime<Utc>>,
+    day: String,
+    count: u32,
+}
+
+fn initiative_key(user: &UserId) -> String {
+    format!("life.initiative.{user}")
+}
+
+pub(crate) async fn note_initiative(
+    engine: &Engine,
+    user: UserId,
+    now: DateTime<Utc>,
+) -> Result<()> {
+    let day = now
+        .with_timezone(&engine.config().character.tz())
+        .format("%Y-%m-%d")
+        .to_string();
+    engine
+        .inner
+        .db
+        .call(move |c| {
+            let key = initiative_key(&user);
+            let mut log: InitiativeLog = settings::get(c, &key)?.unwrap_or_default();
+            if log.day != day {
+                log.day = day;
+                log.count = 0;
+            }
+            log.count += 1;
+            log.last = Some(now);
+            settings::set(c, &key, &log, now)
+        })
+        .await
+}
+
+pub(crate) async fn ticker(engine: Engine) {
+    let mut shutdown = engine.shutdown_rx();
+    let mut ticks: u64 = 0;
+    loop {
+        let secs = engine.config().life.tick_seconds.max(5);
+        tokio::select! {
+            _ = tokio::time::sleep(std::time::Duration::from_secs(secs)) => {}
+            _ = shutdown.changed() => break,
+        }
+        ticks += 1;
+        if let Err(e) = tick(&engine, secs, ticks).await {
+            tracing::warn!(error = %e, "life tick failed");
+        }
+    }
+}
+
+async fn tick(engine: &Engine, tick_secs: u64, n: u64) -> Result<()> {
+    let now = engine.now();
+    let cfg = engine.config();
+    let life = engine.life();
+
+    // 1. mood follows time: decay, energy, loneliness
+    let last_contact = engine
+        .inner
+        .db
+        .call(|c| {
+            Ok(chats::list(c)?
+                .into_iter()
+                .filter_map(|ch| ch.last_message_at)
+                .max())
+        })
+        .await?;
+    let hours_alone = last_contact
+        .map(|t| (now - t).num_minutes() as f32 / 60.0)
+        .unwrap_or(0.0);
+    let state = engine.inner.emotion_engine.read().ok().map(|e| {
+        let s = e.decay(&engine.emotion(), now, Some(life.energy_target(now)));
+        e.idle_drift(&s, hours_alone, now)
+    });
+    if let Some(s) = state {
+        engine.set_emotion_state(s);
+    }
+
+    if cfg.life.enabled {
+        presence(engine, now).await?;
+        if cfg.life.initiative {
+            initiative(engine, now, tick_secs).await?;
+        }
+    }
+    expire_sessions(engine, now);
+
+    if n.is_multiple_of(5) {
+        engine.persist_state().await?;
+    }
+    if n.is_multiple_of(30) {
+        let _ = engine.inner.background.send(BackgroundJob::Backfill);
+    }
+    if n.is_multiple_of(240) {
+        let week = now - Duration::days(7);
+        let month = now - Duration::days(30);
+        engine
+            .inner
+            .db
+            .call(move |c| {
+                settings::prune_emotion_log(c, week)?;
+                oshi_store::incidents::prune(c, month)
+            })
+            .await?;
+    }
+    engine.inner.scheduler.wake();
+    Ok(())
+}
+
+async fn presence(engine: &Engine, now: DateTime<Utc>) -> Result<()> {
+    let cfg = engine.config();
+    let life = engine.life();
+    let mood = engine.emotion();
+    let busy = engine.inner.scheduler.is_busy();
+    for platform in engine.active_platforms() {
+        if engine.is_always_online(&platform) {
+            continue;
+        }
+        let planned = life.presence(now, platform.as_str(), &mood);
+        let (current, leaving, away_until) = engine
+            .inner
+            .presence
+            .lock()
+            .ok()
+            .and_then(|m| {
+                m.get(&platform)
+                    .map(|t| (t.online, t.leaving, t.away_until))
+            })
+            .unwrap_or((false, false, None));
+        let away = away_until.is_some_and(|t| t > now);
+        let want_online = planned.online && !away;
+
+        if want_online && !current {
+            crate::turn::set_online(engine, &platform, true);
+            engine.inner.scheduler.wake();
+            continue;
+        }
+        if want_online || !current {
+            continue;
+        }
+
+        // She should go offline. Never cut a reply short.
+        if busy {
+            continue;
+        }
+        let talking = talking_chats(engine, &platform, now);
+        if talking.is_empty() {
+            go_offline(engine, &platform, planned.until, &planned.activity_label);
+            continue;
+        }
+        let all_said = talking.iter().all(|(_, g)| g.is_some_and(|off| off <= now));
+        if all_said {
+            go_offline(engine, &platform, planned.until, &planned.activity_label);
+            continue;
+        }
+        if !leaving {
+            let reason = life
+                .next_offline(now - Duration::minutes(1), platform.as_str(), &mood)
+                .map(|(_, r)| r)
+                .unwrap_or_else(|| planned.activity_label.clone());
+            let back = planned
+                .until
+                .with_timezone(&cfg.character.tz())
+                .format("%H:%M")
+                .to_string();
+            for (chat_id, said) in &talking {
+                if said.is_none() {
+                    engine.inner.scheduler.push(Job {
+                        chat_id: Some(*chat_id),
+                        platform: Some(platform.clone()),
+                        kind: JobKind::Goodbye {
+                            reason: reason.clone(),
+                            back: back.clone(),
+                        },
+                        priority: 10.0,
+                        created_at: now,
+                        not_before: now,
+                        on_presence: false,
+                    });
+                }
+            }
+            if let Ok(mut m) = engine.inner.presence.lock() {
+                m.entry(platform.clone())
+                    .or_insert(PresenceTrack {
+                        online: true,
+                        until: now,
+                        leaving: true,
+                        away_until: None,
+                    })
+                    .leaving = true;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Chats on `platform` with an exchange in the last few minutes, with the
+/// time she may go offline if she already said goodbye.
+fn talking_chats(
+    engine: &Engine,
+    platform: &Platform,
+    now: DateTime<Utc>,
+) -> Vec<(ChatId, Option<DateTime<Utc>>)> {
+    engine
+        .inner
+        .sessions
+        .lock()
+        .map(|s| {
+            s.values()
+                .filter(|s| {
+                    &s.chat.platform == platform && now - s.last_activity < Duration::minutes(5)
+                })
+                .map(|s| (s.chat.id, s.goodbye.as_ref().map(|g| g.offline_at)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn go_offline(engine: &Engine, platform: &Platform, until: DateTime<Utc>, activity: &str) {
+    let changed = engine
+        .inner
+        .presence
+        .lock()
+        .map(|mut m| {
+            let t = m.entry(platform.clone()).or_insert(PresenceTrack {
+                online: true,
+                until,
+                leaving: false,
+                away_until: None,
+            });
+            let changed = t.online;
+            t.online = false;
+            t.leaving = false;
+            t.until = until;
+            changed
+        })
+        .unwrap_or(false);
+    if changed {
+        engine.inner.bus.publish(
+            Audience::Platform(platform.clone()),
+            EngineEvent::Presence {
+                platform: platform.clone(),
+                online: false,
+                until: Some(until),
+                activity: Some(activity.to_string()),
+            },
+        );
+    }
+    if let Ok(mut s) = engine.inner.sessions.lock() {
+        for s in s.values_mut().filter(|s| &s.chat.platform == platform) {
+            s.goodbye = None;
+        }
+    }
+}
+
+async fn initiative(engine: &Engine, now: DateTime<Utc>, tick_secs: u64) -> Result<()> {
+    let cfg = engine.config();
+    let life = engine.life();
+    let all = engine.inner.db.call(|c| users::list(c)).await?;
+    let open: Vec<UserId> = engine
+        .inner
+        .sessions
+        .lock()
+        .map(|s| s.values().filter_map(|s| s.chat.user_id).collect())
+        .unwrap_or_default();
+    let pending = engine.inner.scheduler.pending();
+    let today = now
+        .with_timezone(&cfg.character.tz())
+        .format("%Y-%m-%d")
+        .to_string();
+    for u in all {
+        if !u.enabled
+            || u.role == UserRole::Guest
+            || !engine.feature_enabled(&u, feature::INITIATIVE)
+        {
+            continue;
+        }
+        if open.contains(&u.id)
+            || pending
+                .iter()
+                .any(|j| matches!(&j.kind, JobKind::Initiative { user_id, .. } if *user_id == u.id))
+        {
+            continue;
+        }
+        let uid = u.id;
+        let key = initiative_key(&uid);
+        let (rel, last_interaction, log, has_chat) = engine
+            .inner
+            .db
+            .call(move |c| {
+                Ok((
+                    users::relationship(c, &uid)?,
+                    chats::last_interaction(c, &uid)?,
+                    settings::get::<InitiativeLog>(c, &key)?.unwrap_or_default(),
+                    !chats::private_chats_of(c, &uid)?.is_empty(),
+                ))
+            })
+            .await?;
+        if !has_chat {
+            continue;
+        }
+        let roll = (stable_hash(&[uid.to_string().as_bytes(), &now.timestamp().to_le_bytes()])
+            % 100_000) as f64
+            / 100_000.0;
+        let ctx = InitiativeContext {
+            now,
+            user_timezone: u.timezone.as_deref().and_then(|t| t.parse().ok()),
+            relationship: rel.clone(),
+            emotion: engine.emotion(),
+            last_interaction,
+            last_initiative: log.last,
+            initiatives_today: if log.day == today { log.count } else { 0 },
+            tick: Duration::seconds(tick_secs as i64),
+            roll,
+        };
+        if let InitiativeDecision::Send {
+            reason,
+            probability,
+        } = life.initiative(&ctx)
+        {
+            tracing::info!(user = %u.display_name, ?reason, probability, "she decided to write first");
+            engine.inner.scheduler.push(Job {
+                chat_id: None,
+                platform: None,
+                kind: JobKind::Initiative {
+                    user_id: u.id,
+                    reason,
+                },
+                priority: rel.preference(),
+                created_at: now,
+                not_before: now,
+                on_presence: false,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn expire_sessions(engine: &Engine, now: DateTime<Utc>) {
+    let idle = Duration::minutes(engine.config().memory.session_idle_minutes as i64);
+    let expired: Vec<crate::session::ChatSession> = match engine.inner.sessions.lock() {
+        Ok(mut s) => {
+            let ids: Vec<ChatId> = s
+                .iter()
+                .filter(|(id, s)| {
+                    now - s.last_activity >= idle
+                        && !s.compacting
+                        && !engine.inner.scheduler.has_job_for(id)
+                })
+                .map(|(id, _)| *id)
+                .collect();
+            ids.into_iter().filter_map(|id| s.remove(&id)).collect()
+        }
+        Err(_) => Vec::new(),
+    };
+    for s in expired {
+        tracing::debug!(chat = %s.chat.id, "session ended");
+        let _ = engine.inner.background.send(BackgroundJob::EndSession {
+            chat_id: s.chat.id,
+            session_id: s.id,
+            user_id: s.chat.user_id,
+            consolidated_until: s.consolidated_until,
+        });
+    }
+}
