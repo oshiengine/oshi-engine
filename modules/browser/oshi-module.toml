@@ -1,7 +1,7 @@
 [module]
 id = "browser"
 name = "Browser"
-version = "0.7.1"
+version = "0.7.2"
 kind = "tool"
 description = "Lets her search the web and read pages, for users who have the browser feature on."
 engine = ">=0.3.0"

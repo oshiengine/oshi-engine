@@ -1,7 +1,7 @@
 [module]
 id = "novel"
 name = "Novel"
-version = "0.4.0"
+version = "0.4.1"
 kind = "novel"
 description = "Novel mode: meet her in a shared world of scenes, face to face, with an optional Live2D model."
 engine = ">=0.4.0"

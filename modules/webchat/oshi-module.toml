@@ -1,7 +1,7 @@
 [module]
 id = "webchat"
 name = "Web chat"
-version = "0.8.0"
+version = "0.8.1"
 kind = "ui"
 description = "Chat with her in the browser, like a messaging app. Themes, stickers and attachments come from sub-modules."
 engine = ">=0.8.0"
