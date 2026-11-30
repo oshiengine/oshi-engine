@@ -273,7 +273,7 @@ Without an active model `/v1/live2d/active` answers `{"model": null, "enabled", 
 
 ## The novel UI part
 
-`modules/novel/web/` is the client above, built into `modules/novel/ui/` and served at `/novel/` (or at the root of `server.novel_url`). It is plain TypeScript and Vite, like the settings part, with its own copies of the small helpers (`dom.ts`, `i18n.ts`, `theme.ts`, `api.ts`) so the two builds stay independent. Strings are `novel-*` keys in `locales/en/ui.ftl`.
+`modules/novel/web/` is the client above, built into `modules/novel/ui/` and served at `/novel/` (or at the root of `server.novel_url`). It is plain TypeScript and Vite, like the settings part, and imports the helpers all parts use from `web-shared/` (`frontend.md`, Shared code). Strings are `novel-*` keys in `locales/en/ui.ftl`.
 
 | File | Does |
 |---|---|
@@ -284,7 +284,7 @@ Without an active model `/v1/live2d/active` answers `{"model": null, "enabled", 
 | `text.ts` | `*action*` parsing and the typewriter |
 | `panels.ts` | the side panel or bottom sheet with places and the backlog |
 | `menu.ts` | corner menu (other parts, theme, sign out) and the owner's Live2D hint |
-| `events.ts`, `clock.ts` | the WebSocket with backoff and pings, the server clock estimate |
+| `mood.ts` | her mood face on the placeholder |
 | `live2d.ts` | asks `/v1/live2d/active`, loads Core and the renderer when she is on screen, plays `animation` events |
 | `live2d-render.ts` | PixiJS 8 and `untitled-pixi-live2d-engine` (its own chunk, loaded on demand) |
 

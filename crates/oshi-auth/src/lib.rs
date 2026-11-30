@@ -5,6 +5,7 @@
 //! stored in clear for lookup; only the SHA-256 of the secret is stored.
 //! The secret has 192 bits of entropy, so a fast hash is enough.
 
+pub mod code;
 pub mod invite;
 pub mod limit;
 pub mod login;
@@ -13,13 +14,13 @@ pub mod setup;
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
+use oshi_core::hash::sha256_hex;
 use oshi_core::ids::{ApiKeyId, LoginId, UserId};
 use oshi_core::scope::{AccessLevel, Scope};
 use oshi_core::{Error, Result};
 use oshi_store::keys;
 use oshi_store::{ApiKeyRecord, Connection};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 
 const TOKEN_PREFIX: &str = "oshi_";
 
@@ -103,14 +104,20 @@ pub struct IssuedKey {
     pub token: String,
 }
 
-fn random_hex(bytes: usize) -> Result<String> {
-    let mut buf = vec![0u8; bytes];
+/// `n` bytes from the operating system's random source.
+pub fn random_bytes(n: usize) -> Result<Vec<u8>> {
+    let mut buf = vec![0u8; n];
     getrandom::fill(&mut buf).map_err(|e| Error::internal(format!("os random source: {e}")))?;
-    Ok(hex::encode(buf))
+    Ok(buf)
+}
+
+/// `n` random bytes as lowercase hex.
+pub fn random_hex(n: usize) -> Result<String> {
+    Ok(hex::encode(random_bytes(n)?))
 }
 
 fn hash_secret(secret: &str) -> String {
-    hex::encode(Sha256::digest(secret.as_bytes()))
+    sha256_hex(secret.as_bytes())
 }
 
 pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {

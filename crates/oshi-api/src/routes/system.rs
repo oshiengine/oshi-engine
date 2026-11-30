@@ -10,6 +10,7 @@ use oshi_runtime::scheduler::{Job, JobKind};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::to_json;
 use crate::{ApiError, ApiResult, ApiState, Auth};
 
 pub async fn health(State(s): State<ApiState>) -> Json<Value> {
@@ -19,9 +20,7 @@ pub async fn health(State(s): State<ApiState>) -> Json<Value> {
 pub async fn status(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
     auth.require(Scope::StatusRead)?;
     auth.require_not_user()?;
-    Ok(Json(
-        serde_json::to_value(s.engine.status().await?).map_err(Error::from)?,
-    ))
+    to_json(s.engine.status().await?)
 }
 
 /// Server clock, for clients that sync animations.
@@ -163,7 +162,7 @@ pub async fn incidents(
         return Err(ApiError(Error::forbidden("admin only")));
     }
     let list = s.engine.incidents(q.limit.unwrap_or(50).min(200));
-    Ok(Json(serde_json::to_value(list).map_err(Error::from)?))
+    to_json(list)
 }
 
 /// `GET /v1/settings/schema`: a type hint for every settings path, with

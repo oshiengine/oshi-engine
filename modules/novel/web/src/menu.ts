@@ -1,47 +1,28 @@
 // Corner menu (the other parts, theme, sign out) and the small Live2D
 // hint an owner sees while Cubism Core or a model is missing.
 
-import { api, errorText } from "./api";
-import { flash, h } from "./dom";
-import { t } from "./i18n";
+import { api, errorText } from "@shared/api";
+import { flash, h } from "@shared/dom";
+import { t } from "@shared/i18n";
+import { linkableParts } from "@shared/parts";
+import { closePopup, popup } from "@shared/popup";
+import { themePicker } from "@shared/theme";
+import type { Me, UiInfo } from "@shared/types";
 import { icon } from "./icons";
-import { themePicker } from "./theme";
-import type { ActiveModel, Me, UiInfo, UiPart } from "./types";
+import type { ActiveModel } from "./types";
 
 const LICENSE_URL = "https://www.live2d.com/eula/live2d-proprietary-software-license-agreement_en.html";
 
-let open: { el: HTMLElement; anchor: HTMLElement; close: () => void } | null = null;
-
-export function closePop() {
-  open?.close();
-}
-
 /** A small panel under its button in the top corner. */
-export function popover(anchor: HTMLElement, content: HTMLElement, cls = "") {
-  if (open?.anchor === anchor) return open.close();
-  open?.close();
-  const el = h(`div.pop${cls ? `.${cls}` : ""}`, { role: "dialog" }, content);
-  document.body.append(el);
-  const r = anchor.getBoundingClientRect();
-  el.style.top = `${r.bottom + 8}px`;
-  el.style.right = `${Math.max(8, innerWidth - r.right)}px`;
-  anchor.setAttribute("aria-expanded", "true");
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key === "Escape") close();
-  };
-  const onDown = (e: PointerEvent) => {
-    if (!el.contains(e.target as Node) && !anchor.contains(e.target as Node)) close();
-  };
-  const close = () => {
-    el.remove();
-    anchor.setAttribute("aria-expanded", "false");
-    removeEventListener("keydown", onKey);
-    removeEventListener("pointerdown", onDown, true);
-    if (open?.el === el) open = null;
-  };
-  addEventListener("keydown", onKey);
-  addEventListener("pointerdown", onDown, true);
-  open = { el, anchor, close };
+function popover(anchor: HTMLElement, content: HTMLElement, cls = "") {
+  popup(anchor, () => {
+    const el = h(`div.pop${cls ? `.${cls}` : ""}`, { role: "dialog" }, content);
+    document.body.append(el);
+    const r = anchor.getBoundingClientRect();
+    el.style.top = `${r.bottom + 8}px`;
+    el.style.right = `${Math.max(8, innerWidth - r.right)}px`;
+    return { el, remove: () => el.remove() };
+  });
 }
 
 const PART_ICON: Record<string, string> = { chat: "chat", settings: "settings", novel: "novel" };
@@ -50,19 +31,8 @@ function partLabel(id: string, module: string): string {
   return id === "chat" || id === "novel" || id === "settings" ? t(`novel-part-${id}`) : module;
 }
 
-/**
- * Parts this page can link to. On the novel part's own domain only that
- * part is served, so a path like `/settings/` would only reload this page;
- * parts with an absolute URL (their own domain) are still fine.
- */
-export function otherParts(ui: UiInfo | null): UiPart[] {
-  const novel = ui?.parts.find((p) => p.id === "novel");
-  const onOwnDomain = Boolean(novel?.url && /^https?:\/\//.test(novel.url) && new URL(novel.url).host === location.host);
-  return (ui?.parts ?? []).filter((p) => p.id !== "novel" && (!onOwnDomain || /^https?:\/\//.test(p.url)));
-}
-
 export function settingsUrl(ui: UiInfo | null, hash = ""): string | null {
-  const p = otherParts(ui).find((x) => x.id === "settings");
+  const p = linkableParts(ui, "novel").find((x) => x.id === "settings");
   return p ? `${p.url}${hash}` : null;
 }
 
@@ -71,10 +41,10 @@ export function menuButton(me: Me, ui: UiInfo | null, onLogout: () => void): { e
   const live = h("span.live", { "data-on": "false" });
   const btn = h("button.menu-btn", { type: "button", title: t("novel-menu"), "aria-label": t("novel-menu"), "aria-expanded": "false" }, icon("menu"), live);
   btn.addEventListener("click", () => {
-    const parts = otherParts(ui);
+    const parts = linkableParts(ui, "novel");
     const out = h("button.btn.danger.wide", { type: "button" }, icon("logout"), h("span", t("ui-logout")));
     out.addEventListener("click", () => {
-      closePop();
+      closePopup();
       onLogout();
     });
     popover(
@@ -116,7 +86,7 @@ export function live2dHint(onFetched: () => void): { el: HTMLElement; update: (m
         try {
           await api.post("/v1/live2d/core/fetch", { accept_license: true });
           fetchBtn.dataset.state = "done";
-          closePop();
+          closePopup();
           onFetched();
         } catch (e) {
           delete fetchBtn.dataset.state;

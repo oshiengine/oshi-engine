@@ -16,7 +16,7 @@ Send `Authorization: Bearer oshi_<prefix>_<secret>`. WebSocket clients may use `
 | `admin` | everything except system:update | |
 | `owner` | everything | `oshi init` writes one to `cli.key` |
 
-Scopes can be narrowed at creation. Nobody can create a key above their own level or with scopes they do not have.
+Scopes can be narrowed at creation. Nobody can create a key above their own level or with scopes they do not have. `GET /v1/scopes` lists every scope and each level's defaults, so clients never keep their own copy of this table.
 
 A `user` key whose user is turned off, or waits for approval, gets 403 everywhere except `/v1/auth/me`, `/v1/auth/logout`, `/v1/events`, `POST /v1/messages` (which answers `pending` or `ignored`), and reading its own chats, the clock, her profile and presence. Turning a user off or on, or deleting it, takes effect on the next request.
 
@@ -72,6 +72,7 @@ PUT               /v1/users/{id}/features/{feature}   {"enabled": true|false|nul
 GET/PATCH         /v1/users/{id}/relationship         {"priority_bias": -1..1}
 GET/PUT           /v1/users/{id}/profile              memory:read / memory:write
 GET/POST          /v1/keys | DELETE /v1/keys/{id}     keys:manage
+GET               /v1/scopes                          keys:manage  {"scopes": [...], "levels": {"viewer": [...], ...}}
 
 GET/PUT  /v1/character/personality | /v1/character/profile
 GET      /v1/character/emotion | /v1/character/life?date= (not user keys) | /v1/character/presence
@@ -184,7 +185,7 @@ The token is a normal API key: send it as `Authorization: Bearer` (or `?token=` 
 
 ### First start
 
-`GET /v1/auth/setup` (public) answers `{"needed": true}` while no login exists. Then the engine keeps a one-time setup code in `<data>/run/setup-code` (mode 0600) and writes it to the log at warn level on every start: "open the settings UI and enter this setup code: K7QM-4XPA". `oshi init` prints it too. Codes have 8 characters without look-alikes; case, spaces and the dash do not matter.
+`GET /v1/auth/setup` (public) answers `{"needed": true}` while no login exists. Then the engine keeps a one-time setup code in `<data>/run/setup-code` (mode 0600) and writes it to the log at warn level on every start: "open the settings UI and enter this setup code: K7QM-4XPA". `oshi init` prints it too. Codes have 8 characters without look-alikes; case, spaces and punctuation such as the dash do not matter.
 
 `POST /v1/auth/setup` (public) with `{"code", "username", "password", "display_name"?}` creates the owner login and answers like a login. It creates the owner user first if there is none, named `display_name` or the username, with the default locale and her time zone, as `oshi init` does. A wrong code is 403 and counts against the client address like a failed login; a short password or a bad username is 400 and leaves the code valid. Once any login exists the code file is gone, setup answers 409 and `needed` is false. Deleting the last login opens the setup again with a new code in the log.
 
@@ -354,7 +355,7 @@ Photos of her that she can send with `send_photo`. Each entry is `{"id", "media_
  "links": {"telegram": "https://t.me/OshiEngineBot?start=K7QM4XPA"}}
 ```
 
-`links` comes from the `link_url` of each connected module. The person opens a link, or sends `/link K7QM4XPA` from the account they want to link. Codes have 8 characters without look-alikes (no 0/O, 1/I/L), are stored as SHA-256, work once and expire after 15 minutes. A user keeps at most 3 open codes; a new one drops the oldest.
+`links` comes from the `link_url` of each connected module. The person opens a link, or sends `/link K7QM4XPA` from the account they want to link. Codes have the same format as setup and invite codes: 8 characters without look-alikes (no 0/O, 1/I/L), where case, spaces and punctuation do not matter. They are stored as SHA-256, work once and expire after 15 minutes. A user keeps at most 3 open codes; a new one drops the oldest.
 
 The engine handles `/link <code>` (any case, `/link@bot <code>` too) before the unknown-user policy, on every platform, and never stores the message. A valid code does not link yet: the receipt is `ignored`, with `answer: true` and a `notice` that names the user and asks for a yes ("Link this account to Ana? Your chats here will move to Ana, who can then read them."). The next message from that account, within 10 minutes, is the answer and is not stored either: `yes` (or `y`) links, anything else cancels. Other notices say already linked, "not valid or expired", or that the account belongs to someone. A code moves an account only when it is new or belongs to a guest without a login; an account of a member, admin, the owner or anyone who signs in stays put, and only an admin can move it with `POST /v1/users/{id}/identities`. A moved account takes that guest's chats and messages on this platform along, and a guest left with no accounts is deleted after its memories move over. After 5 wrong codes in an hour, an account gets "too many wrong codes" until the hour is over.
 

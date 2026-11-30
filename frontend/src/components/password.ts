@@ -1,7 +1,7 @@
 // Password input with a show/hide eye and a length and strength meter.
 
-import { h, input } from "../dom";
-import { t } from "../i18n";
+import { h, input } from "@shared/dom";
+import { t } from "@shared/i18n";
 import { icon } from "../icons";
 
 export const MIN_PASSWORD = 8;

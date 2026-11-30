@@ -2,8 +2,8 @@
 // `typing_ms`, a notice when she cannot hear, and the input. A tap on the
 // line shows the rest at once, or the next queued line.
 
-import { flash, h } from "./dom";
-import { t } from "./i18n";
+import { flash, h } from "@shared/dom";
+import { t } from "@shared/i18n";
 import { icon } from "./icons";
 import { Typewriter, lineNodes } from "./text";
 

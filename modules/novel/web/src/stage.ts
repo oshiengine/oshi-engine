@@ -2,8 +2,8 @@
 // crossfades on a change, and her: the Live2D canvas, a placeholder card,
 // or a small marker of where she is when she is elsewhere.
 
-import { h, reducedMotion } from "./dom";
-import { t } from "./i18n";
+import { h, reducedMotion } from "@shared/dom";
+import { t } from "@shared/i18n";
 import { icon, kindIcon } from "./icons";
 import { moodFace } from "./mood";
 import type { Her, NovelView, PickerScene, SceneKind } from "./types";

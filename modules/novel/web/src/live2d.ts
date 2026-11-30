@@ -2,8 +2,8 @@
 // she is on screen, loads Cubism Core (script tag) and then the renderer
 // chunk. Animations start on the engine clock.
 
-import { api } from "./api";
-import { msUntil } from "./clock";
+import { api } from "@shared/api";
+import { msUntil } from "@shared/clock";
 import type { Fit, Renderer } from "./live2d-render";
 import type { ActiveModel, Animation } from "./types";
 

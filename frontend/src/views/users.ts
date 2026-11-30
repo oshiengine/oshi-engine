@@ -1,15 +1,15 @@
 // Users: people she knows, their linked accounts, features, how she feels
 // about them and her notes on them.
 
-import { api } from "../api";
-import { act, avatar, badge, btn, card, chip, empty, errorLine, segmented, toggle, tristate } from "../components/controls";
+import { api } from "@shared/api";
+import { copyText, expand, fill, flash, h, input } from "@shared/dom";
+import { fmtNumber, has, t } from "@shared/i18n";
+import { calendarsCard } from "../components/calendars";
+import { act, avatar, badge, btn, card, chip, empty, errorLine, formToggle, segmented, toggle, tristate } from "../components/controls";
 import { textEditor } from "../components/editor";
 import { meterRow } from "../components/meters";
-import { calendarsCard } from "../components/calendars";
 import { ago, countdown } from "../components/time";
 import { undoable } from "../components/undo";
-import { copyText, expand, fill, flash, h, input } from "../dom";
-import { fmtNumber, has, t } from "../i18n";
 import { icon } from "../icons";
 import { can, me } from "../session";
 import { type ViewCtx, type ViewResult, viewHead } from "../view";
@@ -387,15 +387,7 @@ export async function users(ctx: ViewCtx): Promise<ViewResult> {
       ctx.go(`users/${u.id}`);
     }, addForm);
   });
-  const addToggle = can("users:write")
-    ? btn(null, "plus", () => {
-        addForm.hidden = !addForm.hidden;
-        if (!addForm.hidden) {
-          expand(addForm);
-          addName.focus();
-        }
-      }, { kind: "primary", title: t("ui-users-add"), attrs: { class: "fab" } })
-    : null;
+  const addToggle = can("users:write") ? formToggle(addForm, addName, t("ui-users-add")) : null;
 
   root.append(
     viewHead(t("ui-nav-users"), "users", h("span.count", String(list.length))),

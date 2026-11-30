@@ -46,7 +46,27 @@ pub fn clean_name(name: &str) -> String {
     one.chars().take(MAX_NAME_CHARS).collect()
 }
 
-/// `^[a-z0-9][a-z0-9-]{0,39}$`: ids of scenes and Live2D models.
+/// Trims each line's end, keeps at most one blank line in a row and trims
+/// the whole text. Tidies text after parts of it were cut out.
+pub fn collapse_blank_lines(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut blank = 0;
+    for line in s.lines() {
+        if line.trim().is_empty() {
+            blank += 1;
+            if blank > 1 {
+                continue;
+            }
+        } else {
+            blank = 0;
+        }
+        out.push_str(line.trim_end());
+        out.push('\n');
+    }
+    out.trim().to_string()
+}
+
+/// `^[a-z0-9][a-z0-9-]{0,39}$`: ids of modules, scenes and Live2D models.
 pub fn is_slug(s: &str) -> bool {
     let b = s.as_bytes();
     !b.is_empty()

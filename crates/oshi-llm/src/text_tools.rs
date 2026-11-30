@@ -1,6 +1,7 @@
 //! Tool calling through plain text, for models without native tool
 //! support and for local models that print calls instead of using it.
 
+use oshi_core::text::collapse_blank_lines;
 use oshi_core::tool::ToolSpec;
 use serde_json::{Map, Value};
 
@@ -140,7 +141,7 @@ pub fn extract_text_tool_calls_for(text: &str, names: &[String]) -> (String, Vec
         calls.extend(f.calls);
     }
     rest.push_str(&text[pos..]);
-    (tidy(&rest), number(calls))
+    (collapse_blank_lines(&rest), number(calls))
 }
 
 fn number(calls: Vec<(String, String)>) -> Vec<RawToolCall> {
@@ -153,25 +154,6 @@ fn number(calls: Vec<(String, String)>) -> Vec<RawToolCall> {
             arguments,
         })
         .collect()
-}
-
-/// Collapses the blank lines left behind by removed calls.
-fn tidy(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut blank = 0;
-    for line in s.lines() {
-        if line.trim().is_empty() {
-            blank += 1;
-            if blank > 1 {
-                continue;
-            }
-        } else {
-            blank = 0;
-        }
-        out.push_str(line.trim_end());
-        out.push('\n');
-    }
-    out.trim().to_string()
 }
 
 /// Argument keys models use for the call payload.

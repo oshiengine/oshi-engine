@@ -1,8 +1,8 @@
 // Delete with undo: the row turns into an undo bar in the same spot, and
 // the request goes out only when the bar runs out.
 
-import { collapse, expand, flash, h, reducedMotion } from "../dom";
-import { t } from "../i18n";
+import { collapse, expand, flash, h, reducedMotion } from "@shared/dom";
+import { t } from "@shared/i18n";
 import { icon } from "../icons";
 import { errorLine } from "./controls";
 

@@ -1,0 +1,145 @@
+/* Controls the settings and novel parts draw alike: button kinds, theme
+   swatches, error lines, the mood face and the emotion colours. Each part
+   sets its own .btn size and .swatch height. */
+.muted {
+  color: var(--muted);
+}
+
+/* ---- theme swatches ---- */
+.theme-pick button[aria-checked="true"] {
+  border-color: var(--accent);
+}
+.swatch {
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 3px;
+  padding: 4px;
+  border-radius: var(--r-s);
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+.swatch i:nth-child(1) {
+  grid-row: 1 / 3;
+  background: var(--panel);
+  border-radius: 3px;
+}
+.swatch i:nth-child(2) {
+  background: var(--accent);
+  border-radius: 3px;
+}
+.swatch i:nth-child(3) {
+  background: var(--raised);
+  border-radius: 3px;
+}
+
+/* ---- buttons ---- */
+.btn:active {
+  transform: scale(0.97);
+}
+.btn .icon {
+  width: 16px;
+  height: 16px;
+}
+.btn.primary {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.btn.ghost {
+  background: var(--raised);
+  color: var(--text);
+}
+.btn.quiet {
+  background: transparent;
+  color: var(--muted);
+}
+.btn.quiet:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+.btn.danger {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.btn[data-state="busy"] {
+  opacity: 0.7;
+  cursor: progress;
+}
+.btn[data-state="done"] {
+  background: var(--ok);
+  color: #06140c;
+}
+.btn.wide {
+  width: 100%;
+  padding: 11px 14px;
+  font-size: 15px;
+}
+
+/* ---- errors ---- */
+.err .icon {
+  width: 16px;
+  height: 16px;
+}
+.err.wait {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+/* ---- mood face and emotion colours ---- */
+.mood-face .mf-skin {
+  fill: color-mix(in srgb, var(--c, var(--accent)) 28%, var(--raised));
+  stroke: var(--c, var(--accent));
+  stroke-width: 2.5;
+}
+.mood-face .mf-ink {
+  fill: var(--text);
+}
+.mood-face .mf-line {
+  stroke: var(--text);
+  stroke-width: 2.8;
+  fill: none;
+  stroke-linecap: round;
+}
+.emo-joy {
+  --c: #f5c04e;
+}
+.emo-excitement {
+  --c: #ff8a3d;
+}
+.emo-affection {
+  --c: #ff7aa8;
+}
+.emo-trust {
+  --c: #3fc6b4;
+}
+.emo-surprise {
+  --c: #c792ea;
+}
+.emo-boredom {
+  --c: #9aa0ad;
+}
+.emo-loneliness {
+  --c: #7d8ce0;
+}
+.emo-sadness {
+  --c: #5b9cf0;
+}
+.emo-fear {
+  --c: #a77bf2;
+}
+.emo-stress {
+  --c: #f0794e;
+}
+.emo-anger {
+  --c: #ef5350;
+}
+.emo-disgust {
+  --c: #8bbf3f;
+}
+.emo-none {
+  --c: var(--ok);
+}

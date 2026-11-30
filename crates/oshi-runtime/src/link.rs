@@ -11,13 +11,13 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Duration, Utc};
+use oshi_auth::code;
 use oshi_core::ids::UserId;
 use oshi_core::message::{InboundMessage, Receipt, ReceiptStatus};
 use oshi_core::user::{Identity, User, UserRole};
 use oshi_core::{Error, Result};
 use oshi_store::{SqlResultExt, media, users};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 
 use crate::Engine;
 use crate::media::Account;
@@ -28,9 +28,6 @@ pub const LINK_CODE_MINUTES: i64 = 15;
 pub const MAX_OPEN_CODES: usize = 3;
 /// Wrong codes allowed per platform account and hour.
 pub const MAX_LINK_FAILURES: usize = 5;
-const CODE_LEN: usize = 8;
-/// No 0/O, 1/I/L: easy to read and type.
-const ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct LinkCode {
@@ -54,34 +51,7 @@ pub(crate) fn parse_link_command(text: &str) -> Option<String> {
         None if rest.is_empty() || rest.starts_with(char::is_whitespace) => rest,
         None => return None,
     };
-    Some(normalize(rest))
-}
-
-fn normalize(code: &str) -> String {
-    code.chars()
-        .filter(|c| !c.is_whitespace() && *c != '-')
-        .collect::<String>()
-        .to_ascii_uppercase()
-}
-
-fn hash_code(code: &str) -> String {
-    hex::encode(Sha256::digest(normalize(code).as_bytes()))
-}
-
-fn new_code() -> Result<String> {
-    // 248 = 8 * 31: bytes above it are skipped so every letter is equally likely.
-    let limit = (256 / ALPHABET.len() * ALPHABET.len()) as u8;
-    let mut out = String::with_capacity(CODE_LEN);
-    while out.len() < CODE_LEN {
-        let mut buf = [0u8; 16];
-        getrandom::fill(&mut buf).map_err(|e| Error::internal(format!("os random source: {e}")))?;
-        for b in buf {
-            if b < limit && out.len() < CODE_LEN {
-                out.push(ALPHABET[b as usize % ALPHABET.len()] as char);
-            }
-        }
-    }
-    Ok(out)
+    Some(code::normalize(rest))
 }
 
 /// What a successful link changed.
@@ -117,16 +87,16 @@ impl Engine {
         if exists.is_none() {
             return Err(Error::not_found(format!("user {user}")));
         }
-        let code = new_code()?;
-        let hash = hash_code(&code);
+        let fresh = code::generate()?;
+        let hash = code::hash(&fresh);
         let expires_at = now + Duration::minutes(LINK_CODE_MINUTES);
         self.inner
             .db
             .call(move |c| media::add_link_code(c, &hash, &user, now, expires_at, MAX_OPEN_CODES))
             .await?;
         Ok(LinkCode {
-            links: self.link_urls(&code),
-            code,
+            links: self.link_urls(&fresh),
+            code: fresh,
             expires_at,
         })
     }
@@ -156,7 +126,11 @@ impl Engine {
 
     /// Handles `/link <code>`: checks the code and asks the account to
     /// confirm with a yes. The message itself is never stored.
-    pub(crate) async fn link_with_code(&self, msg: &InboundMessage, code: &str) -> Result<Receipt> {
+    pub(crate) async fn link_with_code(
+        &self,
+        msg: &InboundMessage,
+        given: &str,
+    ) -> Result<Receipt> {
         let now = self.now();
         let i18n = oshi_i18n::global();
         let locale = self.config().locale.default;
@@ -164,7 +138,7 @@ impl Engine {
         if self.link_locked_out(&key, now) {
             return Ok(answer(i18n.t(Some(&locale), "engine-link-too-many"), None));
         }
-        let hash = hash_code(code);
+        let hash = code::hash(given);
         let (platform, ext, h) = (msg.platform.clone(), msg.sender.id.clone(), hash.clone());
         let check = self
             .inner

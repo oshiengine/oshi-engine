@@ -1,5 +1,6 @@
-// Stroke icons on a 24x24 grid, drawn with currentColor. Most come from
-// the settings part.
+// The chat's icons; most come from the settings part.
+
+import { svgIcon } from "@shared/icons";
 
 const P: Record<string, string> = {
   send: '<path d="M21 3L10 14M21 3l-7 18-4-7-7-4z"/>',
@@ -52,12 +53,7 @@ const P: Record<string, string> = {
 };
 
 export function icon(name: string, cls = ""): SVGSVGElement {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("aria-hidden", "true");
-  svg.setAttribute("class", `icon ${cls}`.trim());
-  svg.innerHTML = P[name] ?? P.dot;
-  return svg;
+  return svgIcon(P[name] ?? P.dot, cls);
 }
 
 export function platformIcon(platform: string): string {

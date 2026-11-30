@@ -85,21 +85,7 @@ pub fn clean(text: &str) -> String {
     let t = TEMPLATE_TOKEN.replace_all(&t, "");
     let t = ENGINE_LINE.replace_all(&t, "");
     let t = SECRET.replace_all(&t, "[redacted]");
-    let mut out = String::with_capacity(t.len());
-    let mut blank = 0;
-    for line in t.lines() {
-        if line.trim().is_empty() {
-            blank += 1;
-            if blank > 1 {
-                continue;
-            }
-        } else {
-            blank = 0;
-        }
-        out.push_str(line.trim_end());
-        out.push('\n');
-    }
-    out.trim().to_string()
+    oshi_core::text::collapse_blank_lines(&t)
 }
 
 /// Returns the engine term found in `text`, if any.

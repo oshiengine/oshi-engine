@@ -1,7 +1,7 @@
 // Her day drawn as a bar (proportional) and as an agenda (one row per block).
 
-import { h } from "../dom";
-import { fmtHour, fmtTime, t } from "../i18n";
+import { h } from "@shared/dom";
+import { fmtHour, fmtTime, t } from "@shared/i18n";
 import { icon } from "../icons";
 import { meterRow } from "./meters";
 import { everySecond, now } from "./time";

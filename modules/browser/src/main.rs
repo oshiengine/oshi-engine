@@ -3,7 +3,6 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::Context;
 use oshi_browser::settings::Settings;
@@ -29,7 +28,7 @@ async fn main() -> anyhow::Result<()> {
             env::DATA_DIR
         );
     }
-    let settings = wait_for_settings(&client).await;
+    let settings: Settings = client.wait_for_settings(|_| true).await;
     log_settings(&settings);
     let browser = Arc::new(Browser::new(settings, data)?);
     let hello = ModuleHello {
@@ -51,18 +50,6 @@ async fn main() -> anyhow::Result<()> {
         })
         .await;
     Ok(())
-}
-
-async fn wait_for_settings(client: &ModuleClient) -> Settings {
-    let mut delay = Duration::from_secs(1);
-    loop {
-        match client.settings::<Settings>().await {
-            Ok(s) => return s,
-            Err(e) => tracing::warn!(error = %e, "waiting for settings"),
-        }
-        tokio::time::sleep(delay).await;
-        delay = (delay * 2).min(Duration::from_secs(30));
-    }
 }
 
 fn log_settings(s: &Settings) {

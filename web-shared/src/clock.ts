@@ -1,6 +1,7 @@
-// Estimate of the engine clock, so every open tab starts a motion at the
-// same moment. Samples come from ping/pong on the event stream; the one
-// with the smallest round trip of the last five wins.
+// Estimate of the engine clock, so times shown match the ones the engine
+// stores and every open tab starts a motion at the same moment. Samples
+// come from ping/pong on the event stream; the one with the smallest round
+// trip of the last five wins.
 
 interface Sample {
   rtt: number;
@@ -21,7 +22,7 @@ export function addPong(t: number, server: number) {
   synced = true;
 }
 
-/** A rough start from `server_now` of the state, until pongs arrive. */
+/** A rough start from a `server_now` the engine sent, until pongs arrive. */
 export function seed(serverIso: string, sentAt: number) {
   if (synced) return;
   const server = Date.parse(serverIso);

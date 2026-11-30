@@ -14,7 +14,6 @@
 //! otherwise Jaccard similarity on normalized words with a lower threshold.
 //! All functions take the current time as a parameter.
 
-mod json;
 mod ledger;
 mod prompt;
 mod stance;

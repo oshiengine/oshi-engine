@@ -11,11 +11,8 @@ use oshi_store::users;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::to_json;
 use crate::{ApiError, ApiResult, ApiState, Auth};
-
-fn to_json<T: serde::Serialize>(v: T) -> ApiResult<Json<Value>> {
-    Ok(Json(serde_json::to_value(v).map_err(Error::from)?))
-}
 
 /// User keys may read their own user; everything else needs `users:*`.
 fn can_read(auth: &Auth, id: &UserId) -> Result<(), ApiError> {
@@ -388,6 +385,16 @@ pub async fn list_keys(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<
     auth.require(Scope::KeysManage)?;
     let keys = s.engine.db().call(|c| oshi_store::keys::list(c)).await?;
     to_json(keys)
+}
+
+/// `GET /v1/scopes`: every scope, and the default scopes of each level.
+pub async fn scopes(auth: Auth) -> ApiResult<Json<Value>> {
+    auth.require(Scope::KeysManage)?;
+    let levels: serde_json::Map<String, Value> = AccessLevel::ALL
+        .into_iter()
+        .map(|l| (l.as_str().to_string(), json!(l.default_scopes())))
+        .collect();
+    Ok(Json(json!({ "scopes": Scope::ALL, "levels": levels })))
 }
 
 #[derive(Deserialize)]

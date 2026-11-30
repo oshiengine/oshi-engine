@@ -1,12 +1,12 @@
 // Models: providers with a status light each, the model routes and the
 // profiles in use. Editing goes through the settings form for `llm.*`.
 
-import { api } from "../api";
+import { api } from "@shared/api";
+import { debounce, fill, flash, h, input } from "@shared/dom";
+import { fmtNumber, t } from "@shared/i18n";
 import { act, badge, btn, card, dot, empty, errorLine } from "../components/controls";
 import { type SettingsCtx, loadSettings, section } from "../components/schemaForm";
 import { undoable } from "../components/undo";
-import { debounce, fill, flash, h, input } from "../dom";
-import { fmtNumber, t } from "../i18n";
 import { icon } from "../icons";
 import { can } from "../session";
 import { type ViewCtx, type ViewResult, panelTabs, viewHead } from "../view";

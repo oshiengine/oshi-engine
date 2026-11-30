@@ -1,10 +1,10 @@
 // Watcher incidents: what the guardrails caught, by kind.
 
-import { api } from "../api";
+import { api } from "@shared/api";
+import { fill, flash, h } from "@shared/dom";
+import { fmtDateTime, t } from "@shared/i18n";
 import { card, chip, empty } from "../components/controls";
 import { ago, now } from "../components/time";
-import { fill, flash, h } from "../dom";
-import { fmtDateTime, t } from "../i18n";
 import { icon } from "../icons";
 import { type ViewCtx, type ViewResult, viewHead } from "../view";
 

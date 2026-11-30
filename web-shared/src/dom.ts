@@ -57,6 +57,11 @@ export function reducedMotion(): boolean {
   return matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+/** The 16:9 layout; portrait screens get the 1:2 one. */
+export function wide(): boolean {
+  return matchMedia("(min-aspect-ratio: 1/1)").matches;
+}
+
 /** Restarts a CSS animation class so the same cue can play again. */
 export function flash(el: Element, cls: string) {
   el.classList.remove(cls);
@@ -98,8 +103,8 @@ export function expand(el: HTMLElement, ms = 200) {
   );
 }
 
-/** Copies text and briefly marks the button as done. */
-export async function copyText(text: string, btn?: HTMLElement) {
+/** Copies text and marks the button as done for `ms`. */
+export async function copyText(text: string, btn?: HTMLElement, ms = 1500) {
   try {
     await navigator.clipboard.writeText(text);
   } catch {
@@ -112,7 +117,7 @@ export async function copyText(text: string, btn?: HTMLElement) {
   }
   if (btn) {
     btn.dataset.state = "done";
-    setTimeout(() => delete btn.dataset.state, 1500);
+    setTimeout(() => delete btn.dataset.state, ms);
   }
 }
 

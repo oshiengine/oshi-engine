@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 oshi-core.workspace = true
 oshi-store.workspace = true
+oshi-auth.workspace = true
 oshi-llm.workspace = true
 oshi-memory.workspace = true
 oshi-emotion.workspace = true
@@ -27,7 +28,6 @@ futures.workspace = true
 tracing.workspace = true
 sha2.workspace = true
 hex.workspace = true
-getrandom.workspace = true
 whatlang.workspace = true
 hmac.workspace = true
 zip.workspace = true

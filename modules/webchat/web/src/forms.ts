@@ -2,9 +2,9 @@
 // an icon, a password field whose ticks light up to the minimum length,
 // the invite code box and a busy/done button.
 
-import { ApiError, errorText } from "./api";
-import { flash, h } from "./dom";
-import { t } from "./i18n";
+import { ApiError, errorText } from "@shared/api";
+import { copyText, flash, h } from "@shared/dom";
+import { t } from "@shared/i18n";
 import { icon } from "./icons";
 
 export function field(ic: string, input: HTMLInputElement, extra?: HTMLElement | null): HTMLElement {
@@ -91,18 +91,6 @@ export function showFailure(form: HTMLElement, errs: HTMLElement, submit: HTMLBu
 }
 
 export async function copy(text: string, btn: HTMLElement) {
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    // older browsers or no permission: select a temporary field
-    const ta = h("textarea", { style: { position: "fixed", opacity: "0" } }) as HTMLTextAreaElement;
-    ta.value = text;
-    document.body.append(ta);
-    ta.select();
-    document.execCommand("copy");
-    ta.remove();
-  }
-  btn.dataset.state = "done";
+  await copyText(text, btn, 1400);
   flash(btn, "pop");
-  setTimeout(() => delete btn.dataset.state, 1400);
 }

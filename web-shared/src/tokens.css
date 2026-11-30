@@ -1,0 +1,71 @@
+/* Tokens of every UI part: radius, type, speed and the three themes. A part
+   adds its own tokens in its style.css, which loads after this file. */
+:root {
+  --r-s: 6px;
+  --r-m: 10px;
+  --r-l: 16px;
+  --speed: 180ms;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace;
+}
+
+[data-theme="dark"] {
+  --bg: #15161a;
+  --panel: #1d1f25;
+  --raised: #272a32;
+  --line: #33363f;
+  --text: #e8e9ed;
+  --muted: #9a9eab;
+  --accent: #ff7aa8;
+  --on-accent: #1a0a10;
+  --ok: #5bd69a;
+  --warn: #f5c04e;
+  --bad: #ff6b6b;
+  --info: #6fb3ff;
+  --shadow: 0 10px 30px rgb(0 0 0 / 0.45);
+  color-scheme: dark;
+}
+
+[data-theme="oled"] {
+  --bg: #000;
+  --panel: #000;
+  --raised: #111214;
+  --line: #24262b;
+  --text: #f2f2f4;
+  --muted: #8d909a;
+  --accent: #ff7aa8;
+  --on-accent: #000;
+  --ok: #4fd18f;
+  --warn: #f0b93f;
+  --bad: #ff5f5f;
+  --info: #64abff;
+  --shadow: 0 0 0 1px #2a2c31;
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --bg: #f2f2f5;
+  --panel: #fff;
+  --raised: #ececf0;
+  --line: #dcdce2;
+  --text: #17181c;
+  --muted: #5f6370;
+  --accent: #d6336c;
+  --on-accent: #fff;
+  --ok: #1f9d61;
+  --warn: #b7791f;
+  --bad: #d63030;
+  --info: #2f6fd0;
+  --shadow: 0 10px 30px rgb(20 20 40 / 0.16);
+  color-scheme: light;
+}
+
+:root,
+[data-theme] {
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
+  --ok-soft: color-mix(in srgb, var(--ok) 16%, transparent);
+  --warn-soft: color-mix(in srgb, var(--warn) 18%, transparent);
+  --bad-soft: color-mix(in srgb, var(--bad) 15%, transparent);
+  --info-soft: color-mix(in srgb, var(--info) 16%, transparent);
+  --glass-line: color-mix(in srgb, var(--line) 80%, transparent);
+}

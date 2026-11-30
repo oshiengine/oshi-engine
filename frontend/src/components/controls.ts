@@ -1,18 +1,9 @@
 // Small controls shared by every view.
 
-import { ApiError } from "../api";
-import { type Attrs, type Child, flash, h } from "../dom";
-import { has, t } from "../i18n";
+import { errorText } from "@shared/api";
+import { type Attrs, type Child, expand, flash, h } from "@shared/dom";
+import { t } from "@shared/i18n";
 import { icon } from "../icons";
-
-/** Localized text for an API error, by kind. */
-export function errorText(err: unknown): string {
-  if (err instanceof ApiError) {
-    const key = `ui-error-${err.kind.replace(/_/g, "-")}`;
-    return has(key) ? t(key) : t("ui-error-generic");
-  }
-  return t("ui-error-generic");
-}
 
 /** Engine detail of an error (English, for diagnostics). */
 export function errorDetail(err: unknown): string {
@@ -39,6 +30,20 @@ export function btn(
   if (!label) b.classList.add("icon-only");
   b.addEventListener("click", onclick);
   return b;
+}
+
+/**
+ * Round add button for a card's header. A tap shows `form` (or hides it
+ * again), grows it in and puts the cursor in `focus`.
+ */
+export function formToggle(form: HTMLElement, focus: HTMLElement, title: string): HTMLButtonElement {
+  return btn(null, "plus", () => {
+    form.hidden = !form.hidden;
+    if (!form.hidden) {
+      expand(form);
+      focus.focus();
+    }
+  }, { kind: "primary", title, attrs: { class: "fab" } });
 }
 
 /**

@@ -1,5 +1,6 @@
-// Stroke icons on a 24x24 grid, drawn with currentColor. Most come from
-// the settings part.
+// The novel part's icons; most come from the settings part.
+
+import { svgIcon } from "@shared/icons";
 
 const P: Record<string, string> = {
   map: '<path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/>',
@@ -40,12 +41,7 @@ const P: Record<string, string> = {
 };
 
 export function icon(name: string, cls = ""): SVGSVGElement {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("aria-hidden", "true");
-  svg.setAttribute("class", `icon ${cls}`.trim());
-  svg.innerHTML = P[name] ?? P.dot;
-  return svg;
+  return svgIcon(P[name] ?? P.dot, cls);
 }
 
 export function kindIcon(kind: string): SVGSVGElement {

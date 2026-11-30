@@ -74,9 +74,7 @@ impl Engine {
         {
             Some(k) => k,
             None => {
-                let mut k = vec![0u8; 32];
-                getrandom::fill(&mut k)
-                    .map_err(|e| oshi_core::Error::internal(format!("random: {e}")))?;
+                let k = oshi_auth::random_bytes(32)?;
                 let h = hex::encode(&k);
                 self.inner
                     .db

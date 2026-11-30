@@ -39,7 +39,7 @@ Set `render_url` to the DevTools endpoint of a headless Chrome, such as `chromed
 
 ## Addresses she may not open
 
-Only `http` and `https` on ports 80, 443, 8080 and 8443. The host must resolve to public addresses only: loopback, private ranges, link-local, CGNAT, multicast, unique local IPv6, IPv4-mapped forms of these, and cloud metadata addresses are refused, and so are names under `localhost`, `local`, `internal`, `lan`, `localdomain` and `home.arpa`. The check runs on the first request, on every redirect, inside the DNS resolver of the HTTP client (so a name cannot resolve to a public address for the check and a private one for the connection), and on every request the headless browser makes.
+Only `http` and `https` on ports 80, 443, 8080 and 8443. The host must resolve to public addresses only: loopback, private ranges, link-local, CGNAT, multicast, unique local IPv6, IPv4-mapped forms of these, and cloud metadata addresses are refused, and so are names under `localhost`, `local`, `internal`, `lan`, `localdomain` and `home.arpa`. The check runs on the first request, on every redirect, inside the DNS resolver of the HTTP client (so a name cannot resolve to a public address for the check and a private one for the connection), and on every request the headless browser makes. The address and name rules come from `oshi_core::net`, the same ones calendar fetches use.
 
 `allow_private_hosts` lists hosts that skip these checks, for a wiki on the home network for example. `*.example.lan` covers subdomains.
 

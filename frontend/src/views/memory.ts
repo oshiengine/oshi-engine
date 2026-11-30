@@ -1,13 +1,13 @@
 // Memory: the short note, long memory search and recall, her opinions.
 
-import { api, qs } from "../api";
+import { api, qs } from "@shared/api";
+import { debounce, fill, h, input } from "@shared/dom";
+import { fmtDateTime, fmtNumber, t } from "@shared/i18n";
 import { badge, btn, card, chip, empty, errorLine, segmented } from "../components/controls";
 import { textEditor } from "../components/editor";
 import { bar, moodGlyph, scoreBar } from "../components/meters";
 import { countdown } from "../components/time";
 import { undoable } from "../components/undo";
-import { debounce, fill, h, input } from "../dom";
-import { fmtDateTime, fmtNumber, t } from "../i18n";
 import { icon } from "../icons";
 import { can } from "../session";
 import { type ViewCtx, type ViewResult, panelTabs, viewHead } from "../view";

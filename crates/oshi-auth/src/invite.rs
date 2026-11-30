@@ -8,22 +8,8 @@ use oshi_core::user::{User, UserRole};
 use oshi_core::{Error, Result};
 use oshi_store::invites::{self, Invite};
 use oshi_store::{Connection, LoginRecord, users};
-use sha2::{Digest, Sha256};
 
-use crate::setup::{new_code, normalize};
-
-fn hash_code(code: &str) -> String {
-    hex::encode(Sha256::digest(normalize(code).as_bytes()))
-}
-
-/// `XXXX-XXXX`, as the person types it.
-pub fn display_code(code: &str) -> String {
-    let c = normalize(code);
-    match c.len() {
-        8 => format!("{}-{}", &c[..4], &c[4..]),
-        _ => c,
-    }
-}
+use crate::{code, random_hex};
 
 /// Creates an invite valid for `days`. Returns the code, shown once.
 pub fn create(
@@ -40,10 +26,10 @@ pub fn create(
             return Err(Error::invalid("the owner signs in with their own login"));
         }
     }
-    let code = new_code()?;
+    let fresh = code::generate()?;
     let invite = Invite {
-        id: uuid_like()?,
-        hash: hash_code(&code),
+        id: random_hex(8)?,
+        hash: code::hash(&fresh),
         user_id,
         note: note.trim().chars().take(120).collect(),
         created_by,
@@ -53,13 +39,7 @@ pub fn create(
         login_id: None,
     };
     invites::insert(c, &invite)?;
-    Ok((invite, display_code(&code)))
-}
-
-fn uuid_like() -> Result<String> {
-    let mut b = [0u8; 8];
-    getrandom::fill(&mut b).map_err(|e| Error::internal(format!("os random source: {e}")))?;
-    Ok(hex::encode(b))
+    Ok((invite, code::display(&fresh)))
 }
 
 /// What a sign-up created.
@@ -91,8 +71,8 @@ fn open_invite(
 ) -> Result<Option<invites::Invite>> {
     let invite = match (mode, code.map(str::trim).filter(|c| !c.is_empty())) {
         (SignupMode::Off, _) => return Err(Error::forbidden("sign-up is closed")),
-        (_, Some(code)) => Some(
-            invites::open_by_hash(c, &hash_code(code), now)?
+        (_, Some(given)) => Some(
+            invites::open_by_hash(c, &code::hash(given), now)?
                 .ok_or_else(|| Error::forbidden("that invite code is not valid or has expired"))?,
         ),
         (SignupMode::Invite, None) => {

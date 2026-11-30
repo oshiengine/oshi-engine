@@ -13,7 +13,7 @@ pub use handle::{
     EmbeddingHandle, ModelHandle, StreamFilter, TranscriptionHandle, audio_file_name,
     strip_thinking,
 };
-pub use json::extract_json;
+pub use json::{extract_json, extract_json_object, lenient_number};
 pub use openai::{OpenAiCompatible, is_context_overflow};
 pub use profile::{ModelProfile, ProfileSet};
 pub use provider::{ChatProvider, ChatStream, EmbeddingProvider, TranscriptionProvider};

@@ -65,7 +65,17 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
     let client = ModuleClient::from_env().context("this program is started by `oshi serve`")?;
-    let settings: Settings = wait_for_settings(&client).await;
+    let settings: Settings = client
+        .wait_for_settings(|s: &Settings| {
+            let ready = !s.bot_token.trim().is_empty();
+            if !ready {
+                tracing::warn!(
+                    "bot_token is empty; set it with `oshi module config telegram bot_token <token>`"
+                );
+            }
+            ready
+        })
+        .await;
     let bot = Bot::new(&settings.bot_token)?;
     let me = bot
         .get_me()
@@ -114,21 +124,6 @@ async fn main() -> anyhow::Result<()> {
     poll(&client, &state, &settings.allowed_chats).await;
     events.abort();
     Ok(())
-}
-
-async fn wait_for_settings(client: &ModuleClient) -> Settings {
-    let mut delay = Duration::from_secs(2);
-    loop {
-        match client.settings::<Settings>().await {
-            Ok(s) if !s.bot_token.trim().is_empty() => return s,
-            Ok(_) => tracing::warn!(
-                "bot_token is empty; set it with `oshi module config telegram bot_token <token>`"
-            ),
-            Err(e) => tracing::warn!(error = %e, "waiting for settings"),
-        }
-        tokio::time::sleep(delay).await;
-        delay = (delay * 2).min(Duration::from_secs(60));
-    }
 }
 
 /// Static and animated stickers from the configured sets, by emoji.

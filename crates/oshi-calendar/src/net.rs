@@ -4,10 +4,11 @@
 //! connect somewhere private. Sources added by an admin may opt out.
 
 use std::fmt;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
+use oshi_core::net::{is_local_name, is_public};
 use reqwest::Method;
 use url::{Host, Url};
 
@@ -224,23 +225,6 @@ async fn read_capped(mut resp: reqwest::Response) -> Result<String, FetchError> 
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
-/// Single-label names (Docker services, `router`) and local suffixes.
-pub fn is_local_name(host: &str) -> bool {
-    let h = host.trim_end_matches('.').to_ascii_lowercase();
-    !h.contains('.')
-        || [
-            "localhost",
-            "local",
-            "internal",
-            "lan",
-            "localdomain",
-            "home.arpa",
-        ]
-        .iter()
-        .any(|s| h == *s || h.ends_with(&format!(".{s}")))
-        || h == "metadata.google.internal"
-}
-
 /// Resolves only to public addresses.
 struct PublicResolver;
 
@@ -264,53 +248,4 @@ impl reqwest::dns::Resolve for PublicResolver {
             Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
         })
     }
-}
-
-/// Globally routable unicast addresses only.
-pub fn is_public(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => is_public_v4(v4),
-        IpAddr::V6(v6) => is_public_v6(v6),
-    }
-}
-
-fn is_public_v4(ip: Ipv4Addr) -> bool {
-    let [a, b, c, _] = ip.octets();
-    !(a == 0
-        || a == 10
-        || (a == 100 && (64..128).contains(&b))
-        || a == 127
-        || (a == 169 && b == 254)
-        || (a == 172 && (16..32).contains(&b))
-        || (a == 192 && b == 0 && (c == 0 || c == 2))
-        || (a == 192 && b == 88 && c == 99)
-        || (a == 192 && b == 168)
-        || (a == 198 && (b == 18 || b == 19))
-        || (a == 198 && b == 51 && c == 100)
-        || (a == 203 && b == 0 && c == 113)
-        || a >= 224)
-}
-
-fn is_public_v6(ip: Ipv6Addr) -> bool {
-    let s = ip.segments();
-    if let Some(v4) = ip.to_ipv4_mapped() {
-        return is_public_v4(v4);
-    }
-    let embedded =
-        |hi: u16, lo: u16| Ipv4Addr::new((hi >> 8) as u8, hi as u8, (lo >> 8) as u8, lo as u8);
-    if s[..6] == [0; 6] {
-        return !(s[6] == 0 && s[7] <= 1) && is_public_v4(embedded(s[6], s[7]));
-    }
-    if s[0] == 0x64 && s[1] == 0xff9b && s[2..6] == [0; 4] {
-        return is_public_v4(embedded(s[6], s[7]));
-    }
-    if s[0] == 0x2002 {
-        return is_public_v4(embedded(s[1], s[2]));
-    }
-    if s[0] & 0xe000 != 0x2000 {
-        return false;
-    }
-    !((s[0] == 0x2001 && s[1] < 0x0200)
-        || (s[0] == 0x2001 && s[1] == 0x0db8)
-        || (s[0] & 0xfff0) == 0x3ff0)
 }

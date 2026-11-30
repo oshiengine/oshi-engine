@@ -1,12 +1,12 @@
 // Updates: core version, the release on offer, the two update switches,
 // which modules can follow, and the backups.
 
-import { ApiError, api } from "../api";
+import { ApiError, api } from "@shared/api";
+import { copyText, expand, fill, h } from "@shared/dom";
+import { fmtBytes, fmtDate, fmtDateTime, t } from "@shared/i18n";
 import { act, badge, btn, card, empty, errorLine } from "../components/controls";
 import { type SettingsCtx, field, loadSettings } from "../components/schemaForm";
 import { ago } from "../components/time";
-import { copyText, expand, fill, h } from "../dom";
-import { fmtBytes, fmtDate, fmtDateTime, t } from "../i18n";
 import { icon } from "../icons";
 import { can } from "../session";
 import { type ViewCtx, type ViewResult, panelTabs, viewHead } from "../view";

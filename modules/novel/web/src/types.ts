@@ -1,4 +1,7 @@
-// Shapes of the engine answers this part reads (docs/novel.md).
+// Shapes of the engine answers only this part reads (docs/novel.md). The
+// ones the other parts read too are in web-shared/src/types.ts.
+
+import type { StoredMessage } from "@shared/types";
 
 export type SceneKind = "home" | "her_home" | "cafe" | "park" | "street" | "work" | "school" | "shop" | "other";
 
@@ -48,28 +51,6 @@ export interface NovelView {
   scenes: PickerScene[];
 }
 
-export interface Me {
-  key_id: string;
-  name: string;
-  level: string;
-  user_id: string | null;
-  expires_at: string | null;
-  session: boolean;
-  login: { id: string; username: string } | null;
-  user: { id: string; display_name: string; role: string } | null;
-}
-
-export interface UiPart {
-  id: string;
-  module: string;
-  route: string;
-  url: string;
-}
-
-export interface UiInfo {
-  parts: UiPart[];
-}
-
 export interface MotionGroup {
   group: string;
   count: number;
@@ -97,20 +78,6 @@ export interface ActiveModel {
   core: { installed: boolean; url: string };
 }
 
-export interface StoredMessage {
-  id: string;
-  role: "user" | "assistant" | "system";
-  content: string;
-  created_at: string;
-}
-
-export interface Receipt {
-  status: "accepted" | "duplicate" | "ignored" | "pending";
-  chat_id?: string;
-  message_id?: string;
-  notice?: string;
-}
-
 export interface Animation {
   chat_id: string;
   motion?: string | null;
@@ -118,3 +85,6 @@ export interface Animation {
   start_at: string;
   duration_ms?: number | null;
 }
+
+/** A line in the backlog: a stored message, or one just said here. */
+export type Line = Pick<StoredMessage, "id" | "role" | "content" | "created_at">;

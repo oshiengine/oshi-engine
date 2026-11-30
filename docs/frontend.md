@@ -34,6 +34,22 @@ The novel part keeps its source in `modules/novel/web/`; its `npm run build` wri
 
 Everything the UI does goes through the public API, so anything in the UI can also be done with the CLI. `frontend/` is Vite + TypeScript with no framework.
 
+## Shared code
+
+Code that more than one part uses lives once in `web-shared/src/`, and each part imports it as `@shared/<file>`:
+
+| File | Holds |
+|---|---|
+| `dom.ts`, `i18n.ts` | the `h()` builder and DOM helpers; Fluent strings and date and number formats |
+| `api.ts`, `media.ts` | the API client and token, error texts; media files as blob URLs |
+| `events.ts`, `clock.ts` | the event stream with backoff and pings; the engine clock estimate |
+| `theme.ts`, `popup.ts`, `parts.ts` | themes and the swatch picker; one open popover or sheet; links to the other parts |
+| `icons.ts`, `face.ts` | the SVG icon builder (each part keeps its own icon paths); the mood face |
+| `types.ts` | API shapes read by more than one part |
+| `tokens.css`, `base.css`, `controls.css` | tokens and the three themes; base rules; buttons, swatches, errors and emotion colours (settings and novel) |
+
+The alias comes from `paths` in each part's `tsconfig.json`. Every `vite.config.ts` starts from `uiConfig()` in `web-shared/vite.ts`, which turns on `resolve.tsconfigPaths` and lets `npm run dev` serve the folder (`server.fs.allow`). The shared CSS is imported before the part's own `style.css`, so a part can override it. Shared files import no npm package, since each part has its own `node_modules`. What only one part uses stays in that part.
+
 ## Screen ratios
 
 Every view is designed for two ratios first: 16:9 (desktop and TV) and 1:2 (phone in portrait). Neither is a squeezed version of the other. Other sizes fall between the two layouts; switch on aspect ratio (`@media (min-aspect-ratio: 1/1)`), not on width alone.
@@ -75,7 +91,7 @@ For each screen, the design answers four questions without words: what can I do 
 
 ## Settings part
 
-`frontend/src/` holds the shell (`main.ts`), the API client (`api.ts`, including the event stream and media blobs), small helpers (`dom.ts`, `i18n.ts`, `theme.ts`, `icons.ts`) and:
+`frontend/src/` holds the shell (`main.ts`), the event listeners per type (`events.ts`), the session (`session.ts`), its icons (`icons.ts`) and:
 
 - `components/`: toggle, segmented control and tri-state feature switch, buttons with busy and done states, inline confirm, badges and chips, countdown and relative time, undoable delete, meters and the mood face, the day timeline and agenda, a text editor with saved state, the password field with its strength meter, popovers, and the forms built from a schema (`schemaForm.ts` for engine settings, `moduleForm.ts` for module settings).
 - `views/`: one file per view.
@@ -103,7 +119,7 @@ Invites (Access) are made for a new person or for someone she already knows (a u
 
 ## Chat part
 
-`modules/webchat/web/` is Vite + TypeScript with no framework and no runtime dependency. Like the novel part it copies its small helpers. A messaging app with one contact: her.
+`modules/webchat/web/` is Vite + TypeScript with no framework and no runtime dependency, on top of `web-shared/`. A messaging app with one contact: her.
 
 | File | Does |
 |---|---|
@@ -114,7 +130,7 @@ Invites (Access) are made for a new person or for someone she already knows (a u
 | `composer.ts` | text, staged photo, sticker panel, hold-to-record voice, notices |
 | `her.ts` | monogram avatar, presence line, her local time |
 | `account.ts`, `sheet.ts` | the account menu as a popover (16:9) or bottom sheet (1:2) |
-| `ext.ts`, `theme.ts`, `media.ts` | extensions, themes, media blobs and the lightbox |
+| `ext.ts`, `theme.ts`, `media.ts` | extensions, extension themes, the lightbox |
 | `calendar.ts` | calendars in the account menu: connected sources, adding one, what she knows, the link to her schedule |
 
 What it reads and sends:
@@ -157,7 +173,7 @@ Timestamps appear next to a bubble on hover, or on tap on touch screens. Day sep
 
 ## Novel part
 
-`modules/novel/web/` is Vite + TypeScript with no framework, like `frontend/`. It copies the few helpers it needs instead of importing from `frontend/`, so either build works alone in CI. Its only runtime dependencies are `pixi.js` 8, `@pixi/sound` (a peer of the Live2D library) and `untitled-pixi-live2d-engine`, all in a chunk that loads only when her model is shown. The files, the Live2D loading and what each screen shows are in `novel.md` (The novel UI part).
+`modules/novel/web/` is Vite + TypeScript with no framework, like `frontend/`, on top of `web-shared/`. Its only runtime dependencies are `pixi.js` 8, `@pixi/sound` (a peer of the Live2D library) and `untitled-pixi-live2d-engine`, all in a chunk that loads only when her model is shown. The files, the Live2D loading and what each screen shows are in `novel.md` (The novel UI part).
 
 | Situation | What the user sees |
 |---|---|

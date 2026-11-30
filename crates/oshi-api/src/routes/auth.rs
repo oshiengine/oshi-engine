@@ -19,12 +19,9 @@ use oshi_store::{LoginRecord, keys, logins, users};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::to_json;
 use crate::auth::ClientIp;
 use crate::{ApiError, ApiResult, ApiState, Auth};
-
-fn to_json<T: serde::Serialize>(v: T) -> ApiResult<Json<Value>> {
-    Ok(Json(serde_json::to_value(v).map_err(Error::from)?))
-}
 
 pub(crate) fn session_json(k: &IssuedKey, l: &LoginRecord) -> Json<Value> {
     Json(json!({

@@ -1,9 +1,9 @@
 use chrono::{DateTime, Duration, Utc};
 use oshi_core::text::{truncate_chars, words};
 use oshi_core::{Error, Result};
+use oshi_llm::{extract_json, lenient_number};
 use serde_json::Value;
 
-use crate::json;
 use crate::stance::{ExtractedStatement, Stance, StatementKind};
 
 /// Trims, collapses whitespace, drops trailing punctuation and surrounding
@@ -315,7 +315,7 @@ pub fn rating_instructions() -> &'static str {
 /// without a statement or a score are skipped; scores are rounded and
 /// clamped to `0..=10`. Fails only when the text holds no JSON at all.
 pub fn parse_extraction(text: &str) -> Result<Vec<ExtractedStatement>> {
-    let value = json::extract(text, true)
+    let value = extract_json(text)
         .ok_or_else(|| Error::invalid("stance extraction: no JSON in model output"))?;
     let items: Vec<Value> = match value {
         Value::Array(items) => items,
@@ -346,7 +346,7 @@ fn read_item(v: &Value) -> Option<ExtractedStatement> {
     }
     let score = ["score", "agreement", "rating"]
         .iter()
-        .find_map(|k| obj.get(*k).and_then(json::number))?;
+        .find_map(|k| obj.get(*k).and_then(lenient_number))?;
     let score = score.round().clamp(0.0, 10.0) as u8;
     let kind = match obj
         .get("kind")

@@ -1,12 +1,12 @@
 // Overview: how she is, where she is online, what she is about to do.
 
-import { api } from "../api";
+import { api } from "@shared/api";
+import { fill, flash, h } from "@shared/dom";
+import { fmtTime, t } from "@shared/i18n";
 import { badge, card, chip, dot, empty } from "../components/controls";
 import { bar, dominantEmotion, emotionBars, moodFace } from "../components/meters";
-import { type Plan, agenda, blockAt, timeline } from "../components/timeline";
 import { ago, countdown, now, setServerNow } from "../components/time";
-import { fill, flash, h } from "../dom";
-import { fmtTime, t } from "../i18n";
+import { type Plan, agenda, blockAt, timeline } from "../components/timeline";
 import { icon } from "../icons";
 import { can, levelAtLeast } from "../session";
 import { type ViewCtx, viewHead } from "../view";

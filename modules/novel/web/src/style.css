@@ -1,80 +1,13 @@
-/* Tokens: the same three themes as the settings part. Themes colour the
-   chrome (dialogue box, panels, menus); the scene keeps its own colours.
-   Motion is short and shows what changed; prefers-reduced-motion turns it
-   off. */
+/* The novel part's own tokens, on top of web-shared/src/tokens.css. Themes
+   colour the chrome (dialogue box, panels, menus); the scene keeps its own
+   colours. */
 :root {
-  --r-s: 6px;
-  --r-m: 10px;
-  --r-l: 16px;
-  --speed: 180ms;
-  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --panel-w: min(420px, 32vw);
-}
-
-[data-theme="dark"] {
-  --bg: #15161a;
-  --panel: #1d1f25;
-  --raised: #272a32;
-  --line: #33363f;
-  --text: #e8e9ed;
-  --muted: #9a9eab;
-  --accent: #ff7aa8;
-  --on-accent: #1a0a10;
-  --ok: #5bd69a;
-  --warn: #f5c04e;
-  --bad: #ff6b6b;
-  --info: #6fb3ff;
-  --shadow: 0 10px 30px rgb(0 0 0 / 0.45);
-  color-scheme: dark;
-}
-
-[data-theme="oled"] {
-  --bg: #000;
-  --panel: #000;
-  --raised: #111214;
-  --line: #24262b;
-  --text: #f2f2f4;
-  --muted: #8d909a;
-  --accent: #ff7aa8;
-  --on-accent: #000;
-  --ok: #4fd18f;
-  --warn: #f0b93f;
-  --bad: #ff5f5f;
-  --info: #64abff;
-  --shadow: 0 0 0 1px #2a2c31;
-  color-scheme: dark;
-}
-
-[data-theme="light"] {
-  --bg: #f2f2f5;
-  --panel: #fff;
-  --raised: #ececf0;
-  --line: #dcdce2;
-  --text: #17181c;
-  --muted: #5f6370;
-  --accent: #d6336c;
-  --on-accent: #fff;
-  --ok: #1f9d61;
-  --warn: #b7791f;
-  --bad: #d63030;
-  --info: #2f6fd0;
-  --shadow: 0 10px 30px rgb(20 20 40 / 0.16);
-  color-scheme: light;
 }
 
 :root,
 [data-theme] {
-  --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
-  --warn-soft: color-mix(in srgb, var(--warn) 18%, transparent);
-  --bad-soft: color-mix(in srgb, var(--bad) 15%, transparent);
   --glass: color-mix(in srgb, var(--panel) 74%, transparent);
-  --glass-line: color-mix(in srgb, var(--line) 80%, transparent);
-}
-
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
 }
 
 html,
@@ -88,57 +21,16 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
-a {
-  color: inherit;
-  text-decoration: none;
-}
-
 button {
   font: inherit;
   color: inherit;
-}
-
-[hidden] {
-  display: none !important;
-}
-
-.icon {
-  width: 18px;
-  height: 18px;
-  flex: none;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 
 .grow {
   flex: 1;
 }
 
-.muted {
-  color: var(--muted);
-}
-
 /* ---- motion that explains a change ---- */
-@keyframes shake {
-  0%,
-  100% {
-    transform: none;
-  }
-  25% {
-    transform: translateX(-4px);
-  }
-  75% {
-    transform: translateX(4px);
-  }
-}
 @keyframes pop {
   0% {
     transform: scale(0.92);
@@ -155,9 +47,6 @@ button {
     opacity: 0;
     transform: translateY(6px);
   }
-}
-.shake {
-  animation: shake 200ms ease;
 }
 .pop {
   animation: pop 220ms ease-out;
@@ -499,9 +388,6 @@ header.top > * {
   background: var(--muted);
   box-shadow: 0 0 0 2px var(--panel);
   transition: background-color var(--speed);
-}
-.live[data-on="true"] {
-  background: var(--ok);
 }
 .l2d-hint {
   display: flex;
@@ -995,9 +881,11 @@ form.say input::placeholder {
 .part-link .ext,
 .btn .ext {
   margin-left: auto;
+  color: var(--muted);
+}
+.part-link .ext {
   width: 14px;
   height: 14px;
-  color: var(--muted);
 }
 .theme-pick {
   display: grid;
@@ -1012,32 +900,8 @@ form.say input::placeholder {
   cursor: pointer;
   transition: border-color var(--speed);
 }
-.theme-pick button[aria-checked="true"] {
-  border-color: var(--accent);
-}
 .swatch {
-  display: grid;
-  grid-template-columns: 1fr 2fr;
-  grid-template-rows: 1fr 1fr;
-  gap: 3px;
   height: 30px;
-  padding: 4px;
-  border-radius: var(--r-s);
-  background: var(--bg);
-  border: 1px solid var(--line);
-}
-.swatch i:nth-child(1) {
-  grid-row: 1 / 3;
-  background: var(--panel);
-  border-radius: 3px;
-}
-.swatch i:nth-child(2) {
-  background: var(--accent);
-  border-radius: 3px;
-}
-.swatch i:nth-child(3) {
-  background: var(--raised);
-  border-radius: 3px;
 }
 .l2d-pop {
   display: grid;
@@ -1075,50 +939,6 @@ form.say input::placeholder {
     background-color var(--speed),
     opacity var(--speed),
     transform 80ms;
-}
-.btn:active {
-  transform: scale(0.97);
-}
-.btn .icon {
-  width: 16px;
-  height: 16px;
-}
-.btn.primary {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-.btn.ghost {
-  background: var(--raised);
-  color: var(--text);
-}
-.btn.quiet {
-  background: transparent;
-  color: var(--muted);
-}
-.btn.quiet:hover {
-  background: var(--raised);
-  color: var(--text);
-}
-.btn.danger {
-  background: var(--bad-soft);
-  color: var(--bad);
-}
-.btn:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-.btn[data-state="busy"] {
-  opacity: 0.7;
-  cursor: progress;
-}
-.btn[data-state="done"] {
-  background: var(--ok);
-  color: #06140c;
-}
-.btn.wide {
-  width: 100%;
-  padding: 11px 14px;
-  font-size: 15px;
 }
 label.in {
   display: flex;
@@ -1159,17 +979,6 @@ label.in input {
   color: var(--bad);
   font-size: 13px;
   animation: rise 160ms ease-out;
-}
-.err.wait {
-  background: var(--warn-soft);
-  color: var(--warn);
-}
-.err .icon {
-  width: 16px;
-  height: 16px;
-}
-.errs:empty {
-  display: none;
 }
 
 /* ---- sign-in ---- */
@@ -1220,61 +1029,6 @@ label.in input {
   width: 22px;
   height: 22px;
   color: var(--accent);
-}
-
-/* ---- mood face ---- */
-.mood-face .mf-skin {
-  fill: color-mix(in srgb, var(--c, var(--accent)) 28%, var(--raised));
-  stroke: var(--c, var(--accent));
-  stroke-width: 2.5;
-}
-.mood-face .mf-ink {
-  fill: var(--text);
-}
-.mood-face .mf-line {
-  stroke: var(--text);
-  stroke-width: 2.8;
-  fill: none;
-  stroke-linecap: round;
-}
-.emo-joy {
-  --c: #f5c04e;
-}
-.emo-excitement {
-  --c: #ff8a3d;
-}
-.emo-affection {
-  --c: #ff7aa8;
-}
-.emo-trust {
-  --c: #3fc6b4;
-}
-.emo-surprise {
-  --c: #c792ea;
-}
-.emo-boredom {
-  --c: #9aa0ad;
-}
-.emo-loneliness {
-  --c: #7d8ce0;
-}
-.emo-sadness {
-  --c: #5b9cf0;
-}
-.emo-fear {
-  --c: #a77bf2;
-}
-.emo-stress {
-  --c: #f0794e;
-}
-.emo-anger {
-  --c: #ef5350;
-}
-.emo-disgust {
-  --c: #8bbf3f;
-}
-.emo-none {
-  --c: var(--ok);
 }
 
 /* ---- 16:9 and wider ---- */
@@ -1331,15 +1085,5 @@ label.in input {
   }
   .grab {
     display: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 1ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 1ms !important;
   }
 }

@@ -12,6 +12,7 @@ use std::sync::Mutex;
 
 use chrono::{DateTime, Duration, Utc};
 use oshi_core::feature;
+use oshi_core::hash::sha256_hex;
 use oshi_core::ids::{ChatId, MediaId, MessageId, UserId};
 use oshi_core::message::{Attachment, AttachmentKind};
 use oshi_core::module::capability;
@@ -22,7 +23,6 @@ use oshi_core::{Error, Result};
 use oshi_store::media::{self, AlbumEntry, MediaOwner, MediaRecord};
 use oshi_store::users;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use crate::Engine;
 use crate::inbound::Sender;
@@ -161,10 +161,6 @@ pub fn sniff_mime(bytes: &[u8], declared: Option<&str>) -> String {
         "application/octet-stream"
     };
     found.to_string()
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    hex::encode(Sha256::digest(bytes))
 }
 
 /// A file name safe to keep: no path, printable, at most 120 characters.

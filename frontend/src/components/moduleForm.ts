@@ -2,9 +2,9 @@
 // Saves one key at a time with PUT /v1/modules/{id}/settings; secrets
 // come back as •••• and keep their value unless a new one is typed.
 
-import { api } from "../api";
-import { h } from "../dom";
-import { t } from "../i18n";
+import { api } from "@shared/api";
+import { h } from "@shared/dom";
+import { t } from "@shared/i18n";
 import { icon } from "../icons";
 import { type Doc, type FieldSpec, type SaveResult, field } from "./schemaForm";
 

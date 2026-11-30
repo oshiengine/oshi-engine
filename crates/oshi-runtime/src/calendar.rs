@@ -9,6 +9,7 @@ use chrono::{DateTime, Duration, Utc};
 use chrono_tz::Tz;
 use oshi_calendar::{Account, FeedEvent, Fetcher, parse_url};
 use oshi_core::config::HerFeed;
+use oshi_core::hash::sha256_hex;
 use oshi_core::ids::UserId;
 use oshi_core::user::User;
 use oshi_core::{Error, Result, feature};
@@ -16,7 +17,6 @@ use oshi_store::calendar::{
     self as store, CalendarEvent, CalendarSource, Feed, FollowUp, SubCalendar,
 };
 use oshi_store::users;
-use sha2::{Digest, Sha256};
 
 use crate::Engine;
 
@@ -82,12 +82,6 @@ pub struct SourcePatch {
     pub password: Option<String>,
     /// CalDAV: which of the found calendars to read, by URL.
     pub calendars: Option<Vec<String>>,
-}
-
-fn random_id(bytes: usize) -> Result<String> {
-    let mut b = vec![0u8; bytes];
-    getrandom::fill(&mut b).map_err(|e| Error::internal(format!("os random source: {e}")))?;
-    Ok(hex::encode(b))
 }
 
 fn fetch_error(e: oshi_calendar::FetchError) -> Error {
@@ -161,7 +155,7 @@ impl Engine {
                 _ => url.host_str().unwrap_or("calendar").to_string(),
             });
         let src = CalendarSource {
-            id: random_id(8)?,
+            id: oshi_auth::random_hex(8)?,
             user_id: user,
             kind: kind.into(),
             name,
@@ -481,9 +475,9 @@ impl Engine {
     /// Creates a link to her schedule for `user`. The token is in the URL
     /// and shown once.
     pub async fn create_feed(&self, user: UserId) -> Result<(Feed, String)> {
-        let token = random_id(24)?;
+        let token = oshi_auth::random_hex(24)?;
         let f = Feed {
-            id: random_id(8)?,
+            id: oshi_auth::random_hex(8)?,
             hash: feed_hash(&token),
             user_id: user,
             created_at: self.now(),
@@ -599,7 +593,7 @@ fn capitalize(s: &str) -> String {
 }
 
 fn feed_hash(token: &str) -> String {
-    hex::encode(Sha256::digest(token.trim().as_bytes()))
+    sha256_hex(token.trim().as_bytes())
 }
 
 /// `Tomorrow 18:00-20:00: Dinner with Sara (at Via Roma 1)`, in the

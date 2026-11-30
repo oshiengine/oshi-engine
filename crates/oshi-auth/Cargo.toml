@@ -10,7 +10,6 @@ repository.workspace = true
 [dependencies]
 oshi-core.workspace = true
 oshi-store.workspace = true
-sha2.workspace = true
 argon2.workspace = true
 hex.workspace = true
 getrandom.workspace = true

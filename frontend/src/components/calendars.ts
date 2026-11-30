@@ -2,14 +2,14 @@
 // read now, remove with undo, and adding one for them. Admins may add a
 // calendar on a private address (a home server); people cannot.
 
-import { api } from "../api";
+import { api } from "@shared/api";
+import { fill, flash, h, input } from "@shared/dom";
+import { t } from "@shared/i18n";
+import { icon } from "../icons";
+import { can } from "../session";
 import { btn, card, empty, errorLine, segmented, toggle } from "./controls";
 import { ago } from "./time";
 import { undoable } from "./undo";
-import { fill, flash, h, input } from "../dom";
-import { t } from "../i18n";
-import { icon } from "../icons";
-import { can } from "../session";
 
 type Json = any;
 

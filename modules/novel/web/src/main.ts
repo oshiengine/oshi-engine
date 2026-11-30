@@ -1,29 +1,27 @@
+import "@shared/tokens.css";
+import "@shared/base.css";
+import "@shared/controls.css";
 import "./style.css";
-import { ApiError, api, errorText, setToken, setUnauthorizedHandler, token } from "./api";
-import { seed, serverNow } from "./clock";
-import { fill, flash, h, wide } from "./dom";
+import { ApiError, api, errorText, setToken, setUnauthorizedHandler, token } from "@shared/api";
+import { seed, serverNow } from "@shared/clock";
+import { fill, flash, h, wide } from "@shared/dom";
+import { Stream } from "@shared/events";
+import { loadLocale, t } from "@shared/i18n";
+import { closePopup } from "@shared/popup";
+import { applyTheme, storedTheme } from "@shared/theme";
+import type { EngineEvent, Me, Outbound, Receipt, UiInfo } from "@shared/types";
 import { Dock } from "./dock";
-import { type EngineEvent, Stream } from "./events";
-import { loadLocale, t } from "./i18n";
 import { icon, kindIcon } from "./icons";
 import { Live2D } from "./live2d";
 import { blocked, signIn } from "./login";
-import { closePop, live2dHint, menuButton } from "./menu";
+import { live2dHint, menuButton } from "./menu";
 import { Backlog, Panel, type PanelKind, mapView } from "./panels";
 import { Stage } from "./stage";
-import { applyTheme, storedTheme } from "./theme";
-import type { Animation, Me, NovelView, Receipt, StoredMessage, UiInfo } from "./types";
+import type { Animation, Line, NovelView } from "./types";
 
 const app = document.getElementById("app")!;
 let ui: UiInfo | null = null;
 let session: Session | null = null;
-
-interface Outbound {
-  id: string;
-  chat_id: string;
-  text: string;
-  typing_ms: number;
-}
 
 /** One signed-in visit: the scene, her, the dialogue and the event stream. */
 class Session {
@@ -250,7 +248,7 @@ class Session {
     } catch {
       return;
     }
-    const last: StoredMessage | undefined = this.backlog.last();
+    const last: Line | undefined = this.backlog.last();
     if (!last) return;
     const at = Date.parse(last.created_at);
     if (this.lineShown && at <= this.shownAt) return;
@@ -265,7 +263,7 @@ class Session {
     clearTimeout(this.moodTimer);
     removeEventListener("resize", this.onResize);
     removeEventListener("keydown", this.onKey);
-    closePop();
+    closePopup();
   }
 }
 

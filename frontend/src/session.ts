@@ -1,34 +1,7 @@
 // Who is signed in and what the key may do.
 
-import { api } from "./api";
-
-export interface Me {
-  key_id: string;
-  name: string;
-  level: string;
-  scopes: string[];
-  user_id: string | null;
-  expires_at: string | null;
-  session: boolean;
-  login: { id: string; username: string } | null;
-  user: { id: string; display_name: string; role: string } | null;
-}
-
-export interface UiPart {
-  id: string;
-  module: string;
-  route: string;
-  url: string;
-  standalone: boolean;
-  own_domain: boolean;
-}
-
-export interface UiInfo {
-  version: string;
-  serve_ui: boolean;
-  public_url: string | null;
-  parts: UiPart[];
-}
+import { api } from "@shared/api";
+import type { Me, UiInfo } from "@shared/types";
 
 export let me: Me | null = null;
 export let ui: UiInfo | null = null;

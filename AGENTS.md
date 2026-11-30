@@ -33,6 +33,7 @@ assets/prompts     engine prompt templates and model profiles (embedded at build
 locales/en         Fluent files for CLI, engine and UI strings
 modules/settings   settings UI module (manifest; `npm run build` in frontend/ fills ui/)
 frontend/          settings UI source (Vite + TypeScript)
+web-shared/        helpers, API types and CSS that every web UI imports as @shared/...
 docs/              documentation for agents and contributors
 ```
 
@@ -84,6 +85,6 @@ cargo run -p oshi-cli -- serve --home /tmp/oshi
 | Updates and backups | `docs/updates.md` |
 | Docker, Dokploy, env file, UI domains | `docs/deployment.md`, `docker/`, `docker-compose*.yml`, `dokploy/` |
 | Config keys | `docs/configuration.md`, `crates/oshi-core/src/config.rs` |
-| UI conventions | `docs/frontend.md` |
+| UI conventions, shared web code | `docs/frontend.md`, `web-shared/` |
 
 Planned work is in `ROADMAP.md`. Public documentation goes to the GitHub wiki, not to `docs/`.

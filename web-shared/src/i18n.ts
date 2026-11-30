@@ -1,6 +1,6 @@
-// Loads Fluent strings from the engine. The UI only uses plain messages
-// with `{ $name }` placeables, so a small parser is enough. Indented
-// lines continue the message above them.
+// Loads Fluent strings from the engine (`GET /v1/i18n/{locale}`). The UIs
+// only use plain messages with `{ $name }` placeables, so a small parser is
+// enough. Indented lines continue the message above them.
 
 let strings: Record<string, string> = {};
 let lang = "en";
@@ -57,6 +57,15 @@ export function fmtHour(iso: string | number | Date, tz?: string): string {
   return new Date(iso).toLocaleTimeString(lang, { hour: "numeric", timeZone: tz });
 }
 
+/** Short weekday and date: "Mon 3 Nov". */
+export function fmtDay(iso: string | number | Date): string {
+  return new Date(iso).toLocaleDateString(lang, { weekday: "short", day: "numeric", month: "short" });
+}
+
+export function fmtShortDate(iso: string | number | Date): string {
+  return new Date(iso).toLocaleDateString(lang, { day: "numeric", month: "short" });
+}
+
 export function fmtDate(iso: string | number | Date, tz?: string): string {
   return new Date(iso).toLocaleDateString(lang, { day: "numeric", month: "short", year: "numeric", timeZone: tz });
 }
@@ -69,6 +78,15 @@ export function fmtDateTime(iso: string | number | Date, tz?: string): string {
     minute: "2-digit",
     timeZone: tz,
   });
+}
+
+function dayKey(d: Date): string {
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+/** Whether two times fall on the same local day. */
+export function sameDay(a: number, b: number): boolean {
+  return dayKey(new Date(a)) === dayKey(new Date(b));
 }
 
 const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [

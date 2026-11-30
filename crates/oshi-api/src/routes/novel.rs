@@ -11,11 +11,8 @@ use oshi_runtime::novel::SceneInput;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::to_json;
 use crate::{ApiError, ApiResult, ApiState, Auth};
-
-fn to_json<T: serde::Serialize>(v: T) -> ApiResult<Json<Value>> {
-    Ok(Json(serde_json::to_value(v).map_err(Error::from)?))
-}
 
 /// The user a novel request is about: the key's own user, or `?user=`
 /// for admins.

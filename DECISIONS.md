@@ -120,7 +120,7 @@ Choices made while working through the roadmap without the owner at hand. Each e
 
 ## Novel UI part (0.4)
 
-- The novel part copies the few helpers it shares with `frontend/` instead of importing them through a Vite alias, so each UI builds on its own.
+- The three UI parts import their common helpers, API types and CSS from `web-shared/` through an `@shared` alias; one copy replaces the hand-kept duplicates.
 - Live2D rendering uses `untitled-pixi-live2d-engine` on PixiJS 8 (both MIT). It bundles the Cubism Web Framework (Live2D Open Software License, redistributable); Cubism Core stays out of the bundle and comes from the engine.
 - `pixi.js/unsafe-eval` keeps Pixi off `new Function`, so the page CSP only needs `wasm-unsafe-eval`. WebGL is required; without it she is shown as a silhouette.
 - All motions and expressions load with the model, because the signed file links expire.

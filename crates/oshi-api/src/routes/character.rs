@@ -10,11 +10,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::people::TextBody;
+use super::to_json;
 use crate::{ApiResult, ApiState, Auth};
-
-fn to_json<T: serde::Serialize>(v: T) -> ApiResult<Json<Value>> {
-    Ok(Json(serde_json::to_value(v).map_err(Error::from)?))
-}
 
 /// People chatting with her (user keys) see her, not how she is made.
 fn is_chat_client(auth: &Auth) -> bool {

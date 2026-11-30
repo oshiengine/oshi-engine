@@ -2,16 +2,18 @@
 // one-time code, a new password, the other parts and signing out. Each
 // action opens in place under its button.
 
-import { ApiError, api } from "./api";
-import { flash, h } from "./dom";
-import { busy, copy, errLine, field, passwordField, showFailure, submitButton } from "./forms";
-import { has, t } from "./i18n";
-import { icon, platformIcon } from "./icons";
-import { monogram } from "./her";
-import { closeMenus } from "./sheet";
-import { themePicker } from "./theme";
+import { ApiError, api } from "@shared/api";
+import { flash, h } from "@shared/dom";
+import { has, t } from "@shared/i18n";
+import { linkableParts } from "@shared/parts";
+import { closePopup } from "@shared/popup";
+import type { Me, UiInfo, UiPart } from "@shared/types";
 import { calendarAllowed, calendarPanel } from "./calendar";
-import type { LinkCode, Me, UiInfo, UiPart } from "./types";
+import { busy, copy, errLine, field, passwordField, showFailure, submitButton } from "./forms";
+import { monogram } from "./her";
+import { icon, platformIcon } from "./icons";
+import { themePicker } from "./theme";
+import type { LinkCode } from "./types";
 
 const PART_ICON: Record<string, string> = { chat: "chat", settings: "settings", novel: "novel" };
 
@@ -23,14 +25,9 @@ export function isStaff(me: Me): boolean {
   return me.level === "admin" || me.level === "owner";
 }
 
-/**
- * Parts to link to. On the chat's own domain only the chat is served, so a
- * path like `/settings/` would just reload it; parts with their own URL work.
- */
+/** Parts to link to; settings only for staff. */
 export function otherParts(ui: UiInfo | null, me: Me | null): UiPart[] {
-  const chat = ui?.parts.find((p) => p.id === "chat");
-  const onOwnDomain = Boolean(chat?.url && /^https?:\/\//.test(chat.url) && new URL(chat.url).host === location.host);
-  return (ui?.parts ?? []).filter((p) => p.id !== "chat" && (p.id !== "settings" || (me && isStaff(me))) && (!onOwnDomain || /^https?:\/\//.test(p.url)));
+  return linkableParts(ui, "chat").filter((p) => p.id !== "settings" || (me && isStaff(me)));
 }
 
 export function settingsUrl(ui: UiInfo | null): string | null {
@@ -150,7 +147,7 @@ export function accountMenu(me: Me, ui: UiInfo | null, onLogout: () => void): HT
   const name = displayName(me);
   const out = h("button.btn.danger.wide", { type: "button" }, icon("logout"), h("span", t("chat-sign-out")));
   out.addEventListener("click", () => {
-    closeMenus();
+    closePopup();
     onLogout();
   });
   const parts = otherParts(ui, me);

@@ -1,13 +1,13 @@
 // Sign-in: a compact card over a blurred default scene. Same login as the
 // settings part; the session key is shared through `oshi.key`.
 
-import { ApiError, api, errorText, setToken } from "./api";
-import { flash, h } from "./dom";
-import { t } from "./i18n";
+import { ApiError, api, errorText, setToken } from "@shared/api";
+import { flash, h } from "@shared/dom";
+import { t } from "@shared/i18n";
+import type { UiInfo } from "@shared/types";
 import { icon } from "./icons";
 import { settingsUrl } from "./menu";
 import { backdrop } from "./stage";
-import type { UiInfo } from "./types";
 
 function blurredScene(): HTMLElement {
   return h("div.scene.blurred", backdrop(null, "her_home", false));

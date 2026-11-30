@@ -1,7 +1,7 @@
 // Her spoken lines. The novel prompt asks for small actions between
 // asterisks (*laughs*); they show as stage directions, italic and dimmed.
 
-import { h } from "./dom";
+import { h } from "@shared/dom";
 
 export interface Seg {
   text: string;

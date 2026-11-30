@@ -8,23 +8,14 @@
 //! headless renderer makes.
 
 use std::fmt;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
+use oshi_core::net::{is_local_name, is_public, normalize_host};
 use url::{Host, Url};
 
 /// Ports a public page may use. Other ports need `allow_private_hosts`.
 pub const ALLOWED_PORTS: [u16; 4] = [80, 443, 8080, 8443];
-
-/// Names that never point at the public internet.
-const LOCAL_SUFFIXES: [&str; 6] = [
-    "localhost",
-    "local",
-    "internal",
-    "home.arpa",
-    "lan",
-    "localdomain",
-];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
@@ -86,15 +77,6 @@ impl Policy {
             None => *a == host,
         })
     }
-}
-
-/// Lowercase, without brackets around IPv6 and without a trailing dot.
-fn normalize_host(h: &str) -> String {
-    h.trim()
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .trim_end_matches('.')
-        .to_ascii_lowercase()
 }
 
 /// Parses what the model gave as a URL. A missing scheme means https.
@@ -165,19 +147,6 @@ fn public_or_refuse(ip: IpAddr) -> Result<IpAddr, Refusal> {
     }
 }
 
-/// Single-label names (`router`, Docker service names) and the reserved
-/// local suffixes.
-pub fn is_local_name(host: &str) -> bool {
-    let host = normalize_host(host);
-    if !host.contains('.') {
-        return true;
-    }
-    LOCAL_SUFFIXES
-        .iter()
-        .any(|s| host == *s || host.ends_with(&format!(".{s}")))
-        || host == "metadata.google.internal"
-}
-
 /// Resolves the URL's host and checks every address. Returns the
 /// addresses to connect to (empty when the host is on the allow list or
 /// is an IP literal).
@@ -204,63 +173,6 @@ pub async fn resolve_public(name: &str, port: u16) -> Result<Vec<SocketAddr>, Re
         return Err(Refusal::Private(format!("{name} ({})", bad.ip())));
     }
     Ok(addrs)
-}
-
-/// True for globally routable unicast addresses only.
-pub fn is_public(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => is_public_v4(v4),
-        IpAddr::V6(v6) => is_public_v6(v6),
-    }
-}
-
-pub fn is_public_v4(ip: Ipv4Addr) -> bool {
-    let [a, b, c, _] = ip.octets();
-    !(a == 0                                   // this network, unspecified
-        || a == 10                             // private
-        || (a == 100 && (64..128).contains(&b)) // CGNAT, 100.100.100.200 metadata
-        || a == 127                            // loopback
-        || (a == 169 && b == 254)              // link-local, 169.254.169.254 metadata
-        || (a == 172 && (16..32).contains(&b)) // private
-        || (a == 192 && b == 0 && c == 0)      // IETF protocol assignments
-        || (a == 192 && b == 0 && c == 2)      // documentation
-        || (a == 192 && b == 88 && c == 99)    // 6to4 relay
-        || (a == 192 && b == 168)              // private
-        || (a == 198 && (b == 18 || b == 19))  // benchmarking
-        || (a == 198 && b == 51 && c == 100)   // documentation
-        || (a == 203 && b == 0 && c == 113)    // documentation
-        || a >= 224) // multicast, reserved, broadcast
-}
-
-pub fn is_public_v6(ip: Ipv6Addr) -> bool {
-    let s = ip.segments();
-    // ::ffff:a.b.c.d and the old ::a.b.c.d carry an IPv4 address.
-    if let Some(v4) = ip.to_ipv4_mapped() {
-        return is_public_v4(v4);
-    }
-    if s[..6] == [0; 6] {
-        // ::, ::1 and IPv4-compatible addresses.
-        let v4 = Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8);
-        return !(s[6] == 0 && s[7] <= 1) && is_public_v4(v4);
-    }
-    // NAT64 64:ff9b::/96 reaches the embedded IPv4 address.
-    if s[0] == 0x64 && s[1] == 0xff9b && s[2..6] == [0; 4] {
-        let v4 = Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8);
-        return is_public_v4(v4);
-    }
-    // 6to4 2002::/16 carries an IPv4 address in the next 32 bits.
-    if s[0] == 0x2002 {
-        let v4 = Ipv4Addr::new((s[1] >> 8) as u8, s[1] as u8, (s[2] >> 8) as u8, s[2] as u8);
-        return is_public_v4(v4);
-    }
-    // Global unicast is 2000::/3; ULA, link-local, site-local, multicast,
-    // local NAT64 and discard all fall outside it.
-    if s[0] & 0xe000 != 0x2000 {
-        return false;
-    }
-    !((s[0] == 0x2001 && s[1] < 0x0200) // IETF assignments incl. Teredo, ORCHID
-        || (s[0] == 0x2001 && s[1] == 0x0db8) // documentation
-        || (s[0] & 0xfff0) == 0x3ff0) // documentation 3fff::/20
 }
 
 /// DNS resolver for the page client: refuses names whose addresses are

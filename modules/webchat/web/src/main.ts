@@ -1,12 +1,15 @@
+import "@shared/tokens.css";
+import "@shared/base.css";
 import "./style.css";
-import { ApiError, api, errorText, setToken, setUnauthorizedHandler, token } from "./api";
+import { ApiError, api, errorText, setToken, setUnauthorizedHandler, token } from "@shared/api";
+import { loadLocale, t } from "@shared/i18n";
+import { forgetMedia } from "@shared/media";
+import type { Me, UiInfo } from "@shared/types";
 import { authScreen, blocked, setupFirst } from "./auth";
 import { ChatView } from "./chat";
 import { loadExtensions } from "./ext";
-import { loadLocale, t } from "./i18n";
-import { forgetMedia } from "./media";
 import { applyTheme, storedTheme } from "./theme";
-import type { Chat, Me, Presence, Session, SignupInfo, UiInfo } from "./types";
+import type { Chat, Presence, Session, SignupInfo } from "./types";
 
 const app = document.getElementById("app")!;
 let ui: UiInfo | null = null;

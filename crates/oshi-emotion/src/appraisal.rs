@@ -3,10 +3,9 @@ use std::collections::BTreeMap;
 use oshi_core::emotion::Emotion;
 use oshi_core::text::words;
 use oshi_core::{Error, Result};
+use oshi_llm::{extract_json_object, lenient_number};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-
-use crate::json;
 
 /// Emotional effect of one exchange, from her point of view.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -59,7 +58,7 @@ pub fn appraisal_instructions() -> &'static str {
 /// the JSON, trailing commas and unknown emotion names (ignored). Values are
 /// clamped. Fails only when the text holds no JSON object.
 pub fn parse_appraisal(text: &str) -> Result<Appraisal> {
-    let value = json::extract(text, false)
+    let value = extract_json_object(text)
         .ok_or_else(|| Error::invalid("appraisal: no JSON object in model output"))?;
     let Value::Object(obj) = value else {
         return Err(Error::invalid("appraisal: expected a JSON object"));
@@ -77,13 +76,13 @@ pub fn parse_appraisal(text: &str) -> Result<Appraisal> {
 
     if let Some(e) = ["energy", "energy_delta"]
         .iter()
-        .find_map(|k| obj.get(*k).and_then(json::number))
+        .find_map(|k| obj.get(*k).and_then(lenient_number))
     {
         out.energy_delta = (e as f32).clamp(-1.0, 1.0);
     }
 
     if let Some(rel) = obj.get("relationship").and_then(Value::as_object) {
-        let get = |k: &str| rel.get(k).and_then(json::number).unwrap_or(0.0) as f32;
+        let get = |k: &str| rel.get(k).and_then(lenient_number).unwrap_or(0.0) as f32;
         out.relationship = RelationshipDelta {
             affection: get("affection").clamp(-1.0, 1.0),
             trust: get("trust").clamp(-1.0, 1.0),
@@ -101,7 +100,7 @@ pub fn parse_appraisal(text: &str) -> Result<Appraisal> {
 
 fn read_deltas(map: &serde_json::Map<String, Value>, out: &mut BTreeMap<Emotion, f32>) {
     for (k, v) in map {
-        if let (Some(e), Some(n)) = (Emotion::parse(k), json::number(v)) {
+        if let (Some(e), Some(n)) = (Emotion::parse(k), lenient_number(v)) {
             out.insert(e, (n as f32).clamp(-1.0, 1.0));
         }
     }

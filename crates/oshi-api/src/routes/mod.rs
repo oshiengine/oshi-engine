@@ -12,11 +12,18 @@ mod signup;
 mod system;
 pub mod updates;
 
-use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::routing::{delete, get, patch, post, put};
+use axum::{Json, Router};
+use oshi_core::Error;
+use serde_json::Value;
 
-use crate::{ApiState, ui};
+use crate::{ApiResult, ApiState, ui};
+
+/// Serializes a handler's answer.
+pub(crate) fn to_json<T: serde::Serialize>(v: T) -> ApiResult<Json<Value>> {
+    Ok(Json(serde_json::to_value(v).map_err(Error::from)?))
+}
 
 pub fn all() -> Router<ApiState> {
     Router::new()
@@ -100,6 +107,7 @@ pub fn all() -> Router<ApiState> {
         )
         .route("/v1/keys", get(people::list_keys).post(people::create_key))
         .route("/v1/keys/{id}", delete(people::revoke_key))
+        .route("/v1/scopes", get(people::scopes))
         // character
         .route(
             "/v1/character/personality",

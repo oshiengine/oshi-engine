@@ -1,4 +1,6 @@
-// Stroke icons on a 24x24 grid, drawn with currentColor.
+// The settings part's icons.
+
+import { svgIcon } from "@shared/icons";
 
 const P: Record<string, string> = {
   overview: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
@@ -112,12 +114,7 @@ const P: Record<string, string> = {
 };
 
 export function icon(name: string, cls = ""): SVGSVGElement {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("aria-hidden", "true");
-  svg.setAttribute("class", `icon ${cls}`.trim());
-  svg.innerHTML = P[name] ?? P.dot;
-  return svg;
+  return svgIcon(P[name] ?? P.dot, cls);
 }
 
 export function hasIcon(name: string): boolean {

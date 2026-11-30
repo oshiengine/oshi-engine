@@ -12,14 +12,9 @@ use serde_json::{Map, Value};
 /// File name of the manifest inside a module directory.
 pub const MANIFEST_FILE: &str = "oshi-module.toml";
 
-/// `^[a-z0-9][a-z0-9-]{0,39}$`
+/// Module ids are slugs: `^[a-z0-9][a-z0-9-]{0,39}$`.
 pub fn valid_id(id: &str) -> bool {
-    let b = id.as_bytes();
-    !b.is_empty()
-        && b.len() <= 40
-        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
-        && b.iter()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+    oshi_core::text::is_slug(id)
 }
 
 /// Errors unless `id` is a valid module id.

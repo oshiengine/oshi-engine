@@ -16,11 +16,6 @@ pub const MAX_UNPACKED_BYTES: u64 = 4 << 30;
 /// Upper bound on the number of entries in one archive.
 pub const MAX_ENTRIES: usize = 200_000;
 
-/// Hex sha256 of a byte slice.
-pub fn sha256_hex(data: &[u8]) -> String {
-    hex::encode(Sha256::digest(data))
-}
-
 /// Hex sha256 of a file, read in chunks.
 pub fn sha256_file(path: &Path) -> Result<String> {
     let mut f = File::open(path).map_err(|e| Error::from(e).context(path.display()))?;

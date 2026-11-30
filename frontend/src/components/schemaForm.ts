@@ -3,9 +3,9 @@
 // the result in place: a check when saved, a lock when .env kept its
 // value, the error and a way back when the engine refused it.
 
-import { api } from "../api";
-import { type Child, flash, h, input } from "../dom";
-import { fmtNumber, has, t } from "../i18n";
+import { api } from "@shared/api";
+import { type Child, flash, h, input } from "@shared/dom";
+import { fmtNumber, has, t } from "@shared/i18n";
 import { icon } from "../icons";
 import { badge, btn, chip, errorLine, segmented, toggle, tristate } from "./controls";
 

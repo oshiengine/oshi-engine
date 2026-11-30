@@ -3,13 +3,10 @@
 
 import { token } from "./api";
 import { addPong } from "./clock";
-
-export interface EngineEvent {
-  type: string;
-  [k: string]: unknown;
-}
+import type { EngineEvent } from "./types";
 
 export interface StreamOpts {
+  /** Ask for every chat's events (owner and admin keys). */
   mine: boolean;
   onEvent: (e: EngineEvent) => void;
   /** After a reconnect or a `lagged` frame: state may be stale. */

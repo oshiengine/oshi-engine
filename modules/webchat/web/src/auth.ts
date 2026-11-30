@@ -3,14 +3,15 @@
 // code filled in. The session key is shared with the other parts
 // through `oshi.key`.
 
-import { ApiError, api, setToken } from "./api";
-import { flash, h, wide } from "./dom";
-import { busy, codeInput, errLine, field, formatCode, passwordField, showFailure, submitButton, textInput } from "./forms";
-import { t } from "./i18n";
-import { icon } from "./icons";
+import { ApiError, api, setToken } from "@shared/api";
+import { flash, h, wide } from "@shared/dom";
+import { t } from "@shared/i18n";
+import type { Me, UiInfo } from "@shared/types";
 import { displayName, settingsUrl } from "./account";
+import { busy, codeInput, errLine, field, formatCode, passwordField, showFailure, submitButton, textInput } from "./forms";
 import { monogram } from "./her";
-import type { Me, Session, SignupInfo, UiInfo } from "./types";
+import { icon } from "./icons";
+import type { Session, SignupInfo } from "./types";
 
 export interface AuthOpts {
   ui: UiInfo | null;

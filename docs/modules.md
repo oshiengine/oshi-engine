@@ -135,7 +135,8 @@ Use `oshi-module-sdk`:
 
 ```rust
 let client = ModuleClient::from_env()?;
-let settings: MySettings = client.settings().await?;
+// Retries until the engine answers and the closure accepts the settings.
+let settings: MySettings = client.wait_for_settings(|s: &MySettings| !s.token.is_empty()).await;
 let hello = ModuleHello { module_id: client.module_id().into(), version: "0.1.0".into(),
     platforms: vec!["myplatform".into()], tools: vec![], features: vec![],
     capabilities: vec!["photos".into()], stickers: vec![],

@@ -9,8 +9,8 @@ use oshi_core::feature;
 use oshi_core::ids::{ChatId, UserId};
 use oshi_core::platform::Platform;
 use oshi_core::rng::stable_hash;
-use oshi_core::user::UserRole;
-use oshi_life::{InitiativeContext, InitiativeDecision};
+use oshi_core::user::{User, UserRole};
+use oshi_life::{InitiativeContext, InitiativeDecision, InitiativeReason};
 use oshi_store::{chats, settings, users};
 use serde::{Deserialize, Serialize};
 
@@ -29,15 +29,111 @@ fn initiative_key(user: &UserId) -> String {
     format!("life.initiative.{user}")
 }
 
+/// The date in her time zone, as the initiative log counts days.
+fn her_day(engine: &Engine, now: DateTime<Utc>) -> String {
+    now.with_timezone(&engine.config().character.tz())
+        .format("%Y-%m-%d")
+        .to_string()
+}
+
+/// Users she is talking with now or already plans to write to.
+fn busy_users(engine: &Engine) -> Vec<UserId> {
+    let mut busy: Vec<UserId> = engine
+        .inner
+        .sessions
+        .lock()
+        .map(|s| s.values().filter_map(|s| s.chat.user_id).collect())
+        .unwrap_or_default();
+    busy.extend(
+        engine
+            .inner
+            .scheduler
+            .pending()
+            .into_iter()
+            .filter_map(|j| match j.kind {
+                JobKind::Initiative { user_id, .. } => Some(user_id),
+                _ => None,
+            }),
+    );
+    busy
+}
+
+/// Whether she may write first to `u`: not while they are already talking,
+/// and not when a message to them is already queued.
+fn may_write_first(engine: &Engine, u: &User, busy: &[UserId]) -> bool {
+    u.enabled
+        && u.role != UserRole::Guest
+        && engine.feature_enabled(u, feature::INITIATIVE)
+        && !busy.contains(&u.id)
+}
+
+/// What the initiative rules see for `u`. `today` is [`her_day`] of
+/// `now`. `None` when she has no private chat with them to write in.
+async fn initiative_context(
+    engine: &Engine,
+    u: &User,
+    now: DateTime<Utc>,
+    today: &str,
+    tick: Duration,
+    roll: f64,
+) -> Result<Option<InitiativeContext>> {
+    let uid = u.id;
+    let key = initiative_key(&uid);
+    let (relationship, last_interaction, log, has_chat) = engine
+        .inner
+        .db
+        .call(move |c| {
+            Ok((
+                users::relationship(c, &uid)?,
+                chats::last_interaction(c, &uid)?,
+                settings::get::<InitiativeLog>(c, &key)?.unwrap_or_default(),
+                !chats::private_chats_of(c, &uid)?.is_empty(),
+            ))
+        })
+        .await?;
+    if !has_chat {
+        return Ok(None);
+    }
+    Ok(Some(InitiativeContext {
+        now,
+        user_timezone: u.timezone.as_deref().and_then(|t| t.parse().ok()),
+        relationship,
+        emotion: engine.emotion(),
+        last_interaction,
+        last_initiative: log.last,
+        initiatives_today: if log.day == today { log.count } else { 0 },
+        tick,
+        roll,
+    }))
+}
+
+/// Queues a message she writes first.
+fn queue_initiative(
+    engine: &Engine,
+    scheduled: &mut Vec<Job>,
+    ctx: &InitiativeContext,
+    user_id: UserId,
+    reason: InitiativeReason,
+) {
+    let job = Job {
+        chat_id: None,
+        platform: None,
+        kind: JobKind::Initiative { user_id, reason },
+        priority: ctx.relationship.preference(),
+        created_at: ctx.now,
+        not_before: ctx.now,
+        on_presence: false,
+    };
+    scheduled.push(job.clone());
+    engine.inner.scheduler.push(job);
+}
+
 pub(crate) async fn note_initiative(
     engine: &Engine,
     user: UserId,
     now: DateTime<Utc>,
 ) -> Result<()> {
-    let day = now
-        .with_timezone(&engine.config().character.tz())
-        .format("%Y-%m-%d")
-        .to_string();
+    let day = her_day(engine, now);
     engine
         .inner
         .db
@@ -370,63 +466,22 @@ async fn calendar_followups(
         return Ok(());
     }
     let life = engine.life();
-    let cfg = engine.config();
-    let today = now
-        .with_timezone(&cfg.character.tz())
-        .format("%Y-%m-%d")
-        .to_string();
-    let open: Vec<UserId> = engine
-        .inner
-        .sessions
-        .lock()
-        .map(|s| s.values().filter_map(|s| s.chat.user_id).collect())
-        .unwrap_or_default();
-    let pending = engine.inner.scheduler.pending();
+    let today = her_day(engine, now);
+    let busy = busy_users(engine);
     for (u, event) in due {
         tracing::debug!(user = %u.display_name, event = %event.summary, "calendar follow-up due");
-        // Talking right now: the calendar is in the prompt anyway.
-        if u.role == UserRole::Guest
-            || !engine.feature_enabled(&u, feature::INITIATIVE)
-            || open.contains(&u.id)
-            || pending
-                .iter()
-                .any(|j| matches!(&j.kind, JobKind::Initiative { user_id, .. } if *user_id == u.id))
-        {
+        if !may_write_first(engine, &u, &busy) {
             continue;
         }
-        let uid = u.id;
-        let key = initiative_key(&uid);
-        let (rel, last_interaction, log, has_chat) = engine
-            .inner
-            .db
-            .call(move |c| {
-                Ok((
-                    users::relationship(c, &uid)?,
-                    chats::last_interaction(c, &uid)?,
-                    settings::get::<InitiativeLog>(c, &key)?.unwrap_or_default(),
-                    !chats::private_chats_of(c, &uid)?.is_empty(),
-                ))
-            })
-            .await?;
-        if !has_chat {
+        let Some(ctx) = initiative_context(engine, &u, now, &today, Duration::zero(), 0.0).await?
+        else {
             continue;
-        }
+        };
         // Talked since it ended: they may have told her already.
-        if last_interaction.is_some_and(|t| t > event.end) {
+        if ctx.last_interaction.is_some_and(|t| t > event.end) {
             engine.claim_followup(&event, now).await;
             continue;
         }
-        let ctx = InitiativeContext {
-            now,
-            user_timezone: u.timezone.as_deref().and_then(|t| t.parse().ok()),
-            relationship: rel.clone(),
-            emotion: engine.emotion(),
-            last_interaction,
-            last_initiative: log.last,
-            initiatives_today: if log.day == today { log.count } else { 0 },
-            tick: Duration::zero(),
-            roll: 0.0,
-        };
         if !life.may_follow_up(&ctx) {
             tracing::debug!(user = %u.display_name, event = %event.summary, "calendar follow-up waits");
             continue;
@@ -435,20 +490,13 @@ async fn calendar_followups(
             continue;
         }
         tracing::info!(user = %u.display_name, event = %event.summary, "she will ask how it went");
-        let job = Job {
-            chat_id: None,
-            platform: None,
-            kind: JobKind::Initiative {
-                user_id: u.id,
-                reason: oshi_life::InitiativeReason::CalendarFollowUp,
-            },
-            priority: rel.preference(),
-            created_at: now,
-            not_before: now,
-            on_presence: false,
-        };
-        scheduled.push(job.clone());
-        engine.inner.scheduler.push(job);
+        queue_initiative(
+            engine,
+            scheduled,
+            &ctx,
+            u.id,
+            InitiativeReason::CalendarFollowUp,
+        );
     }
     Ok(())
 }
@@ -459,64 +507,20 @@ async fn initiative(
     tick_secs: u64,
     scheduled: &mut Vec<Job>,
 ) -> Result<()> {
-    let cfg = engine.config();
     let life = engine.life();
     let all = engine.inner.db.call(|c| users::list(c)).await?;
-    let open: Vec<UserId> = engine
-        .inner
-        .sessions
-        .lock()
-        .map(|s| s.values().filter_map(|s| s.chat.user_id).collect())
-        .unwrap_or_default();
-    let pending = engine.inner.scheduler.pending();
-    let today = now
-        .with_timezone(&cfg.character.tz())
-        .format("%Y-%m-%d")
-        .to_string();
+    let today = her_day(engine, now);
+    let busy = busy_users(engine);
     for u in all {
-        if !u.enabled
-            || u.role == UserRole::Guest
-            || !engine.feature_enabled(&u, feature::INITIATIVE)
-        {
+        if !may_write_first(engine, &u, &busy) {
             continue;
         }
-        if open.contains(&u.id)
-            || pending
-                .iter()
-                .any(|j| matches!(&j.kind, JobKind::Initiative { user_id, .. } if *user_id == u.id))
-        {
-            continue;
-        }
-        let uid = u.id;
-        let key = initiative_key(&uid);
-        let (rel, last_interaction, log, has_chat) = engine
-            .inner
-            .db
-            .call(move |c| {
-                Ok((
-                    users::relationship(c, &uid)?,
-                    chats::last_interaction(c, &uid)?,
-                    settings::get::<InitiativeLog>(c, &key)?.unwrap_or_default(),
-                    !chats::private_chats_of(c, &uid)?.is_empty(),
-                ))
-            })
-            .await?;
-        if !has_chat {
-            continue;
-        }
-        let roll = (stable_hash(&[uid.to_string().as_bytes(), &now.timestamp().to_le_bytes()])
+        let roll = (stable_hash(&[u.id.to_string().as_bytes(), &now.timestamp().to_le_bytes()])
             % 100_000) as f64
             / 100_000.0;
-        let ctx = InitiativeContext {
-            now,
-            user_timezone: u.timezone.as_deref().and_then(|t| t.parse().ok()),
-            relationship: rel.clone(),
-            emotion: engine.emotion(),
-            last_interaction,
-            last_initiative: log.last,
-            initiatives_today: if log.day == today { log.count } else { 0 },
-            tick: Duration::seconds(tick_secs as i64),
-            roll,
+        let tick = Duration::seconds(tick_secs as i64);
+        let Some(ctx) = initiative_context(engine, &u, now, &today, tick, roll).await? else {
+            continue;
         };
         if let InitiativeDecision::Send {
             reason,
@@ -524,20 +528,7 @@ async fn initiative(
         } = life.initiative(&ctx)
         {
             tracing::info!(user = %u.display_name, ?reason, probability, "she decided to write first");
-            let job = Job {
-                chat_id: None,
-                platform: None,
-                kind: JobKind::Initiative {
-                    user_id: u.id,
-                    reason,
-                },
-                priority: rel.preference(),
-                created_at: now,
-                not_before: now,
-                on_presence: false,
-            };
-            scheduled.push(job.clone());
-            engine.inner.scheduler.push(job);
+            queue_initiative(engine, scheduled, &ctx, u.id, reason);
         }
     }
     Ok(())

@@ -1,9 +1,9 @@
 // Every setting, by section, drawn from the schema. Fields save on their own.
 
+import { debounce, fill, h, input } from "@shared/dom";
+import { t } from "@shared/i18n";
 import { btn, card, empty } from "../components/controls";
 import { type SettingsCtx, childrenOf, field, labelFor, loadSettings, same, section } from "../components/schemaForm";
-import { debounce, fill, h, input } from "../dom";
-import { t } from "../i18n";
 import { icon } from "../icons";
 import { can } from "../session";
 import { type ViewCtx, type ViewResult, viewHead } from "../view";

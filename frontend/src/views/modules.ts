@@ -1,10 +1,10 @@
 // Modules: what is installed, its settings, and the store.
 
-import { api, qs } from "../api";
+import { api, qs } from "@shared/api";
+import { debounce, fill, flash, h, input } from "@shared/dom";
+import { t } from "@shared/i18n";
 import { act, badge, btn, card, confirmButton, dot, empty, errorLine, toggle } from "../components/controls";
 import { moduleForm } from "../components/moduleForm";
-import { debounce, fill, flash, h, input } from "../dom";
-import { t } from "../i18n";
 import { icon } from "../icons";
 import { can } from "../session";
 import { type ViewCtx, type ViewResult, panelTabs, viewHead } from "../view";

@@ -16,21 +16,62 @@ const MAX_CANDIDATES: usize = 16;
 /// values, Python `True`/`False`/`None`, smart quotes, comments, missing
 /// commas, raw newlines in strings and unclosed brackets.
 pub fn extract_json(text: &str) -> Option<Value> {
+    extract(text, Want::Any)
+}
+
+/// Like [`extract_json`], but only an object counts. An object inside an
+/// array is still found.
+pub fn extract_json_object(text: &str) -> Option<Value> {
+    extract(text, Want::Object)
+}
+
+/// A number, also from a numeric string like `"+0.2"`. Only finite values.
+pub fn lenient_number(v: &Value) -> Option<f64> {
+    let n = match v {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.trim().trim_start_matches('+').parse::<f64>().ok(),
+        Value::Bool(_) | Value::Null | Value::Array(_) | Value::Object(_) => None,
+    }?;
+    n.is_finite().then_some(n)
+}
+
+/// Which top-level values the caller takes.
+#[derive(Clone, Copy, PartialEq)]
+enum Want {
+    Any,
+    Object,
+}
+
+impl Want {
+    fn accepts(self, v: &Value) -> bool {
+        v.is_object() || (self == Want::Any && v.is_array())
+    }
+
+    /// Brackets a candidate may start with.
+    fn openers(self) -> &'static [char] {
+        match self {
+            Want::Any => &['{', '['],
+            Want::Object => &['{'],
+        }
+    }
+}
+
+fn extract(text: &str, want: Want) -> Option<Value> {
     let trimmed = text.trim().trim_start_matches('\u{feff}').trim();
     if trimmed.is_empty() {
         return None;
     }
     if let Ok(v) = serde_json::from_str::<Value>(trimmed)
-        && (v.is_object() || v.is_array())
+        && want.accepts(&v)
     {
         return Some(v);
     }
     for block in fenced_blocks(trimmed) {
-        if let Some(v) = extract_from(block) {
+        if let Some(v) = extract_from(block, want) {
             return Some(v);
         }
     }
-    extract_from(trimmed)
+    extract_from(trimmed, want)
 }
 
 /// Contents of every ``` fenced block, without the language tag.
@@ -62,25 +103,28 @@ fn fenced_blocks(text: &str) -> Vec<&str> {
     out
 }
 
-fn extract_from(text: &str) -> Option<Value> {
+fn extract_from(text: &str, want: Want) -> Option<Value> {
     let text = text.trim();
     if text.is_empty() {
         return None;
     }
     if let Ok(v) = serde_json::from_str::<Value>(text)
-        && (v.is_object() || v.is_array())
+        && want.accepts(&v)
     {
         return Some(v);
     }
-    let candidates = candidate_spans(text);
+    let candidates = candidate_spans(text, want.openers());
     for &(start, end) in &candidates {
-        if let Ok(v) = serde_json::from_str::<Value>(&text[start..end]) {
+        if let Ok(v) = serde_json::from_str::<Value>(&text[start..end])
+            && want.accepts(&v)
+        {
             return Some(v);
         }
     }
     for &(start, _) in &candidates {
         if let Some(fixed) = repair(&text[start..])
             && let Ok(v) = serde_json::from_str::<Value>(&fixed)
+            && want.accepts(&v)
         {
             return Some(v);
         }
@@ -88,13 +132,13 @@ fn extract_from(text: &str) -> Option<Value> {
     None
 }
 
-/// Top-level `{...}` / `[...]` spans. A span that never closes runs to the
-/// end of the text.
-fn candidate_spans(text: &str) -> Vec<(usize, usize)> {
+/// Top-level spans that open with one of `openers`. A span that never
+/// closes runs to the end of the text.
+fn candidate_spans(text: &str, openers: &[char]) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     let mut from = 0;
     while spans.len() < MAX_CANDIDATES {
-        let Some(rel) = text[from..].find(['{', '[']) else {
+        let Some(rel) = text[from..].find(openers) else {
             break;
         };
         let start = from + rel;

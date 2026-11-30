@@ -1,7 +1,7 @@
 // What a view gets from the shell, and the shared view header.
 
-import type { EngineEvent } from "./api";
-import { type Child, h } from "./dom";
+import { type Child, h } from "@shared/dom";
+import type { EngineEvent } from "@shared/types";
 import { icon } from "./icons";
 
 export interface ViewCtx {

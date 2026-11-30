@@ -3,10 +3,10 @@
 // exist only when an extension turns them on. The main button is the mic
 // while the field is empty and voice is on, otherwise send.
 
-import { flash, h, reducedMotion } from "./dom";
-import { allows, stickerList } from "./ext";
+import { flash, h, reducedMotion } from "@shared/dom";
+import { t } from "@shared/i18n";
 import { fmtDuration } from "./bubbles";
-import { t } from "./i18n";
+import { allows, stickerList } from "./ext";
 import { icon } from "./icons";
 
 export interface ComposerHooks {

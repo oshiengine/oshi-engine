@@ -9,7 +9,6 @@
 
 mod appraisal;
 mod engine;
-mod json;
 mod relationship;
 
 pub use appraisal::{

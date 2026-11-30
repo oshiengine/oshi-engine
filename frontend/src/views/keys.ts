@@ -1,45 +1,24 @@
 // Access: web logins, invites for the web chat, and API keys.
 
-import { api } from "../api";
-import { act, avatar, badge, btn, card, chip, dot, empty, errorLine, segmented, toggle } from "../components/controls";
+import { api } from "@shared/api";
+import { copyText, expand, fill, flash, h, input } from "@shared/dom";
+import { fmtDate, t } from "@shared/i18n";
+import { act, avatar, badge, btn, card, chip, dot, empty, errorLine, formToggle, segmented, toggle } from "../components/controls";
 import { MIN_PASSWORD, passwordField } from "../components/password";
 import { field, loadSettings } from "../components/schemaForm";
 import { ago, countdown } from "../components/time";
 import { undoable } from "../components/undo";
-import { copyText, expand, fill, flash, h, input } from "../dom";
-import { fmtDate, t } from "../i18n";
 import { icon } from "../icons";
 import { can, levelsUpToMine, me } from "../session";
 import { type ViewCtx, type ViewResult, panelTabs, viewHead } from "../view";
 
 type Json = any;
 
-const ALL_SCOPES = [
-  "status:read",
-  "chat:send",
-  "chat:read",
-  "events:subscribe",
-  "tools:provide",
-  "users:read",
-  "users:write",
-  "keys:manage",
-  "character:read",
-  "character:write",
-  "memory:read",
-  "memory:write",
-  "settings:read",
-  "settings:write",
-  "modules:read",
-  "modules:manage",
-  "system:update",
-];
-
-const LEVEL_SCOPES: Record<string, string[]> = {
-  viewer: ["status:read", "settings:read", "modules:read", "character:read", "users:read"],
-  user: ["status:read", "chat:send", "chat:read", "events:subscribe", "character:read"],
-  admin: ALL_SCOPES.filter((s) => s !== "system:update"),
-  owner: ALL_SCOPES,
-};
+/** `GET /v1/scopes`: every scope in order, and the default scopes of each level. */
+interface ScopeList {
+  scopes: string[];
+  levels: Record<string, string[]>;
+}
 
 const LEVEL_ICON: Record<string, string> = { viewer: "eye", user: "user", module: "box", admin: "shield", owner: "star" };
 
@@ -146,21 +125,17 @@ async function loginsPanel(users: Json[]): Promise<HTMLElement> {
       flash(list.firstElementChild ?? list, "restored");
     }, form);
   });
-  const open = btn(null, "plus", () => {
-    form.hidden = !form.hidden;
-    if (!form.hidden) {
-      expand(form);
-      name.focus();
-    }
-  }, { kind: "primary", title: t("ui-logins-create"), attrs: { class: "fab" } });
+  const open = formToggle(form, name, t("ui-logins-create"));
   return card(t("ui-logins"), { icon: "user", cls: "fill scroll", actions: [open] }, form, list);
 }
 
 async function keysPanel(users: Json[]): Promise<HTMLElement> {
   const list = h("div.key-list");
   let showRevoked = false;
+  // the engine's list, so new scopes and levels show up without a UI change
+  const scopeList = api.get<ScopeList>("/v1/scopes");
   const load = async () => {
-    const keys = await api.get<Json[]>("/v1/keys");
+    const [keys, { scopes: all }] = await Promise.all([api.get<Json[]>("/v1/keys"), scopeList]);
     const nowMs = Date.now();
     const shown = keys.filter((k) => showRevoked || (!k.revoked_at && !(k.expires_at && new Date(k.expires_at).getTime() < nowMs)));
     shown.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
@@ -180,7 +155,7 @@ async function keysPanel(users: Json[]): Promise<HTMLElement> {
                 h(
                   "div.kr-meta",
                   badge(t(`ui-level-${k.level}`), k.level === "owner" ? "accent" : k.level === "admin" ? "info" : "muted", LEVEL_ICON[k.level]),
-                  h("span", { title: k.scopes.join("\n") }, icon("shield"), `${k.scopes.length}/${ALL_SCOPES.length}`),
+                  h("span", { title: k.scopes.join("\n") }, icon("shield"), `${k.scopes.length}/${all.length}`),
                   h("span", { title: t("ui-keys-last-used") }, icon("clock"), ago(k.last_used_at)),
                   k.revoked_at
                     ? h("span", icon("x"), t("ui-keys-revoked"), " ", ago(k.revoked_at))
@@ -200,15 +175,16 @@ async function keysPanel(users: Json[]): Promise<HTMLElement> {
     );
   };
   await load();
+  const { levels } = await scopeList;
 
   // create
   const tokenHost = h("div.token-host");
   const name = input({ type: "text", placeholder: t("ui-keys-name"), autocomplete: "off" });
   let level = "viewer";
-  let scopes = new Set(LEVEL_SCOPES.viewer);
+  let scopes = new Set(levels.viewer);
   const scopeHost = h("div.chips.scopes");
   const paintScopes = () => {
-    const allowed = LEVEL_SCOPES[level] ?? [];
+    const allowed = levels[level] ?? [];
     fill(
       scopeHost,
       allowed.map((s) => {
@@ -229,7 +205,7 @@ async function keysPanel(users: Json[]): Promise<HTMLElement> {
   const expires = input({ type: "date", min: new Date().toISOString().slice(0, 10) });
   const lvl = levelSelect(level, (v) => {
     level = v;
-    scopes = new Set(LEVEL_SCOPES[v] ?? []);
+    scopes = new Set(levels[v] ?? []);
     userRow.hidden = v !== "user";
     paintScopes();
   });
@@ -246,8 +222,7 @@ async function keysPanel(users: Json[]): Promise<HTMLElement> {
     e.preventDefault();
     if (!name.value.trim()) return flash(name, "shake");
     act(create, async () => {
-      const all = LEVEL_SCOPES[level] ?? [];
-      const narrowed = all.some((s) => !scopes.has(s));
+      const narrowed = (levels[level] ?? []).some((s) => !scopes.has(s));
       const issued = await api.post<Json>("/v1/keys", {
         name: name.value.trim(),
         level,
@@ -279,13 +254,7 @@ async function keysPanel(users: Json[]): Promise<HTMLElement> {
     showRevoked = on;
     await load();
   }));
-  const open = btn(null, "plus", () => {
-    form.hidden = !form.hidden;
-    if (!form.hidden) {
-      expand(form);
-      name.focus();
-    }
-  }, { kind: "primary", title: t("ui-keys-create"), attrs: { class: "fab" } });
+  const open = formToggle(form, name, t("ui-keys-create"));
   return card(t("ui-nav-keys"), { icon: "key", cls: "fill scroll", actions: [revokedToggle, open] }, tokenHost, form, list);
 }
 
@@ -386,13 +355,7 @@ async function invitesPanel(users: Json[]): Promise<HTMLElement> {
       flash(list.firstElementChild ?? list, "restored");
     }, form);
   });
-  const open = btn(null, "plus", () => {
-    form.hidden = !form.hidden;
-    if (!form.hidden) {
-      expand(form);
-      note.focus();
-    }
-  }, { kind: "primary", title: t("ui-invites-create"), attrs: { class: "fab" } });
+  const open = formToggle(form, note, t("ui-invites-create"));
 
   // the sign-up switch sits with the invites it decides about
   let mode: HTMLElement | null = null;

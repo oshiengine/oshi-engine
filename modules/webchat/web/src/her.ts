@@ -1,8 +1,8 @@
 // Her: a monogram avatar with a gradient from her name, the presence line
 // (online, typing, last seen) and her local time.
 
-import { h } from "./dom";
-import { fmtShortDate, fmtTime, sameDay, t } from "./i18n";
+import { h } from "@shared/dom";
+import { fmtShortDate, fmtTime, sameDay, t } from "@shared/i18n";
 import { icon } from "./icons";
 import type { Presence } from "./types";
 

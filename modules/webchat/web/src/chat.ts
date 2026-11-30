@@ -2,20 +2,23 @@
 // separators and history paging, her typing paced by `typing_ms`, your
 // bubbles with their state, and the composer. Events come from the stream.
 
-import { ApiError, api, errorText } from "./api";
+import { ApiError, api, errorText } from "@shared/api";
+import { serverNow } from "@shared/clock";
+import { flash, h, reducedMotion } from "@shared/dom";
+import { Stream } from "@shared/events";
+import { locale, sameDay, t } from "@shared/i18n";
+import { mediaUrl, seedMedia } from "@shared/media";
+import { closePopup } from "@shared/popup";
+import type { Attachment, EngineEvent, Me, Outbound, Receipt, StoredMessage, UiInfo } from "@shared/types";
+import { accountMenu, displayName, isStaff } from "./account";
 import { type Item, type SendState, fromStored, render, setState } from "./bubbles";
-import { serverNow } from "./clock";
 import { Composer, stickerGrid } from "./composer";
-import { flash, h, reducedMotion } from "./dom";
-import { type EngineEvent, Stream } from "./events";
 import { allows, stickerList } from "./ext";
 import { Her, monogram } from "./her";
-import { fmtDay, sameDay, t } from "./i18n";
 import { icon } from "./icons";
-import { accountMenu, displayName, isStaff } from "./account";
-import { lightbox, mediaUrl, seedMedia } from "./media";
-import { closeMenus, menu } from "./sheet";
-import type { Attachment, Me, Outbound, Presence, Receipt, StoredMessage, UiInfo } from "./types";
+import { lightbox } from "./media";
+import { menu } from "./sheet";
+import type { MediaInfo, Presence } from "./types";
 
 const PAGE = 50;
 const GROUP_MS = 5 * 60000;
@@ -54,6 +57,20 @@ function localId(): string {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((ok) => setTimeout(ok, ms));
+}
+
+/** "Today", "Yesterday", a weekday this week, or a date. */
+function dayLabel(ms: number): string {
+  const d = new Date(ms);
+  const now = new Date();
+  if (sameDay(ms, now.getTime())) return t("chat-today");
+  const y = new Date(now);
+  y.setDate(now.getDate() - 1);
+  if (sameDay(ms, y.getTime())) return t("chat-yesterday");
+  const age = now.getTime() - ms;
+  if (age < 6 * 86400000) return d.toLocaleDateString(locale(), { weekday: "long" });
+  const year = d.getFullYear() === now.getFullYear() ? undefined : "numeric";
+  return d.toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "long", year });
 }
 
 export class ChatView {
@@ -199,7 +216,7 @@ export class ChatView {
   // ---- list ---------------------------------------------------------------------
 
   private daySep(at: number): HTMLElement {
-    return h("div.day", h("span", fmtDay(at)));
+    return h("div.day", h("span", dayLabel(at)));
   }
 
   private continues(prev: Item | undefined, it: Item | undefined): boolean {
@@ -503,7 +520,7 @@ export class ChatView {
       const atts: Attachment[] = [];
       for (const d of item.draft) {
         if (d.blob && !d.mediaId) {
-          const info = await api.upload(d.blob, d.name ?? "file");
+          const info = await api.upload<MediaInfo>(`/v1/media?name=${encodeURIComponent(d.name ?? "file")}`, d.blob);
           d.mediaId = info.id;
           if (d.url) seedMedia(info.id, d.url);
         }
@@ -595,6 +612,6 @@ export class ChatView {
     this.resize.disconnect();
     clearTimeout(this.pendingTimer);
     document.removeEventListener("visibilitychange", this.onVisible);
-    closeMenus();
+    closePopup();
   }
 }

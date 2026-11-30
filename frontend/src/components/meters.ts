@@ -1,7 +1,8 @@
 // Bars, scores and the mood face.
 
-import { h } from "../dom";
-import { fmtNumber, t } from "../i18n";
+import { h } from "@shared/dom";
+import { drawFace } from "@shared/face";
+import { fmtNumber, t } from "@shared/i18n";
 
 const clamp = (v: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
 
@@ -121,13 +122,6 @@ export function dominantEmotion(levels: Record<string, number>): string | null {
   return best;
 }
 
-const NS = "http://www.w3.org/2000/svg";
-function s(tag: string, attrs: Record<string, string | number>): SVGElement {
-  const el = document.createElementNS(NS, tag);
-  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
-  return el;
-}
-
 /**
  * A face drawn from pleasure, arousal and energy: the mouth curves with
  * pleasure, the eyes close as energy drops, the brows knit under stress.
@@ -135,23 +129,18 @@ function s(tag: string, attrs: Record<string, string | number>): SVGElement {
 export function moodFace(pad: { pleasure: number; arousal: number; dominance: number }, energy: number, emotion: string | null, size = 96): SVGSVGElement {
   const p = clamp(pad.pleasure, -1, 1);
   const a = clamp(pad.arousal, -1, 1);
-  const e = clamp(energy);
-  const svg = document.createElementNS(NS, "svg") as SVGSVGElement;
-  svg.setAttribute("viewBox", "0 0 64 64");
-  svg.setAttribute("width", String(size));
-  svg.setAttribute("height", String(size));
-  svg.setAttribute("class", `mood-face emo-${emotion ?? "none"}`);
+  const svg = drawFace(
+    {
+      valence: p,
+      energy,
+      knit: p < 0 && a > 0.1 ? Math.min(1, -p + a) * 4 : 0,
+      lift: p > 0.2 && a > 0.3 ? 2 : 0,
+      open: a > 0.5 && p > 0.3 ? 3 : 0,
+    },
+    emotion,
+    size,
+  );
   svg.setAttribute("role", "img");
-  svg.append(s("circle", { cx: 32, cy: 32, r: 29, class: "mf-skin" }));
-  const eyeRy = 0.6 + 3.4 * e;
-  for (const cx of [22, 42]) svg.append(s("ellipse", { cx, cy: 27, rx: 3.2, ry: eyeRy, class: "mf-ink" }));
-  const knit = p < 0 && a > 0.1 ? Math.min(1, -p + a) * 4 : 0;
-  const lift = p > 0.2 && a > 0.3 ? 2 : 0;
-  svg.append(s("path", { d: `M16 ${19 - lift} L27 ${19 - lift + knit}`, class: "mf-line" }));
-  svg.append(s("path", { d: `M48 ${19 - lift} L37 ${19 - lift + knit}`, class: "mf-line" }));
-  const curve = 42 + p * 12;
-  const open = a > 0.5 && p > 0.3 ? 3 : 0;
-  svg.append(s("path", { d: `M20 42 Q32 ${curve} 44 42${open ? ` Q32 ${curve + open} 20 42` : ""}`, class: "mf-line" }));
   return svg;
 }
 

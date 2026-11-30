@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::client::Api;
 
-fn s(v: &Value, ptr: &str) -> String {
+pub(crate) fn s(v: &Value, ptr: &str) -> String {
     match v.pointer(ptr) {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Null) | None => String::new(),
@@ -33,7 +33,7 @@ fn row(key: &str) -> String {
     format!("{:<10} ", oshi_i18n::t(key))
 }
 
-fn print_json(v: &Value) {
+pub(crate) fn print_json(v: &Value) {
     println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
 }
 
@@ -708,7 +708,9 @@ pub enum AlbumCmd {
     },
 }
 
-fn image_type(path: &std::path::Path) -> &'static str {
+/// Content type sent with an uploaded image. The engine checks the bytes
+/// itself; this is only the hint.
+pub(crate) fn image_type(path: &std::path::Path) -> &'static str {
     match path
         .extension()
         .and_then(|e| e.to_str())
@@ -720,8 +722,16 @@ fn image_type(path: &std::path::Path) -> &'static str {
         Some("webp") => "image/webp",
         Some("gif") => "image/gif",
         Some("heic") => "image/heic",
+        Some("avif") => "image/avif",
         _ => "application/octet-stream",
     }
+}
+
+/// The last part of `path`, or an empty string.
+pub(crate) fn file_name(path: &std::path::Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 async fn album(api: &Api, c: AlbumCmd) -> anyhow::Result<()> {
@@ -757,10 +767,7 @@ async fn album(api: &Api, c: AlbumCmd) -> anyhow::Result<()> {
             tags,
         } => {
             let bytes = std::fs::read(&file).with_context(|| format!("read {}", file.display()))?;
-            let name = file
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
+            let name = file_name(&file);
             let tags = tags.unwrap_or_default();
             let v: Value = api
                 .post_bytes(

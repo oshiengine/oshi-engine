@@ -3,12 +3,13 @@
 // now knows of their plans, and a link to her own schedule for calendar
 // apps. Shown only when the `calendar` feature is on for them.
 
-import { ApiError, api, errorText } from "./api";
-import { flash, h } from "./dom";
+import { ApiError, api, errorText } from "@shared/api";
+import { flash, h } from "@shared/dom";
+import { fmtDay, fmtTime, t } from "@shared/i18n";
+import type { Me } from "@shared/types";
 import { busy, copy, errLine, field, submitButton, textInput } from "./forms";
-import { locale, t } from "./i18n";
 import { icon } from "./icons";
-import type { CalendarEvent, CalendarSource, Feed, Me } from "./types";
+import type { CalendarEvent, CalendarSource, Feed } from "./types";
 
 export function calendarAllowed(me: Me): boolean {
   return Boolean(me.user?.features?.calendar);
@@ -41,9 +42,9 @@ function when(e: CalendarEvent): string {
       ? t("chat-cal-today")
       : diff === 1
         ? t("chat-cal-tomorrow")
-        : s.toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short" });
+        : fmtDay(s);
   if (e.all_day) return d;
-  return `${d} ${s.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" })}`;
+  return `${d} ${fmtTime(s)}`;
 }
 
 function sourceRow(src: CalendarSource, refresh: () => void): HTMLElement {

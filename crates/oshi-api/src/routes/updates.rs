@@ -15,6 +15,7 @@ use oshi_core::scope::Scope;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::to_json;
 use crate::{ApiResult, ApiState, Auth};
 
 pub async fn check(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
@@ -142,7 +143,5 @@ pub async fn apply_inner(
 
 pub async fn backups(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
     auth.require(Scope::SystemUpdate)?;
-    Ok(Json(
-        serde_json::to_value(s.updater.list_backups()?).map_err(Error::from)?,
-    ))
+    to_json(s.updater.list_backups()?)
 }

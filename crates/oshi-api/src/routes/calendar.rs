@@ -17,11 +17,8 @@ use oshi_store::calendar::CalendarSource;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::to_json;
 use crate::{ApiError, ApiResult, ApiState, Auth};
-
-fn to_json<T: serde::Serialize>(v: T) -> ApiResult<Json<Value>> {
-    Ok(Json(serde_json::to_value(v).map_err(Error::from)?))
-}
 
 #[derive(Deserialize)]
 pub struct UserQuery {

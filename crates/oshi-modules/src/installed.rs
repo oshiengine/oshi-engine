@@ -181,7 +181,7 @@ pub fn load_settings(paths: &DataPaths, id: &str) -> Result<Value> {
 pub fn save_settings(paths: &DataPaths, id: &str, v: &Value) -> Result<()> {
     let p = settings_path(paths, id);
     let raw = serde_json::to_vec_pretty(v)?;
-    oshi_update::fsutil::write_private(&p, &raw)
+    oshi_core::paths::write_atomic(&p, &raw).map_err(|e| Error::from(e).context(p.display()))
 }
 
 /// Ids with a `state.json`, sorted.

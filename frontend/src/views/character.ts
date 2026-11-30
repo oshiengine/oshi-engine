@@ -1,13 +1,14 @@
 // Character: personality, profile, day plan and photo album.
 
-import { api, mediaUrl, qs } from "../api";
+import { api, qs } from "@shared/api";
+import { fill, flash, h, input } from "@shared/dom";
+import { fmtBytes, t } from "@shared/i18n";
+import { mediaUrl } from "@shared/media";
 import { act, btn, card, chip, empty, errorLine } from "../components/controls";
 import { textEditor } from "../components/editor";
 import { ConfigDoc, type FormCtx, type Schema, field, section } from "../components/schemaForm";
 import { type Plan, agenda, timeline } from "../components/timeline";
 import { undoable } from "../components/undo";
-import { fill, flash, h, input } from "../dom";
-import { fmtBytes, t } from "../i18n";
 import { icon } from "../icons";
 import { can } from "../session";
 import { type ViewCtx, type ViewResult, panelTabs, viewHead } from "../view";

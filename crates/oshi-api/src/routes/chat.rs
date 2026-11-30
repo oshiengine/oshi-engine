@@ -11,6 +11,7 @@ use oshi_store::chats;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::to_json;
 use crate::{ApiError, ApiResult, ApiState, Auth};
 
 pub async fn inbound(
@@ -54,7 +55,7 @@ pub async fn list_chats(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json
         .into_iter()
         .filter(|c| user.is_none() || c.user_id == user)
         .collect();
-    Ok(Json(serde_json::to_value(list).map_err(Error::from)?))
+    to_json(list)
 }
 
 #[derive(Deserialize)]
@@ -93,9 +94,7 @@ pub async fn chat_messages(
 
 pub async fn list_tools(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
     auth.require(Scope::StatusRead)?;
-    Ok(Json(
-        serde_json::to_value(s.engine.tools()).map_err(Error::from)?,
-    ))
+    to_json(s.engine.tools())
 }
 
 pub async fn tool_result(

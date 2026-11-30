@@ -1,13 +1,13 @@
 // Sign-in and first-start setup screens.
 
-import { ApiError, api, setToken } from "../api";
+import { ApiError, api, setToken } from "@shared/api";
+import { expand, flash, h, input } from "@shared/dom";
+import { t } from "@shared/i18n";
+import { themePicker } from "@shared/theme";
 import { btn, errorLine } from "../components/controls";
 import { MIN_PASSWORD, passwordField } from "../components/password";
 import { countdown } from "../components/time";
-import { expand, flash, h, input } from "../dom";
-import { t } from "../i18n";
 import { icon } from "../icons";
-import { themePicker } from "../theme";
 
 interface Session {
   token: string;
@@ -59,7 +59,7 @@ function terminal(lines: (string | HTMLElement)[][]): HTMLElement {
 }
 
 function authShell(main: HTMLElement, side: HTMLElement, sideToggle?: { label: string; icon: string }): HTMLElement {
-  const top = h("div.auth-top", h("span.brand", icon("heart"), t("ui-app-name")), h("span.grow"), themePicker());
+  const top = h("div.auth-top", h("span.brand", icon("heart"), t("ui-app-name")), h("span.grow"), themePicker({ label: "span.sw-l" }));
   let sideWrap: HTMLElement = side;
   if (sideToggle) {
     const open = h("button.btn.ghost.side-open", { type: "button", "aria-expanded": "false" }, icon(sideToggle.icon), h("span", sideToggle.label), icon("down"));

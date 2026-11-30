@@ -2,12 +2,13 @@
 // notes, or a sticker on its own. Your bubbles carry a state icon:
 // sending, sent, seen, or failed with a retry button in place.
 
-import { h } from "./dom";
+import { h } from "@shared/dom";
+import { fmtTime, t } from "@shared/i18n";
+import { mediaUrl } from "@shared/media";
+import type { Attachment, StoredMessage } from "@shared/types";
 import { stickerUrl } from "./ext";
-import { fmtTime, t } from "./i18n";
 import { icon } from "./icons";
-import { lightbox, mediaUrl } from "./media";
-import type { Attachment, StoredMessage } from "./types";
+import { lightbox } from "./media";
 
 export type SendState = "sending" | "sent" | "seen" | "failed" | "refused";
 

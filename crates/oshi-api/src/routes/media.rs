@@ -12,11 +12,8 @@ use oshi_store::MediaOwner;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::to_json;
 use crate::{ApiError, ApiResult, ApiState, Auth};
-
-fn to_json<T: serde::Serialize>(v: T) -> ApiResult<Json<Value>> {
-    Ok(Json(serde_json::to_value(v).map_err(Error::from)?))
-}
 
 fn too_large(max: u64) -> Response {
     let body = json!({ "error": {
@@ -228,7 +225,7 @@ pub async fn album_add(
             )
             .await?
     };
-    Ok(Json(serde_json::to_value(entry).map_err(Error::from)?).into_response())
+    Ok(to_json(entry)?.into_response())
 }
 
 #[derive(Deserialize)]

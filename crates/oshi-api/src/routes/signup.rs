@@ -14,6 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::auth::{check_limits, hash, ip_key, limits, record_failure, session_json};
+use super::to_json;
 use crate::auth::ClientIp;
 use crate::{ApiError, ApiResult, ApiState, Auth};
 
@@ -172,7 +173,7 @@ fn signup_url(s: &ApiState, code: &str) -> Option<String> {
 pub async fn list_invites(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
     auth.require(Scope::UsersRead)?;
     let list = s.engine.db().call(|c| invites::list(c)).await?;
-    Ok(Json(serde_json::to_value(list).map_err(Error::from)?))
+    to_json(list)
 }
 
 /// `DELETE /v1/auth/invites/{id}` (users:write).

@@ -1,15 +1,20 @@
+import "@shared/tokens.css";
+import "@shared/base.css";
+import "@shared/controls.css";
 import "./style.css";
-import { ApiError, api, onEvent, onLive, setToken, setUnauthorizedHandler, startEvents, stopEvents, token } from "./api";
+import { ApiError, api, setToken, setUnauthorizedHandler, token } from "@shared/api";
+import { fill, flash, h, reducedMotion } from "@shared/dom";
+import { fmtDate, loadLocale, t } from "@shared/i18n";
+import { closePopup } from "@shared/popup";
+import { applyTheme, storedTheme, themePicker } from "@shared/theme";
 import { act, avatar, badge, btn, errorLine } from "./components/controls";
 import { passwordField } from "./components/password";
-import { closePopover, openPopover } from "./components/popover";
+import { openPopover } from "./components/popover";
 import { countdown } from "./components/time";
 import { flushPending } from "./components/undo";
-import { fill, flash, h, reducedMotion } from "./dom";
-import { fmtDate, loadLocale, t } from "./i18n";
+import { onEvent, onLive, startEvents, stopEvents } from "./events";
 import { icon } from "./icons";
 import { can, clearMe, levelAtLeast, loadMe, loadUi, me, ui } from "./session";
-import { applyTheme, storedTheme, themePicker } from "./theme";
 import type { ViewCtx, ViewResult } from "./view";
 import { PAGES, type Page } from "./views";
 import { loginScreen, setupScreen } from "./views/auth";
@@ -107,7 +112,7 @@ function moreSheet(): HTMLElement {
   return h(
     "div.more",
     h("div.more-grid", ...visiblePages().filter((p) => !p.primary).map((p) => navItem(p, ".tile")), ...partLinks().map((a) => (a.classList.add("tile"), a))),
-    h("div.more-theme", themePicker()),
+    h("div.more-theme", themePicker({ label: "span.sw-l" })),
     accountPanel(),
   );
 }
@@ -120,7 +125,7 @@ function buildShell() {
     live.title = on ? t("ui-live-on") : t("ui-live-off");
   });
   const themeBtn = h("button.nav.theme-btn", { type: "button", title: t("ui-theme"), "aria-label": t("ui-theme") }, h("span.nav-ic", icon("contrast")), h("span.nav-l", t("ui-theme")));
-  themeBtn.addEventListener("click", () => openPopover(themeBtn, themePicker(), { cls: "theme-pop" }));
+  themeBtn.addEventListener("click", () => openPopover(themeBtn, themePicker({ label: "span.sw-l" }), { cls: "theme-pop" }));
   const who = me?.login?.username ?? me?.name ?? "?";
   const accBtn = h("button.nav.acc-btn", { type: "button", title: who, "aria-label": who }, h("span.nav-ic", avatar(who, me?.login?.id ?? me?.key_id ?? who), live), h("span.nav-l", who));
   accBtn.addEventListener("click", () => openPopover(accBtn, accountPanel(), { cls: "acc-pop" }));
@@ -150,7 +155,7 @@ function leaveView() {
 
 async function route() {
   if (!rail || !main) return;
-  closePopover();
+  closePopup();
   const pages = visiblePages();
   let [id, params] = parseHash();
   const page = pages.find((p) => p.id === id) ?? pages[0];
@@ -214,7 +219,7 @@ function signOut() {
   setToken(null);
   clearMe();
   stopEvents();
-  closePopover();
+  closePopup();
   rail = main = null;
   start();
 }

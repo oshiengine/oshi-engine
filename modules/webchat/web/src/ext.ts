@@ -2,7 +2,7 @@
 // themes, stickers and the attachment kinds people may send. Without any,
 // the chat is text only.
 
-import { api } from "./api";
+import { api } from "@shared/api";
 import { registerThemes } from "./theme";
 import type { ExtSticker, Extension } from "./types";
 

@@ -7,36 +7,7 @@ use clap::Subcommand;
 use serde_json::{Value, json};
 
 use crate::client::Api;
-
-fn s(v: &Value, key: &str) -> String {
-    match v.get(key) {
-        Some(Value::String(s)) => s.clone(),
-        Some(Value::Null) | None => String::new(),
-        Some(other) => other.to_string(),
-    }
-}
-
-fn image_type(path: &std::path::Path) -> &'static str {
-    match path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase())
-        .as_deref()
-    {
-        Some("jpg" | "jpeg") => "image/jpeg",
-        Some("png") => "image/png",
-        Some("webp") => "image/webp",
-        Some("gif") => "image/gif",
-        Some("avif") => "image/avif",
-        _ => "application/octet-stream",
-    }
-}
-
-fn file_name(path: &std::path::Path) -> String {
-    path.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
+use crate::commands::{file_name, image_type, print_json, s};
 
 #[derive(Subcommand)]
 pub enum SceneCmd {
@@ -109,15 +80,15 @@ pub async fn scene(api: &Api, c: SceneCmd) -> anyhow::Result<()> {
                 };
                 println!(
                     "{:<20} {:<24} {:<8} {public}{bg}",
-                    s(sc, "id"),
-                    s(sc, "name"),
-                    s(sc, "kind")
+                    s(sc, "/id"),
+                    s(sc, "/name"),
+                    s(sc, "/kind")
                 );
             }
         }
         SceneCmd::Show { id } => {
             let v: Value = api.get(&format!("/v1/scenes/{id}")).await?;
-            println!("{}", serde_json::to_string_pretty(&v)?);
+            print_json(&v);
         }
         SceneCmd::Add {
             name,
@@ -144,7 +115,7 @@ pub async fn scene(api: &Api, c: SceneCmd) -> anyhow::Result<()> {
                 .await?;
             println!(
                 "{}",
-                oshi_i18n::ta("cli-scene-added", &[("id", &s(&v, "id"))])
+                oshi_i18n::ta("cli-scene-added", &[("id", &s(&v, "/id"))])
             );
         }
         SceneCmd::Edit { id } => {
@@ -228,14 +199,14 @@ pub async fn live2d(api: &Api, c: Live2dCmd) -> anyhow::Result<()> {
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .map(|g| format!("{} ({})", s(g, "group"), s(g, "count")))
+                    .map(|g| format!("{} ({})", s(g, "/group"), s(g, "/count")))
                     .collect();
                 let mark = if m["active"].as_bool() == Some(true) {
                     "*"
                 } else {
                     " "
                 };
-                println!("{mark} {:<24} {}", s(&m, "id"), s(&m, "name"));
+                println!("{mark} {:<24} {}", s(&m, "/id"), s(&m, "/name"));
                 println!(
                     "    {}",
                     oshi_i18n::ta("cli-live2d-motions", &[("list", &groups.join(", "))])
@@ -263,7 +234,7 @@ pub async fn live2d(api: &Api, c: Live2dCmd) -> anyhow::Result<()> {
                 .await?;
             println!(
                 "{}",
-                oshi_i18n::ta("cli-live2d-added", &[("id", &s(&v, "id"))])
+                oshi_i18n::ta("cli-live2d-added", &[("id", &s(&v, "/id"))])
             );
         }
         Live2dCmd::Use { id } => {
@@ -291,7 +262,7 @@ pub async fn live2d(api: &Api, c: Live2dCmd) -> anyhow::Result<()> {
                     let st: Value = api.get("/v1/live2d/core").await?;
                     anyhow::bail!(oshi_i18n::ta(
                         "cli-live2d-license",
-                        &[("url", &s(&st, "license_url"))]
+                        &[("url", &s(&st, "/license_url"))]
                     ));
                 }
                 api.post("/v1/live2d/core/fetch", &json!({ "accept_license": true }))
@@ -304,7 +275,7 @@ pub async fn live2d(api: &Api, c: Live2dCmd) -> anyhow::Result<()> {
                     "{}",
                     oshi_i18n::ta(
                         "cli-live2d-core-installed",
-                        &[("size", &s(&v, "size")), ("sha256", &s(&v, "sha256"))]
+                        &[("size", &s(&v, "/size")), ("sha256", &s(&v, "/sha256"))]
                     )
                 );
             } else {

@@ -498,24 +498,25 @@ impl ModuleManager {
         }
     }
 
+    /// Enabled modules that are not held and whose manifest loads and fits
+    /// this core, in id order, with their directory.
+    fn active_manifests(&self) -> impl Iterator<Item = (String, PathBuf, Manifest)> + '_ {
+        installed_ids(&self.paths).into_iter().filter_map(|id| {
+            let st = load_state(&self.paths, &id).ok().flatten()?;
+            if !st.enabled || st.held.is_some() {
+                return None;
+            }
+            let dir = st.dir(&self.paths);
+            let man = Manifest::load(&dir).ok()?;
+            man.validate(&self.engine).is_ok().then_some((id, dir, man))
+        })
+    }
+
     /// UI parts of enabled modules, by module id. When two modules claim
     /// the same route, the first id wins.
     pub fn ui_parts(&self) -> Vec<UiPart> {
         let mut out: Vec<UiPart> = Vec::new();
-        for id in installed_ids(&self.paths) {
-            let Ok(Some(st)) = load_state(&self.paths, &id) else {
-                continue;
-            };
-            if !st.enabled || st.held.is_some() {
-                continue;
-            }
-            let dir = st.dir(&self.paths);
-            let Ok(man) = Manifest::load(&dir) else {
-                continue;
-            };
-            if man.validate(&self.engine).is_err() {
-                continue;
-            }
+        for (id, dir, man) in self.active_manifests() {
             let Some(ui) = man.ui else {
                 continue;
             };
@@ -536,65 +537,31 @@ impl ModuleManager {
         out
     }
 
+    /// Enabled extensions of the UI module `target`, in id order.
+    pub fn extensions_of(&self, target: &str) -> Vec<Extension> {
+        self.active_manifests()
+            .filter_map(|(id, dir, man)| {
+                let spec = man.extension.filter(|s| s.extends == target)?;
+                let files = spec.files_dir().map(|f| dir.join(f));
+                Some(Extension {
+                    module: id,
+                    version: man.module.version,
+                    dir,
+                    files,
+                    spec,
+                })
+            })
+            .collect()
+    }
+
     /// Platforms of enabled modules without a process, by module id. Such a
     /// module never says hello; its browser clients post as users, so its
     /// manifest `platforms` count as active while it is enabled.
-    /// Enabled extensions of the UI module `target`, in id order.
-    pub fn extensions_of(&self, target: &str) -> Vec<Extension> {
-        let mut out = Vec::new();
-        for id in installed_ids(&self.paths) {
-            let Ok(Some(st)) = load_state(&self.paths, &id) else {
-                continue;
-            };
-            if !st.enabled || st.held.is_some() {
-                continue;
-            }
-            let dir = st.dir(&self.paths);
-            let Ok(man) = Manifest::load(&dir) else {
-                continue;
-            };
-            if man.validate(&self.engine).is_err() {
-                continue;
-            }
-            let Some(spec) = man.extension else {
-                continue;
-            };
-            if spec.extends != target {
-                continue;
-            }
-            let files = spec.files_dir().map(|f| dir.join(f));
-            out.push(Extension {
-                module: id,
-                version: man.module.version,
-                dir,
-                files,
-                spec,
-            });
-        }
-        out
-    }
-
     pub fn ui_platforms(&self) -> Vec<(String, Vec<String>)> {
-        let mut out = Vec::new();
-        for id in installed_ids(&self.paths) {
-            let Ok(Some(st)) = load_state(&self.paths, &id) else {
-                continue;
-            };
-            if !st.enabled || st.held.is_some() {
-                continue;
-            }
-            let Ok(man) = Manifest::load(&st.dir(&self.paths)) else {
-                continue;
-            };
-            if man.has_process() || man.validate(&self.engine).is_err() {
-                continue;
-            }
-            let platforms = man.module.platforms.clone();
-            if !platforms.is_empty() {
-                out.push((id, platforms));
-            }
-        }
-        out
+        self.active_manifests()
+            .filter(|(_, _, man)| !man.has_process() && !man.module.platforms.is_empty())
+            .map(|(id, _, man)| (id, man.module.platforms))
+            .collect()
     }
 
     /// The enabled module other than `except` that serves `route`.

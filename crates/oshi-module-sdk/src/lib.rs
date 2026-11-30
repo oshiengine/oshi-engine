@@ -134,6 +134,25 @@ impl ModuleClient {
         Ok(self.get("/v1/modules/self/settings").await?.json().await?)
     }
 
+    /// Reads the settings until `ready` accepts them. Retries with a pause
+    /// that doubles from 1 s up to 30 s while the engine cannot be reached
+    /// or `ready` says a needed value is still missing.
+    pub async fn wait_for_settings<T: DeserializeOwned>(
+        &self,
+        mut ready: impl FnMut(&T) -> bool,
+    ) -> T {
+        let mut delay = Duration::from_secs(1);
+        loop {
+            match self.settings::<T>().await {
+                Ok(s) if ready(&s) => return s,
+                Ok(_) => {}
+                Err(e) => tracing::warn!(error = %e, "waiting for settings"),
+            }
+            tokio::time::sleep(delay).await;
+            delay = (delay * 2).min(Duration::from_secs(30));
+        }
+    }
+
     /// Hands a platform message to the engine.
     pub async fn send(&self, msg: &InboundMessage) -> Result<Receipt> {
         Ok(self.post("/v1/messages", msg).await?.json().await?)

@@ -13,11 +13,8 @@ use oshi_runtime::signing::FileKind;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::to_json;
 use crate::{ApiError, ApiResult, ApiState, Auth};
-
-fn to_json<T: serde::Serialize>(v: T) -> ApiResult<Json<Value>> {
-    Ok(Json(serde_json::to_value(v).map_err(Error::from)?))
-}
 
 fn require_admin(auth: &Auth) -> Result<(), ApiError> {
     auth.require(Scope::CharacterWrite)?;
@@ -234,7 +231,7 @@ pub async fn core_put(
         return Ok(too_large("Cubism Core", max));
     };
     let st = s.engine.live2d_core_install(bytes, None).await?;
-    Ok(Json(serde_json::to_value(st).map_err(Error::from)?).into_response())
+    Ok(to_json(st)?.into_response())
 }
 
 pub async fn core_delete(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {

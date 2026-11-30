@@ -1,7 +1,7 @@
 // Live countdowns and relative times, all driven by one ticker.
 
-import { h } from "../dom";
-import { fmtClock, fmtDateTime, fmtRelative } from "../i18n";
+import { h } from "@shared/dom";
+import { fmtClock, fmtDateTime, fmtRelative } from "@shared/i18n";
 
 type Tick = (now: number) => boolean | void;
 const ticks = new Set<{ el: Element; fn: Tick }>();

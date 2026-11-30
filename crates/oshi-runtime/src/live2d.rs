@@ -18,6 +18,7 @@ use std::path::{Component, Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use oshi_core::feature;
+use oshi_core::hash::sha256_hex;
 use oshi_core::paths::write_atomic;
 use oshi_core::rng::stable_hash;
 use oshi_core::text::{is_slug, slugify, truncate_chars};
@@ -25,7 +26,6 @@ use oshi_core::tool::{ToolOwner, ToolSpec};
 use oshi_core::{Error, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use crate::Engine;
 
@@ -678,7 +678,7 @@ impl Engine {
         }
         let info = CoreInfo {
             size: bytes.len() as u64,
-            sha256: hex::encode(Sha256::digest(&bytes)),
+            sha256: sha256_hex(&bytes),
             installed_at: self.now(),
             source_url,
         };

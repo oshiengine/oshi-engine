@@ -1,7 +1,7 @@
 // Long text editor with a save button that shows clean, unsaved and saved.
 
-import { flash, h } from "../dom";
-import { t } from "../i18n";
+import { flash, h } from "@shared/dom";
+import { t } from "@shared/i18n";
 import { icon } from "../icons";
 import { errorLine } from "./controls";
 import { usage } from "./meters";

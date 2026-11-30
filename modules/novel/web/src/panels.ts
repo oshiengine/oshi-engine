@@ -1,13 +1,14 @@
 // Places (where to go) and the backlog (what was said). On 16:9 they open
 // as a side panel and the stage makes room; on 1:2 as a bottom sheet.
 
-import { api, errorText } from "./api";
-import { fill, flash, h, reducedMotion, wide } from "./dom";
-import { fmtDay, fmtTime, t } from "./i18n";
+import { api, errorText } from "@shared/api";
+import { fill, flash, h, reducedMotion, wide } from "@shared/dom";
+import { fmtDay, fmtTime, t } from "@shared/i18n";
+import type { StoredMessage } from "@shared/types";
 import { icon, kindIcon } from "./icons";
 import { backdrop } from "./stage";
 import { lineNodes } from "./text";
-import type { NovelView, PickerScene, StoredMessage } from "./types";
+import type { Line, NovelView, PickerScene } from "./types";
 
 export type PanelKind = "map" | "backlog";
 
@@ -101,7 +102,7 @@ function placeCard(s: PickerScene, night: boolean, herName: string, onMove: (id:
 
 export class Backlog {
   /** Oldest first. */
-  messages: StoredMessage[] = [];
+  messages: Line[] = [];
   private done = false;
   private loadingOlder = false;
   private list = h("div.log-list");
@@ -167,7 +168,7 @@ export class Backlog {
     }
   }
 
-  add(m: StoredMessage) {
+  add(m: Line) {
     if (this.messages.some((x) => x.id === m.id)) return;
     this.messages.push(m);
     const row = this.row(m, this.messages[this.messages.length - 2]);
@@ -180,11 +181,11 @@ export class Backlog {
     } else this.list.append(...row);
   }
 
-  last(): StoredMessage | undefined {
+  last(): Line | undefined {
     return this.messages[this.messages.length - 1];
   }
 
-  private row(m: StoredMessage, prev?: StoredMessage): HTMLElement[] {
+  private row(m: Line, prev?: Line): HTMLElement[] {
     const out: HTMLElement[] = [];
     const day = fmtDay(m.created_at);
     if (!prev || fmtDay(prev.created_at) !== day) out.push(h("div.day", day));
