@@ -93,7 +93,7 @@ Every milestone follows these rules:
 - [x] `docker-compose-full.yml`: engine with every module and the sidecar services they need
 - [x] Compose files that work in Dokploy as they are: `env_file: .env`, named volumes, domains added in the Dokploy UI
 - [x] Core self-update inside the container (`/data/bin/oshi`, newest binary wins) and image updates through redeploy, both with backup and rollback
-- [ ] Release workflow publishes the image and the module tarballs; store index repository
+- [x] Release workflow publishes the image and the module tarballs; store index repository
 - [x] Dokploy template and a setup guide on the wiki
 
 ## 0.7 Browser and internet access
