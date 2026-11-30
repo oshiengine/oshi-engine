@@ -151,12 +151,20 @@ async fn tick(engine: &Engine, tick_secs: u64, n: u64) -> Result<TickReport> {
             .calendar_busy
             .swap(true, std::sync::atomic::Ordering::SeqCst)
     {
-        let e = engine.clone();
+        // Cleared on drop, even if the read panics, so reading never stops.
+        struct Done(Engine);
+        impl Drop for Done {
+            fn drop(&mut self) {
+                self.0
+                    .inner
+                    .calendar_busy
+                    .store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let done = Done(engine.clone());
         tokio::spawn(async move {
-            e.sync_due_calendars(now).await;
-            e.inner
-                .calendar_busy
-                .store(false, std::sync::atomic::Ordering::SeqCst);
+            done.0.sync_due_calendars(now).await;
+            drop(done);
         });
     }
     if cfg.life.enabled {

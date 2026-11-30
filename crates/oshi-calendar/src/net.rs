@@ -84,7 +84,9 @@ impl Fetcher {
                 " (calendar)"
             ));
         if !allow_private {
-            b = b.dns_resolver(Arc::new(PublicResolver));
+            // Direct only: through a proxy the address check would see the
+            // proxy, not the calendar server.
+            b = b.dns_resolver(Arc::new(PublicResolver)).no_proxy();
         }
         Self {
             http: b.build().unwrap_or_default(),
