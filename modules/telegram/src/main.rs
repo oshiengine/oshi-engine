@@ -2,7 +2,8 @@
 //!
 //! Long-polls the Telegram Bot API, forwards messages to the engine and
 //! delivers her replies with a typing indicator. Photos and voice messages
-//! are uploaded to the engine, which describes and transcribes them.
+//! are uploaded to the engine, which describes and transcribes them. The
+//! "/" menu of private chats lists the commands the engine answers.
 //! Settings come from the engine (`bot_token`), so the token never sits in
 //! this process's command line or environment.
 
@@ -83,6 +84,7 @@ async fn main() -> anyhow::Result<()> {
         .context("Telegram rejected the bot token")?;
     tracing::info!(bot = %me.username.clone().unwrap_or_default(), "telegram bot ready");
     let stickers = load_stickers(&bot, &settings.sticker_sets).await;
+    register_commands(&client, &bot).await;
     let state = Arc::new(State {
         bot,
         client: client.clone(),
@@ -124,6 +126,37 @@ async fn main() -> anyhow::Result<()> {
     poll(&client, &state, &settings.allowed_chats).await;
     events.abort();
     Ok(())
+}
+
+/// Puts the engine's commands in the "/" menu of private chats. The engine
+/// answers them itself; this only lists them.
+async fn register_commands(client: &ModuleClient, bot: &Bot) {
+    let commands = match client.commands().await {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!(error = %e, "could not read the engine's commands");
+            return;
+        }
+    };
+    // Telegram takes 1-32 of a-z, 0-9 and _, and up to 256 characters of description.
+    let menu: Vec<(String, String)> = commands
+        .into_iter()
+        .filter(|c| {
+            (1..=32).contains(&c.command.len())
+                && c.command
+                    .chars()
+                    .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
+                && !c.description.trim().is_empty()
+        })
+        .map(|c| (c.command, c.description.chars().take(256).collect()))
+        .collect();
+    if menu.is_empty() {
+        return;
+    }
+    match bot.set_my_commands(&menu).await {
+        Ok(_) => tracing::info!(count = menu.len(), "command menu set"),
+        Err(e) => tracing::warn!(error = %e, "could not set the command menu"),
+    }
 }
 
 /// Static and animated stickers from the configured sets, by emoji.

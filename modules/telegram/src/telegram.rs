@@ -214,6 +214,19 @@ impl Bot {
         self.call("sendSticker", body).await
     }
 
+    /// Sets the command menu of private chats, as `(command, description)`.
+    pub async fn set_my_commands(&self, commands: &[(String, String)]) -> anyhow::Result<bool> {
+        let list: Vec<_> = commands
+            .iter()
+            .map(|(c, d)| json!({ "command": c, "description": d }))
+            .collect();
+        self.call(
+            "setMyCommands",
+            json!({ "commands": list, "scope": { "type": "all_private_chats" } }),
+        )
+        .await
+    }
+
     pub async fn get_sticker_set(&self, name: &str) -> anyhow::Result<StickerSet> {
         self.call("getStickerSet", json!({ "name": name })).await
     }

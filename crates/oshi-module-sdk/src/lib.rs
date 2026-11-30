@@ -23,6 +23,7 @@ use std::future::Future;
 use std::time::Duration;
 
 use futures::{SinkExt, StreamExt};
+use oshi_core::command::CommandInfo;
 use oshi_core::event::EventEnvelope;
 use oshi_core::message::{InboundMessage, MediaInfo, Receipt};
 use oshi_core::tool::ToolResult;
@@ -151,6 +152,12 @@ impl ModuleClient {
             tokio::time::sleep(delay).await;
             delay = (delay * 2).min(Duration::from_secs(30));
         }
+    }
+
+    /// The commands the engine answers in chats, with descriptions in its
+    /// default language, for the platform's command menu.
+    pub async fn commands(&self) -> Result<Vec<CommandInfo>> {
+        Ok(self.get("/v1/commands").await?.json().await?)
     }
 
     /// Hands a platform message to the engine.

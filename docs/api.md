@@ -56,6 +56,7 @@ GET  /v1/media/{id}                            module keys, admins, the user it 
 GET  /v1/chats                                 chat:read   (user keys see their own chats)
 GET  /v1/chats/{id}/messages?before=&limit=    chat:read
 GET  /v1/tools                                 status:read
+GET  /v1/commands?locale=                      any key: chat commands the engine answers, for platform menus
 POST /v1/tools/results                         tools:provide  ToolResult
 GET  /v1/events                                events:subscribe (WebSocket)
 
@@ -321,7 +322,7 @@ Browsers may call the API from `server.public_url`, `server.chat_url`, `server.n
  "reply_to_external_id": null, "sent_at": "2026-11-29T20:14:00Z", "addressed": true}
 ```
 
-`addressed` is false for group messages that do not mention her; they are stored for context but get no reply. On a platform served by a UI part (`novel`, later `webchat`), a user key, or an admin key bound to a user, posts as its own user: the engine ignores `sender` and, for `novel`, also `chat` (every user has one novel chat), so both can be left out. A user key always lands in its own private chat, whatever `chat` says, its `sent_at` is ignored, and it gets 403 on a platform a connected module serves (it cannot write into someone's Telegram chat). Modules must send `chat.id` and `sender.id`. Text longer than 8000 characters gets 400. For `novel` the receipt is `accepted` with a `notice` such as "Mika is not here. Your words wait until you meet." when she is elsewhere or asleep; see [novel.md](novel.md). The receipt status is `accepted`, `duplicate` (same `external_id`), `ignored` (unknown sender, disabled user or feature, a `/link` message or the answer to its question; `notice` holds text the module may show) or `pending` (waiting for owner approval). When `answer` is true the notice answers what the sender just did and should be shown every time.
+`addressed` is false for group messages that do not mention her; they are stored for context but get no reply. On a platform served by a UI part (`novel`, later `webchat`), a user key, or an admin key bound to a user, posts as its own user: the engine ignores `sender` and, for `novel`, also `chat` (every user has one novel chat), so both can be left out. A user key always lands in its own private chat, whatever `chat` says, its `sent_at` is ignored, and it gets 403 on a platform a connected module serves (it cannot write into someone's Telegram chat). Modules must send `chat.id` and `sender.id`. Text longer than 8000 characters gets 400. For `novel` the receipt is `accepted` with a `notice` such as "Mika is not here. Your words wait until you meet." when she is elsewhere or asleep; see [novel.md](novel.md). The receipt status is `accepted`, `duplicate` (same `external_id`), `ignored` (unknown sender, disabled user or feature, a `/help` or `/link` message or the answer to the link question; `notice` holds text the module may show) or `pending` (waiting for owner approval). When `answer` is true the notice answers what the sender just did and should be shown every time.
 
 An attachment can carry a `media_id` from `POST /v1/media`: `{"kind": "image", "media_id": "0193…"}`. Kinds are `image`, `audio`, `video`, `file` and `sticker` (`name` holds the emoji). The sender must have uploaded the file and it must not belong to another message yet; otherwise the id is dropped. The message is stored at once and the receipt comes back before anything is read. When the user has `attachments` on, photos are described by `llm.vision` and audio is transcribed by `llm.transcription` in the background, then the stored text becomes e.g.
 
@@ -358,6 +359,25 @@ Photos of her that she can send with `send_photo`. Each entry is `{"id", "media_
 `links` comes from the `link_url` of each connected module. The person opens a link, or sends `/link K7QM4XPA` from the account they want to link. Codes have the same format as setup and invite codes: 8 characters without look-alikes (no 0/O, 1/I/L), where case, spaces and punctuation do not matter. They are stored as SHA-256, work once and expire after 15 minutes. A user keeps at most 3 open codes; a new one drops the oldest.
 
 The engine handles `/link <code>` (any case, `/link@bot <code>` too) before the unknown-user policy, on every platform, and never stores the message. A valid code does not link yet: the receipt is `ignored`, with `answer: true` and a `notice` that names the user and asks for a yes ("Link this account to Ana? Your chats here will move to Ana, who can then read them."). The next message from that account, within 10 minutes, is the answer and is not stored either: `yes` (or `y`) links, anything else cancels. Other notices say already linked, "not valid or expired", or that the account belongs to someone. A code moves an account only when it is new or belongs to a guest without a login; an account of a member, admin, the owner or anyone who signs in stays put, and only an admin can move it with `POST /v1/users/{id}/identities`. A moved account takes that guest's chats and messages on this platform along, and a guest left with no accounts is deleted after its memories move over. After 5 wrong codes in an hour, an account gets "too many wrong codes" until the hour is over.
+
+## Chat commands
+
+The engine answers `/help` itself, on every platform a module serves. `/commands` and `/info` are the same command; any case and `/help@bot` work too. Like `/link`, it is handled before the unknown-user policy, so strangers get it as well, and neither the message nor the answer is stored. It also leaves an open link question open. The receipt is `ignored` with `answer: true`, and its `notice` holds the list in the sender's language, or in `locale.default` for an account nobody owns:
+
+```
+Commands:
+/help - List the commands
+/link <code> - Link this account with a code from the web chat or the settings
+
+Anything else you write goes to Mika.
+```
+
+`GET /v1/commands` gives the same list for a platform's own command menu, in `?locale=` or the default locale:
+
+```json
+[{"command": "help", "args": "", "description": "List the commands"},
+ {"command": "link", "args": "<code>", "description": "Link this account with a code from the web chat or the settings"}]
+```
 
 ## Events
 

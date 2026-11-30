@@ -97,6 +97,20 @@ pub async fn list_tools(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json
     to_json(s.engine.tools())
 }
 
+#[derive(Deserialize)]
+pub struct CommandsQuery {
+    locale: Option<String>,
+}
+
+/// Commands the engine answers in chats, for platform command menus.
+pub async fn list_commands(
+    State(s): State<ApiState>,
+    _auth: Auth,
+    Query(q): Query<CommandsQuery>,
+) -> ApiResult<Json<Value>> {
+    to_json(s.engine.commands(q.locale.as_deref()))
+}
+
 pub async fn tool_result(
     State(s): State<ApiState>,
     auth: Auth,

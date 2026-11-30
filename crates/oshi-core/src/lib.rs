@@ -5,6 +5,7 @@
 //! Behaviour lives in the subsystem crates.
 
 pub mod character;
+pub mod command;
 pub mod config;
 pub mod config_schema;
 pub mod emotion;

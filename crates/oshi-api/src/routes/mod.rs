@@ -64,6 +64,7 @@ pub fn all() -> Router<ApiState> {
         .route("/v1/chats", get(chat::list_chats))
         .route("/v1/chats/{id}/messages", get(chat::chat_messages))
         .route("/v1/tools", get(chat::list_tools))
+        .route("/v1/commands", get(chat::list_commands))
         .route("/v1/tools/results", post(chat::tool_result))
         .route("/v1/events", get(events::stream))
         // files; the size limit is media.max_upload_mb, checked per request

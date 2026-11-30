@@ -12,6 +12,7 @@
 pub mod background;
 pub mod bus;
 pub mod calendar;
+mod commands;
 mod inbound;
 mod life;
 mod link;

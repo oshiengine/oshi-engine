@@ -113,9 +113,13 @@ impl Engine {
         if !matches!(sender, Sender::User(_)) && msg.sender.id.trim().is_empty() {
             return Err(Error::invalid("sender.id is required"));
         }
-        // `/link <code>` from a platform account, and the answer to the
-        // question it asks; neither is stored.
+        // `/help` and `/link <code>` from a platform account, and the answer
+        // to the link question; none of them is stored. `/help` comes first
+        // so an open link question stays open.
         if !matches!(sender, Sender::User(_)) {
+            if crate::commands::is_help(&msg.text) {
+                return self.help(&msg).await;
+            }
             if let Some(code) = crate::link::parse_link_command(&msg.text) {
                 return self.link_with_code(&msg, &code).await;
             }

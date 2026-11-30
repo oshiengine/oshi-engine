@@ -14,6 +14,13 @@ engine-link-cancelled = Not linked.
 engine-link-taken = This account already belongs to someone. Only an admin can move it, in the settings.
 engine-error-generic = Something went wrong on the server. Try again in a moment.
 
+# Chat commands: the /help answer and the platform command menus
+engine-help-title = Commands:
+engine-help-footer = Anything else you write goes to { $name }.
+engine-command-help = List the commands
+engine-command-link = Link this account with a code from the web chat or the settings
+engine-command-link-args = <code>
+
 # Novel mode: what someone sees after speaking when she cannot hear them
 engine-novel-not-here = { $name } is not here. Your words wait until you meet.
 engine-novel-asleep = { $name } is asleep. Your words wait until { $name } wakes up.
