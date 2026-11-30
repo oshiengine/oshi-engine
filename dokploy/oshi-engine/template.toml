@@ -11,7 +11,7 @@ host = "${main_domain}"
 # The setup code for the first login is in the service logs.
 [config.env]
 OSHI_PUBLIC_URL = "https://${main_domain}"
-OSHI_INSTALL_MODULES = "webchat,novel,settings"
+OSHI_INSTALL_MODULES = "webchat,webchat-themes,webchat-stickers,webchat-attachments,novel,settings"
 OSHI_CHARACTER__TIMEZONE = "UTC"
 OSHI_LLM__PROVIDERS__LOCAL__BASE_URL = "http://ollama:11434/v1"
 OSHI_LLM__PROVIDERS__LOCAL__API_KEY = ""

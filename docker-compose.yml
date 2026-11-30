@@ -16,7 +16,7 @@ services:
       - path: .env
         required: false
     environment:
-      OSHI_INSTALL_MODULES: ${OSHI_INSTALL_MODULES:-webchat,novel,settings}
+      OSHI_INSTALL_MODULES: ${OSHI_INSTALL_MODULES:-webchat,webchat-themes,webchat-stickers,webchat-attachments,novel,settings}
     expose:
       - "7420"
     volumes:

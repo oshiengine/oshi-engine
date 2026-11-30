@@ -152,7 +152,7 @@ Choices made while working through the roadmap without the owner at hand. Each e
 ## Docker and Dokploy (0.6)
 
 - The image is built from the release archives, not from source, so the binary in the image is byte for byte the one on the release page and the one the updater installs. Base image `debian:trixie-slim` with `tini` and `ca-certificates`; it runs as uid 1000.
-- Release binaries are now built on Ubuntu 22.04 runners, so they need glibc 2.35 instead of 2.38 and run on Debian 12 and Ubuntu 22.04.
+- Release binaries are now built on Ubuntu 22.04 runners, so they need glibc 2.34 (checked on the built binaries) instead of 2.38 and run on Debian 12 and Ubuntu 22.04.
 - `latest` points at the newest release that is not a prerelease, the same as `stable`. `beta` follows every release.
 - The bundled store is generated per architecture next to the image (`docker/context.sh`), with relative artifact paths. Modules installed from it record the online store as their source, so they update from there.
 - `OSHI_INSTALL_MODULES` installs each module once per volume. A module the owner removes does not come back on the next start; one that failed to install is tried again.
