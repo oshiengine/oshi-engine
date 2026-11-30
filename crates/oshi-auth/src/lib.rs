@@ -5,6 +5,7 @@
 //! stored in clear for lookup; only the SHA-256 of the secret is stored.
 //! The secret has 192 bits of entropy, so a fast hash is enough.
 
+pub mod invite;
 pub mod limit;
 pub mod login;
 pub mod setup;

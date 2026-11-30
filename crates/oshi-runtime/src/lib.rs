@@ -157,6 +157,8 @@ pub(crate) struct Inner {
     pub background_active: std::sync::atomic::AtomicBool,
     /// Platforms of enabled modules without a process, by module id.
     pub ui_platforms: RwLock<HashMap<String, Vec<Platform>>>,
+    /// Capabilities and sticker emoji of client platforms, by platform.
+    pub client_caps: RwLock<HashMap<String, ClientCaps>>,
     /// Where she and the users are in novel mode.
     pub novel: novel::NovelState,
     /// Key for signed file URLs, read once.
@@ -185,6 +187,9 @@ mod erased {
 
 const EMOTION_KEY: &str = "emotion.state";
 const WATCHER_STATS_KEY: &str = "watcher.correction_stats";
+
+/// Capabilities and sticker emoji of a client platform.
+pub type ClientCaps = (Vec<String>, Vec<String>);
 
 /// See [`Engine::personality_for_prompt`].
 pub fn persona_text(raw: &str) -> String {
@@ -299,6 +304,7 @@ impl Engine {
             media: Default::default(),
             background_active: std::sync::atomic::AtomicBool::new(false),
             ui_platforms: RwLock::new(HashMap::new()),
+            client_caps: RwLock::new(HashMap::new()),
             novel: Default::default(),
             signing_key: Mutex::new(None),
             shutdown,
@@ -700,6 +706,15 @@ impl Engine {
             *ui = map;
         }
         self.inner.scheduler.wake();
+    }
+
+    /// What browser clients can show besides text, by platform, from the
+    /// extensions of their UI module: capabilities and sticker emoji.
+    /// Replaces what was set before.
+    pub fn set_client_caps(&self, caps: HashMap<String, ClientCaps>) {
+        if let Ok(mut m) = self.inner.client_caps.write() {
+            *m = caps;
+        }
     }
 
     /// Platforms of enabled UI-only modules, by module id.

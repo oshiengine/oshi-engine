@@ -174,6 +174,8 @@ guest_features = ["chat"]
 session_days = 30                # how long a login stays signed in
 max_failed_logins = 10           # per username and per client address...
 failed_login_window_minutes = 15 # ...within this window, then 429 until it passes
+signup = "invite"                # web chat sign-up: off, invite or open
+invite_days = 7                  # how long an invite code works
 
 [memory]
 fresh_context_messages = 3

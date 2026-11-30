@@ -52,6 +52,12 @@ def main() -> int:
                 continue
             print(f"{meta['id']}: {ui['entry']} is missing, build the UI first", file=sys.stderr)
             return 1
+        ext = manifest.get("extension") or {}
+        listed = [t["css"] for t in ext.get("themes", [])] + [x["file"] for x in ext.get("stickers", [])]
+        missing = [f for f in listed if not (mod_dir / f).is_file()]
+        if missing:
+            print(f"{meta['id']}: {', '.join(missing)} missing", file=sys.stderr)
+            return 1
         target = arch if native else "any"
         stage = out / "stage" / meta["id"]
         if stage.exists():

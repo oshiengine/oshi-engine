@@ -8,6 +8,7 @@
 
 pub mod chats;
 pub mod incidents;
+pub mod invites;
 pub mod keys;
 pub mod logins;
 pub mod media;

@@ -75,6 +75,18 @@ pub struct ModuleManager {
     env: RwLock<EnvVars>,
 }
 
+/// An enabled extension of a UI part.
+#[derive(Debug, Clone)]
+pub struct Extension {
+    pub module: String,
+    pub version: Version,
+    /// The module directory.
+    pub dir: PathBuf,
+    /// Its `files` directory, served to clients.
+    pub files: Option<PathBuf>,
+    pub spec: crate::manifest::ExtensionSpec,
+}
+
 /// A module setting set in env.
 #[derive(Debug, Clone)]
 struct LockedSetting {
@@ -527,6 +539,41 @@ impl ModuleManager {
     /// Platforms of enabled modules without a process, by module id. Such a
     /// module never says hello; its browser clients post as users, so its
     /// manifest `platforms` count as active while it is enabled.
+    /// Enabled extensions of the UI module `target`, in id order.
+    pub fn extensions_of(&self, target: &str) -> Vec<Extension> {
+        let mut out = Vec::new();
+        for id in installed_ids(&self.paths) {
+            let Ok(Some(st)) = load_state(&self.paths, &id) else {
+                continue;
+            };
+            if !st.enabled || st.held.is_some() {
+                continue;
+            }
+            let dir = st.dir(&self.paths);
+            let Ok(man) = Manifest::load(&dir) else {
+                continue;
+            };
+            if man.validate(&self.engine).is_err() {
+                continue;
+            }
+            let Some(spec) = man.extension else {
+                continue;
+            };
+            if spec.extends != target {
+                continue;
+            }
+            let files = spec.files_dir().map(|f| dir.join(f));
+            out.push(Extension {
+                module: id,
+                version: man.module.version,
+                dir,
+                files,
+                spec,
+            });
+        }
+        out
+    }
+
     pub fn ui_platforms(&self) -> Vec<(String, Vec<String>)> {
         let mut out = Vec::new();
         for id in installed_ids(&self.paths) {
@@ -1458,6 +1505,19 @@ fn check_ui_files(man: &Manifest, dir: &Path) -> Result<()> {
             man.module.id, ui.entry
         )));
     }
+    // An extension ships every theme and sticker it lists.
+    if let Some(x) = &man.extension {
+        let files = x
+            .themes
+            .iter()
+            .map(|t| t.css.as_str())
+            .chain(x.stickers.iter().map(|s| s.file.as_str()));
+        for f in files {
+            if !dir.join(f.trim()).is_file() {
+                return Err(Error::invalid(format!("{}: {f} is missing", man.module.id)));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -1515,6 +1575,7 @@ fn placeholder(st: &InstalledModule) -> Manifest {
         },
         entry: None,
         ui: None,
+        extension: None,
         settings: Default::default(),
     }
 }

@@ -327,6 +327,8 @@ pub fn settings_schema() -> BTreeMap<String, Field> {
         "auth.failed_login_window_minutes",
         int().min(1.0).unit("minutes"),
     );
+    s.add("auth.signup", one_of(&["off", "invite", "open"]));
+    s.add("auth.invite_days", int().range(1.0, 365.0).unit("days"));
 
     s.add("memory", section());
     s.add("memory.fresh_context_messages", int());

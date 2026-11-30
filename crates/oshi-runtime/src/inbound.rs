@@ -58,6 +58,33 @@ impl Engine {
             msg.chat.kind = ChatKind::Private;
             msg.chat.title = None;
             msg.addressed = true;
+        } else if let Sender::User(uid) = &sender
+            && self.is_client_platform(&msg.platform)
+        {
+            // Web chat and other browser parts: one private chat per user,
+            // whatever the client sent.
+            msg.chat.id = uid.to_string();
+            msg.chat.kind = ChatKind::Private;
+            msg.chat.title = None;
+            msg.addressed = true;
+            // Files only of the kinds an installed extension turns on.
+            let caps = self.platform_caps(&msg.platform);
+            msg.attachments.retain(|a| match a.kind {
+                oshi_core::message::AttachmentKind::Image => {
+                    caps.has(oshi_core::module::capability::PHOTOS)
+                }
+                oshi_core::message::AttachmentKind::Audio => {
+                    caps.has(oshi_core::module::capability::AUDIO_IN)
+                }
+                oshi_core::message::AttachmentKind::Sticker => {
+                    a.media_id.is_none()
+                        && a.name.as_ref().is_some_and(|e| caps.stickers.contains(e))
+                }
+                _ => false,
+            });
+            if msg.text.trim().is_empty() && msg.attachments.is_empty() {
+                return Err(Error::invalid("this chat does not take that kind of file"));
+            }
         }
         if msg.chat.id.trim().is_empty() {
             return Err(Error::invalid("chat.id is required"));

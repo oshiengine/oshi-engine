@@ -12,7 +12,7 @@
 
 use axum::Json;
 use axum::body::Body;
-use axum::extract::{Request, State};
+use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use oshi_core::Error;
@@ -72,7 +72,7 @@ fn own_domain_part<'a>(
 }
 
 /// Where a part lives: its own URL, else `public_url` + route, else the route.
-fn part_url(cfg: &ServerConfig, p: &UiPart) -> (String, bool) {
+pub(crate) fn part_url(cfg: &ServerConfig, p: &UiPart) -> (String, bool) {
     if p.standalone
         && cfg.own_host(&p.part).is_some()
         && let Some(u) = cfg.part_url(&p.part)
@@ -119,6 +119,87 @@ pub async fn info(State(s): State<ApiState>) -> Json<Value> {
         "public_url": cfg.public_base(),
         "parts": parts,
     }))
+}
+
+/// `GET /v1/ui/{module}/extensions`: enabled extensions of a UI module
+/// with their themes, stickers and attachment kinds, file paths turned
+/// into URLs. Public, like the part's own files.
+pub async fn extensions(State(s): State<ApiState>, Path(module): Path<String>) -> Json<Value> {
+    let list: Vec<Value> = s
+        .modules
+        .extensions_of(&module)
+        .iter()
+        .map(|x| {
+            let base = format!("/v1/ui/{module}/ext/{}", x.module);
+            // Paths in the manifest start with the `files` directory.
+            let url = |p: &str| {
+                let rel = x
+                    .spec
+                    .files_dir()
+                    .and_then(|f| {
+                        std::path::Path::new(p.trim())
+                            .strip_prefix(f)
+                            .ok()
+                            .map(|r| r.to_path_buf())
+                    })
+                    .map(|r| r.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_default();
+                format!("{base}/{rel}")
+            };
+            json!({
+                "module": x.module,
+                "version": x.version.to_string(),
+                "themes": x.spec.themes.iter().map(|t| json!({
+                    "id": t.id,
+                    "name": if t.name.trim().is_empty() { t.id.clone() } else { t.name.clone() },
+                    "scheme": t.scheme,
+                    "css": url(&t.css),
+                })).collect::<Vec<_>>(),
+                "stickers": x.spec.stickers.iter().map(|st| json!({
+                    "emoji": st.emoji.trim(),
+                    "url": url(&st.file),
+                })).collect::<Vec<_>>(),
+                "attachments": x.spec.attachments,
+            })
+        })
+        .collect();
+    Json(json!({ "module": module, "extensions": list }))
+}
+
+/// `GET /v1/ui/{module}/ext/{ext}/{*path}`: a file from the `files`
+/// directory of an enabled extension of `module`. Nothing else in the
+/// extension directory is reachable.
+pub async fn extension_file(
+    State(s): State<ApiState>,
+    Path((module, ext, path)): Path<(String, String, String)>,
+    req: Request,
+) -> Response {
+    let host = request_host(req.headers(), req.uri());
+    let Some(dir) = s
+        .modules
+        .extensions_of(&module)
+        .into_iter()
+        .find(|x| x.module == ext)
+        .and_then(|x| x.files)
+    else {
+        return finish(
+            plain(StatusCode::NOT_FOUND, "engine-ui-missing"),
+            host.as_deref(),
+            false,
+        );
+    };
+    let resp = match ServeDir::new(dir)
+        .oneshot(file_request(
+            req.method(),
+            req.headers(),
+            &format!("/{path}"),
+        ))
+        .await
+    {
+        Ok(r) => r.map(Body::new),
+        Err(never) => match never {},
+    };
+    finish(resp, host.as_deref(), false)
 }
 
 /// `wasm` allows WebAssembly to compile (no JS eval): the novel part needs

@@ -35,8 +35,11 @@ pub struct ModuleHello {
 pub mod capability {
     /// Outbound stickers chosen by emoji.
     pub const STICKERS: &str = "stickers";
-    /// Outbound photos (`Attachment` with a `media_id`).
+    /// Outbound photos (`Attachment` with a `media_id`). For browser
+    /// clients it also means people can send photos.
     pub const PHOTOS: &str = "photos";
+    /// Browser clients: people can send voice messages and audio files.
+    pub const AUDIO_IN: &str = "audio_in";
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

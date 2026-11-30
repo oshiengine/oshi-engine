@@ -360,6 +360,17 @@ impl Engine {
                 }
             }
         }
+        // Browser clients: from the extensions of their UI module.
+        if let Ok(m) = self.inner.client_caps.read()
+            && let Some((c, stickers)) = m.get(platform.as_str())
+        {
+            caps.capabilities.extend(c.iter().cloned());
+            for s in stickers {
+                if !caps.stickers.iter().any(|x| x == s) {
+                    caps.stickers.push(s.clone());
+                }
+            }
+        }
         caps
     }
 

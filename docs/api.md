@@ -40,6 +40,10 @@ POST /v1/auth/logout                           any key: revokes the calling sess
 GET  /v1/auth/me                               any key: who the key belongs to
 POST /v1/auth/password                         session keys: {current, new}
 GET  /v1/auth/setup | POST /v1/auth/setup      public: first-start setup of the owner login
+GET  /v1/auth/signup | POST /v1/auth/signup    public: sign-up mode; {username, password, display_name?, invite?} → session
+GET/POST /v1/auth/invites | DELETE /v1/auth/invites/{id}   users:read / users:write
+GET  /v1/ui/{module}/extensions                public: themes, stickers and attachments of a UI part
+GET  /v1/ui/{module}/ext/{extension}/{*path}   public: files of an extension
 GET/POST /v1/logins | PATCH/DELETE /v1/logins/{id}   keys:manage
 
 POST /v1/messages                              chat:send   InboundMessage → Receipt (novel clients: {"platform": "novel", "text"})
@@ -172,6 +176,16 @@ The token is a normal API key: send it as `Authorization: Bearer` (or `?token=` 
 `GET /v1/auth/setup` (public) answers `{"needed": true}` while no login exists. Then the engine keeps a one-time setup code in `<data>/run/setup-code` (mode 0600) and writes it to the log at warn level on every start: "open the settings UI and enter this setup code: K7QM-4XPA". `oshi init` prints it too. Codes have 8 characters without look-alikes; case, spaces and the dash do not matter.
 
 `POST /v1/auth/setup` (public) with `{"code", "username", "password", "display_name"?}` creates the owner login and answers like a login. It creates the owner user first if there is none, named `display_name` or the username, with the default locale and her time zone, as `oshi init` does. A wrong code is 403 and counts against the client address like a failed login; a short password or a bad username is 400 and leaves the code valid. Once any login exists the code file is gone, setup answers 409 and `needed` is false. Deleting the last login opens the setup again with a new code in the log.
+
+### Signing up from the web chat
+
+`auth.signup` decides who can create their own login: `off`, `invite` (the default) or `open`. `GET /v1/auth/signup` (public) answers `{"mode", "min_password"}`.
+
+`POST /v1/auth/signup` (public) with `{"username", "password", "display_name"?, "invite"?}` creates a `user` level login and answers like a login, plus `pending` and `display_name`. With an invite code the login acts as the user the invite names, or a new member when it names none. With `open` and no code, a new guest is made and `users.unknown_users` applies: `ignore` refuses the sign-up, `pending` creates the user disabled until an admin approves it (she does not answer before), `guest` lets them chat at once. Wrong invite codes count like failed logins (429 after too many).
+
+`POST /v1/auth/invites` (users:write) with `{"user_id"?, "note"?}` answers the invite with its `code` (`XXXX-XXXX`, shown once) and `url`, the web chat address with `#signup/<code>`. An invite for an existing user is how someone she knows from Telegram gets a web login that shares the same chats and memories. Codes work once and for `auth.invite_days`. `GET /v1/auth/invites` lists them without codes, `DELETE` withdraws one.
+
+Keys at the `user` level, which is what sign-ups and web chat logins get, read her name and time zone from `GET /v1/character/profile`; the personality text and the other profile fields are for staff keys.
 
 ### Managing logins
 

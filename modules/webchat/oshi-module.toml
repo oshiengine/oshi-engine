@@ -1,0 +1,16 @@
+[module]
+id = "webchat"
+name = "Web chat"
+version = "0.5.0"
+kind = "ui"
+description = "Chat with her in the browser, like a messaging app. Themes, stickers and attachments come from sub-modules."
+engine = ">=0.5.0"
+# Browser clients of this part sign in as users and post on this platform.
+platforms = ["webchat"]
+
+# No [entry]: the engine serves the files itself. `npm run build` in web/
+# fills ui/.
+[ui]
+route = "/"
+entry = "ui/index.html"
+standalone = true

@@ -7,6 +7,7 @@ mod media;
 mod modules;
 mod novel;
 mod people;
+mod signup;
 mod system;
 pub mod updates;
 
@@ -31,12 +32,20 @@ pub fn all() -> Router<ApiState> {
         .route("/v1/settings/schema", get(system::settings_schema_route))
         .route("/v1/queue", get(system::queue))
         .route("/v1/ui", get(ui::info))
+        .route("/v1/ui/{module}/extensions", get(ui::extensions))
+        .route("/v1/ui/{module}/ext/{ext}/{*path}", get(ui::extension_file))
         // logins and sessions
         .route("/v1/auth/login", post(auth::login))
         .route("/v1/auth/logout", post(auth::logout))
         .route("/v1/auth/me", get(auth::me))
         .route("/v1/auth/password", post(auth::change_password))
         .route("/v1/auth/setup", get(auth::setup_status).post(auth::setup))
+        .route("/v1/auth/signup", get(signup::status).post(signup::signup))
+        .route(
+            "/v1/auth/invites",
+            get(signup::list_invites).post(signup::create_invite),
+        )
+        .route("/v1/auth/invites/{id}", delete(signup::delete_invite))
         .route("/v1/logins", get(auth::list).post(auth::create))
         .route("/v1/logins/{id}", patch(auth::patch).delete(auth::remove))
         .route("/v1/models/profiles", get(system::model_profiles))

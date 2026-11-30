@@ -26,7 +26,7 @@ fn to_json<T: serde::Serialize>(v: T) -> ApiResult<Json<Value>> {
     Ok(Json(serde_json::to_value(v).map_err(Error::from)?))
 }
 
-fn session_json(k: &IssuedKey, l: &LoginRecord) -> Json<Value> {
+pub(crate) fn session_json(k: &IssuedKey, l: &LoginRecord) -> Json<Value> {
     Json(json!({
         "token": k.token,
         "key_id": k.record.id,
@@ -68,13 +68,13 @@ async fn ensure_setup_code(s: &ApiState) -> oshi_core::Result<bool> {
 }
 
 /// Limits from the live config.
-struct Limits {
+pub(crate) struct Limits {
     max: u32,
     window: Duration,
-    session_days: u32,
+    pub(crate) session_days: u32,
 }
 
-fn limits(s: &ApiState) -> Limits {
+pub(crate) fn limits(s: &ApiState) -> Limits {
     let a = s.engine.config().auth;
     Limits {
         max: a.max_failed_logins.max(1),
@@ -87,12 +87,12 @@ fn user_key(name: &str) -> String {
     format!("user:{}", name.trim().to_ascii_lowercase())
 }
 
-fn ip_key(ip: &str) -> String {
+pub(crate) fn ip_key(ip: &str) -> String {
     format!("ip:{ip}")
 }
 
 /// 429 while any of `keys` has too many recent failures.
-fn check_limits(s: &ApiState, keys: &[&str], l: &Limits) -> ApiResult<()> {
+pub(crate) fn check_limits(s: &ApiState, keys: &[&str], l: &Limits) -> ApiResult<()> {
     let now = s.engine.now();
     for k in keys {
         if let Some(secs) = s.limiter.blocked_for(k, l.max, l.window, now) {
@@ -105,7 +105,7 @@ fn check_limits(s: &ApiState, keys: &[&str], l: &Limits) -> ApiResult<()> {
     Ok(())
 }
 
-fn record_failure(s: &ApiState, keys: &[&str], l: &Limits) {
+pub(crate) fn record_failure(s: &ApiState, keys: &[&str], l: &Limits) {
     let now = s.engine.now();
     for k in keys {
         s.limiter.fail(k, l.window, now);
@@ -113,7 +113,7 @@ fn record_failure(s: &ApiState, keys: &[&str], l: &Limits) {
 }
 
 /// Runs argon2 off the async threads.
-async fn hash(password: String) -> ApiResult<String> {
+pub(crate) async fn hash(password: String) -> ApiResult<String> {
     Ok(
         tokio::task::spawn_blocking(move || login::hash_password(&password))
             .await

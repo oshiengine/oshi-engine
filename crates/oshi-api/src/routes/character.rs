@@ -4,7 +4,7 @@ use chrono::NaiveDate;
 use oshi_core::Error;
 use oshi_core::character::CharacterProfile;
 use oshi_core::ids::{MemoryId, StanceId, UserId};
-use oshi_core::scope::Scope;
+use oshi_core::scope::{AccessLevel, Scope};
 use oshi_store::{MemoryKind, MemoryQuery};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -16,8 +16,18 @@ fn to_json<T: serde::Serialize>(v: T) -> ApiResult<Json<Value>> {
     Ok(Json(serde_json::to_value(v).map_err(Error::from)?))
 }
 
+/// People chatting with her (user keys) see her, not how she is made.
+fn is_chat_client(auth: &Auth) -> bool {
+    matches!(auth.0.level, AccessLevel::User | AccessLevel::Module)
+}
+
 pub async fn get_personality(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
     auth.require(Scope::CharacterRead)?;
+    if is_chat_client(&auth) {
+        return Err(crate::ApiError(Error::forbidden(
+            "the personality is for the owner and admins",
+        )));
+    }
     to_json(json!({ "text": s.engine.personality() }))
 }
 
@@ -33,7 +43,12 @@ pub async fn put_personality(
 
 pub async fn get_profile(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
     auth.require(Scope::CharacterRead)?;
-    to_json(s.engine.config().character)
+    let p = s.engine.config().character;
+    if is_chat_client(&auth) {
+        // Her name and where she lives; the tuning knobs stay private.
+        return to_json(json!({ "name": p.name, "timezone": p.timezone }));
+    }
+    to_json(p)
 }
 
 pub async fn put_profile(

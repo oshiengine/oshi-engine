@@ -87,6 +87,16 @@ Choices made while working through the roadmap without the owner at hand. Each e
 - `/novel` pages get `script-src 'self' 'wasm-unsafe-eval'`: Cubism Core compiles WebAssembly, which browsers refuse without it. It does not allow JavaScript `eval`; the other UI parts keep `script-src 'self'`.
 - Cubism 2 models are refused. Uploads with links or `..` entries are refused whole; unknown file types are skipped and listed.
 
+## Web chat (0.5)
+
+- The web chat is a UI-only module (`webchat`, route `/`, platform `webchat`) like the novel part. Its browser clients sign in and post as their user; the engine gives each user one private web chat and ignores whatever chat or sender the client sends.
+- "Chat sub-modules" are modules with an `[extension]` section that add to another UI part: themes (CSS setting the part's tokens), stickers (image files picked by emoji) and attachment kinds. They have no process and no route; only their `files` directory is served, without a key, like the part's own assets.
+- Without extensions the web chat is text only. `webchat-attachments` turns on photos and voice messages both ways (people send them; she sends album photos); `webchat-stickers` gives her `send_sticker` there. The engine drops attachment kinds no extension allows, so a client cannot get around the choice.
+- Sign-up has three modes in `auth.signup`, default `invite`. An invite can name an existing user, which is how a person she knows from Telegram gets a web login sharing the same chats and memories; linking the other way (a web user adding Telegram) uses the existing link codes. `open` sign-ups follow `users.unknown_users`, so the owner's existing policy decides whether strangers wait for approval.
+- Keys at the `user` level no longer read the personality text or the tuning fields of the profile (stubbornness, seed and so on), only her name and time zone. Before 0.5 only people the owner added had such keys; with sign-up anyone may.
+- Wrong invite codes count against the client address like wrong passwords.
+- The router learns about module changes in a background task, so for a moment after installing the web chat a client post can still be treated like any other platform message.
+
 ## Novel UI part (0.4)
 
 - The novel part copies the few helpers it shares with `frontend/` instead of importing them through a Vite alias, so each UI builds on its own.

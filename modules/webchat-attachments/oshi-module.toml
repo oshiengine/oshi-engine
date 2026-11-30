@@ -1,0 +1,12 @@
+[module]
+id = "webchat-attachments"
+name = "Web chat attachments"
+version = "0.5.0"
+kind = "other"
+description = "Lets people send photos and voice messages in the web chat, and lets her send photos from her album there."
+engine = ">=0.5.0"
+
+# Adds to the web chat; no process and no UI of its own.
+[extension]
+extends = "webchat"
+attachments = ["image", "audio"]

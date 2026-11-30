@@ -57,7 +57,7 @@ impl ApiState {
 /// Tells the engine which platforms enabled UI-only modules serve, now
 /// and after every module change. Their browser clients post as users.
 fn follow_ui_platforms(engine: &Engine, modules: &Arc<ModuleManager>) {
-    engine.set_ui_platforms(modules.ui_platforms());
+    sync_ui_platforms(engine, modules);
     let Ok(rt) = tokio::runtime::Handle::try_current() else {
         return;
     };
@@ -66,9 +66,44 @@ fn follow_ui_platforms(engine: &Engine, modules: &Arc<ModuleManager>) {
     rt.spawn(async move {
         while rx.changed().await.is_ok() {
             let Some(m) = modules.upgrade() else { break };
-            engine.set_ui_platforms(m.ui_platforms());
+            sync_ui_platforms(&engine, &m);
         }
     });
+}
+
+/// Platforms of UI-only modules, and what their extensions let clients
+/// show: stickers by emoji, and photos when an extension turns on images.
+fn sync_ui_platforms(engine: &Engine, modules: &ModuleManager) {
+    let list = modules.ui_platforms();
+    let mut all = HashMap::new();
+    for (module, platforms) in &list {
+        let exts = modules.extensions_of(module);
+        let mut caps = Vec::new();
+        let stickers: Vec<String> = exts
+            .iter()
+            .flat_map(|x| x.spec.stickers.iter().map(|s| s.emoji.trim().to_string()))
+            .collect();
+        if !stickers.is_empty() {
+            caps.push(oshi_core::module::capability::STICKERS.to_string());
+        }
+        if exts
+            .iter()
+            .any(|x| x.spec.attachments.iter().any(|a| a == "image"))
+        {
+            caps.push(oshi_core::module::capability::PHOTOS.to_string());
+        }
+        if exts
+            .iter()
+            .any(|x| x.spec.attachments.iter().any(|a| a == "audio"))
+        {
+            caps.push(oshi_core::module::capability::AUDIO_IN.to_string());
+        }
+        for p in platforms {
+            all.insert(p.clone(), (caps.clone(), stickers.clone()));
+        }
+    }
+    engine.set_client_caps(all);
+    engine.set_ui_platforms(list);
 }
 
 /// Whether a browser origin may call the API under the current config:

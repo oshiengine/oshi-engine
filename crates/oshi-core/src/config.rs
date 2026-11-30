@@ -524,6 +524,10 @@ pub struct AuthConfig {
     /// the window before further attempts are refused.
     pub max_failed_logins: u32,
     pub failed_login_window_minutes: u32,
+    /// Who can create their own login from a UI part (the web chat).
+    pub signup: SignupMode,
+    /// Days an invite code stays valid.
+    pub invite_days: u32,
 }
 
 impl Default for AuthConfig {
@@ -532,6 +536,33 @@ impl Default for AuthConfig {
             session_days: 30,
             max_failed_logins: 10,
             failed_login_window_minutes: 15,
+            signup: SignupMode::Invite,
+            invite_days: 7,
+        }
+    }
+}
+
+/// `auth.signup`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignupMode {
+    /// Only admins create logins.
+    Off,
+    /// With an invite code from an admin. An invite can be for an
+    /// existing user, so the login joins their chats and memories.
+    #[default]
+    Invite,
+    /// Anyone. The new user follows `users.unknown_users` (pending waits
+    /// for approval; ignore refuses sign-ups).
+    Open,
+}
+
+impl SignupMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Invite => "invite",
+            Self::Open => "open",
         }
     }
 }

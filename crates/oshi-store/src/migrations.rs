@@ -193,6 +193,20 @@ CREATE TABLE logins (
 ALTER TABLE api_keys ADD COLUMN login_id TEXT REFERENCES logins(id) ON DELETE CASCADE;
 CREATE INDEX api_keys_login ON api_keys(login_id);
 "#,
+    // 4: invite codes for signing up from the web chat
+    r#"
+CREATE TABLE invites (
+    id TEXT PRIMARY KEY,
+    hash TEXT NOT NULL UNIQUE,
+    user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+    note TEXT NOT NULL DEFAULT '',
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at TEXT,
+    login_id TEXT REFERENCES logins(id) ON DELETE SET NULL
+);
+"#,
 ];
 
 pub(crate) fn apply(conn: &mut Connection) -> Result<()> {

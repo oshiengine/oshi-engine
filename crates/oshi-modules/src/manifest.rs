@@ -66,8 +66,142 @@ pub struct Manifest {
     /// A web UI part the engine serves.
     #[serde(default)]
     pub ui: Option<UiSpec>,
+    /// Adds themes, stickers or attachments to another module's UI part.
+    #[serde(default)]
+    pub extension: Option<ExtensionSpec>,
     #[serde(default)]
     pub settings: BTreeMap<String, SettingSpec>,
+}
+
+/// `[extension]`: a sub-module of a UI part, such as the web chat.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtensionSpec {
+    /// Id of the UI module it extends, e.g. `webchat`.
+    pub extends: String,
+    /// Directory with the files clients may load, e.g. `assets`. Themes
+    /// and stickers must be inside it.
+    #[serde(default)]
+    pub files: Option<String>,
+    #[serde(default)]
+    pub themes: Vec<ThemeSpec>,
+    #[serde(default)]
+    pub stickers: Vec<StickerSpec>,
+    /// What people can send from the part: `image`, `audio`. `image` also
+    /// lets her send photos from her album there.
+    #[serde(default)]
+    pub attachments: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThemeSpec {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    /// CSS file setting the part's theme tokens under `[data-theme="<id>"]`.
+    pub css: String,
+    /// `dark` or `light`, so the part can pick matching icons.
+    #[serde(default = "dark")]
+    pub scheme: String,
+}
+
+fn dark() -> String {
+    "dark".into()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StickerSpec {
+    /// The emoji she picks it by.
+    pub emoji: String,
+    /// Image file (svg, png, webp or gif).
+    pub file: String,
+}
+
+/// Attachment kinds an extension can turn on.
+pub const EXTENSION_ATTACHMENTS: [&str; 2] = ["image", "audio"];
+const STICKER_TYPES: [&str; 4] = ["svg", "png", "webp", "gif"];
+
+/// True for a relative path of plain parts, no `..`, no root.
+fn plain_relative(p: &str) -> bool {
+    let path = Path::new(p.trim());
+    !p.trim().is_empty() && path.components().all(|c| matches!(c, Component::Normal(_)))
+}
+
+impl ExtensionSpec {
+    /// `files` as a relative path.
+    pub fn files_dir(&self) -> Option<PathBuf> {
+        self.files.as_deref().map(|f| PathBuf::from(f.trim()))
+    }
+
+    fn validate(&self, module_id: &str) -> Result<()> {
+        let bad = |what: String| Err(Error::invalid(format!("{module_id}: extension {what}")));
+        if !valid_id(&self.extends) || self.extends == module_id {
+            return bad(format!(
+                "extends `{}` is not another module id",
+                self.extends
+            ));
+        }
+        let files = match &self.files {
+            Some(f) if plain_relative(f) => Some(PathBuf::from(f.trim())),
+            Some(f) => return bad(format!("files `{f}` must be a relative directory")),
+            None => None,
+        };
+        let inside = |p: &str| {
+            plain_relative(p)
+                && files
+                    .as_ref()
+                    .is_some_and(|f| Path::new(p.trim()).starts_with(f))
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        for t in &self.themes {
+            let id_ok = !t.id.is_empty()
+                && t.id.len() <= 32
+                && t.id
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+            if !id_ok || !seen.insert(t.id.as_str()) {
+                return bad(format!(
+                    "theme id `{}` must be unique lowercase letters, digits or -",
+                    t.id
+                ));
+            }
+            if !inside(&t.css) || !t.css.ends_with(".css") {
+                return bad(format!(
+                    "theme css `{}` must be a .css file inside `files`",
+                    t.css
+                ));
+            }
+            if t.scheme != "dark" && t.scheme != "light" {
+                return bad(format!("theme scheme `{}` must be dark or light", t.scheme));
+            }
+        }
+        let mut emoji = std::collections::BTreeSet::new();
+        for s in &self.stickers {
+            let e = s.emoji.trim();
+            if e.is_empty() || e.chars().count() > 8 || e.chars().any(|c| c.is_ascii_alphanumeric())
+            {
+                return bad(format!("sticker emoji `{e}` must be an emoji"));
+            }
+            if !emoji.insert(e) {
+                return bad(format!("sticker emoji `{e}` is listed twice"));
+            }
+            let ext = Path::new(&s.file)
+                .extension()
+                .and_then(|x| x.to_str())
+                .map(str::to_ascii_lowercase);
+            if !inside(&s.file) || !ext.is_some_and(|x| STICKER_TYPES.contains(&x.as_str())) {
+                return bad(format!(
+                    "sticker file `{}` must be an svg, png, webp or gif inside `files`",
+                    s.file
+                ));
+            }
+        }
+        for a in &self.attachments {
+            if !EXTENSION_ATTACHMENTS.contains(&a.as_str()) {
+                return bad(format!("attachment `{a}` must be image or audio"));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// UI parts with a fixed route and their own domain setting.
@@ -310,20 +444,29 @@ impl Manifest {
                 m.id, m.version, m.engine
             )));
         }
-        match (&self.entry, &self.ui) {
-            (None, None) => {
+        match (&self.entry, &self.ui, &self.extension) {
+            (None, None, None) => {
                 return Err(Error::invalid(format!(
-                    "{}: a module needs [entry], [ui] or both",
+                    "{}: a module needs [entry], [ui] or [extension]",
                     m.id
                 )));
             }
-            (Some(e), _) if e.command.trim().is_empty() => {
+            (Some(e), _, _) if e.command.trim().is_empty() => {
                 return Err(Error::invalid(format!("{}: entry.command is empty", m.id)));
+            }
+            (_, Some(_), Some(_)) => {
+                return Err(Error::invalid(format!(
+                    "{}: an extension adds to another part and has no [ui] of its own",
+                    m.id
+                )));
             }
             _ => {}
         }
         if let Some(ui) = &self.ui {
             ui.validate(&m.id)?;
+        }
+        if let Some(x) = &self.extension {
+            x.validate(&m.id)?;
         }
         for p in &m.platforms {
             let ok = !p.is_empty()

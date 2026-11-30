@@ -50,7 +50,32 @@ The directory holding `entry` is the part's root: `ui/assets/app.js` is served a
 
 `[entry]` is optional. A module without it has no process: it counts as healthy right after install or enable, the supervisor never starts anything, and its status is `active` while enabled. The settings UI and novel mode are such modules (`modules/settings`, `modules/novel`). A module may also have both a process and a UI part.
 
-A UI-only module can list `platforms` in `[module]`, like `platforms = ["novel"]`. It never says hello, so while it is enabled those platforms count as active, as if a module had connected with them: presence, initiative and `send_message` see them. The browser clients of the part act as users. They sign in, post with `POST /v1/messages` on that platform (the key's user is the sender; admins bound to a user post as themselves too) and read `/v1/events`, where a user key gets the `message_outbound` addressed to its user, `typing` in its own chats, `presence`, and the `scene_changed` and `animation` sent to it. Platform names are lowercase letters, digits, `_` and `-`. The web chat of 0.5 will work the same way with `webchat`.
+A UI-only module can list `platforms` in `[module]`, like `platforms = ["novel"]`. It never says hello, so while it is enabled those platforms count as active, as if a module had connected with them: presence, initiative and `send_message` see them. The browser clients of the part act as users. They sign in, post with `POST /v1/messages` on that platform (the key's user is the sender; admins bound to a user post as themselves too) and read `/v1/events`, where a user key gets the `message_outbound` addressed to its user, `typing` in its own chats, `presence`, and the `scene_changed` and `animation` sent to it. Platform names are lowercase letters, digits, `_` and `-`. The web chat (`modules/webchat`) works the same way with `webchat`. On a client platform a signed-in user has one private chat; whatever chat and sender the client sends are replaced.
+
+### Extensions
+
+A module can add to another module's UI part instead of having its own. It has an `[extension]` section and usually no `[entry]` or `[ui]` (`[ui]` and `[extension]` together are refused):
+
+```toml
+[extension]
+extends = "webchat"             # id of the UI module it adds to
+files = "assets"                # directory clients may load files from
+attachments = ["image", "audio"] # what people can send from the part
+
+[[extension.themes]]
+id = "sakura"                   # lowercase letters, digits, -
+name = "Sakura"
+css = "assets/sakura.css"       # sets the part's tokens under [data-theme="sakura"]
+scheme = "light"                # dark | light
+
+[[extension.stickers]]
+emoji = "😂"                    # she picks stickers by emoji
+file = "assets/laugh.svg"       # svg, png, webp or gif
+```
+
+Theme and sticker files must be inside `files`, and install refuses an extension whose listed files are missing. Only the `files` directory is served, at `/v1/ui/<part module>/ext/<extension id>/<path>`, without a key. `GET /v1/ui/<part module>/extensions` lists the enabled extensions with URLs; the part loads them at start.
+
+Extensions also decide what the platform can do. Stickers make `send_sticker` available to her there, with their emoji; `image` lets people send photos and lets her send album photos (`send_photo`); `audio` lets people send voice messages and audio files. Without an extension the web chat is text only, and files of other kinds are dropped from messages. The first-party extensions are `webchat-themes`, `webchat-stickers` and `webchat-attachments`.
 
 Settings are edited with `oshi module config <id> <key> <value>` or the UI form generated from this schema, and stored in `modules/<id>/settings.json` (0600). The module reads them from `GET /v1/modules/self/settings` and gets `module_settings_changed` when they change.
 
@@ -100,7 +125,7 @@ A core update can leave a module without a compatible release. The module is the
 
 `modules.*` settings apply when saved: the next store lookup, install and health check use the new `registry_url` and `health_timeout_secs`, and a running module uses the new `restart_backoff_secs` from its next crash on. Modules already installed keep updating from the store they were installed from.
 
-First-party modules live in `modules/`: `telegram`, `browser` (`browser.md`), `settings`, `novel`. The Docker image bundles them in a local store, and `OSHI_INSTALL_MODULES` picks which ones are installed on first start (`deployment.md`).
+First-party modules live in `modules/`: `telegram`, `browser` (`browser.md`), `settings`, `novel`, `webchat` and its extensions `webchat-themes`, `webchat-stickers`, `webchat-attachments`. The Docker image bundles them in a local store, and `OSHI_INSTALL_MODULES` picks which ones are installed on first start (`deployment.md`).
 
 An install or update downloads the tarball, verifies the checksum, extracts it next to the current version (absolute paths, `..`, escaping links and device files are rejected; setuid bits are stripped), validates the manifest (id, version, engine requirement, `[ui]` entry), then starts the new version and waits for hello. A module without `[entry]` skips the start and the wait. If it does not become healthy within `modules.health_timeout_secs`, the new version is stopped and removed, the previous one is started again and `last_error` records why. The previous version is kept so `oshi module rollback <id>` works.
 
