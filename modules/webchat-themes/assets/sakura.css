@@ -1,0 +1,21 @@
+/* Sakura: warm pink on cream. */
+[data-theme="sakura"] {
+  --bg: #fbf3f1;
+  --panel: #fffaf8;
+  --raised: #f6e6e4;
+  --line: #ecd3d1;
+  --text: #3a2226;
+  --muted: #8a6a70;
+  --accent: #e0607e;
+  --on-accent: #fff;
+  --ok: #3f9a6a;
+  --warn: #b57a1f;
+  --bad: #c9423f;
+  --info: #4f78c4;
+  --bubble-her: #ffffff;
+  --bubble-me: #f7c6d3;
+  --on-bubble-me: #3a2226;
+  --chat-bg: radial-gradient(circle at 20% 10%, #fde3ea 0, transparent 40%), radial-gradient(circle at 85% 90%, #fbe9df 0, transparent 45%), #fbf3f1;
+  --shadow: 0 8px 24px rgb(140 60 80 / 0.14);
+  color-scheme: light;
+}

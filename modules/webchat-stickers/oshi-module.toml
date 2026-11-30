@@ -1,0 +1,51 @@
+[module]
+id = "webchat-stickers"
+name = "Web chat stickers"
+version = "0.5.0"
+kind = "other"
+description = "A small sticker set for the web chat. She picks stickers by emoji, and people can send them too."
+engine = ">=0.5.0"
+
+[extension]
+extends = "webchat"
+files = "assets"
+
+[[extension.stickers]]
+emoji = "😂"
+file = "assets/laugh.svg"
+
+[[extension.stickers]]
+emoji = "😊"
+file = "assets/smile.svg"
+
+[[extension.stickers]]
+emoji = "😢"
+file = "assets/cry.svg"
+
+[[extension.stickers]]
+emoji = "😠"
+file = "assets/angry.svg"
+
+[[extension.stickers]]
+emoji = "😴"
+file = "assets/sleepy.svg"
+
+[[extension.stickers]]
+emoji = "❤️"
+file = "assets/heart.svg"
+
+[[extension.stickers]]
+emoji = "👍"
+file = "assets/thumbs-up.svg"
+
+[[extension.stickers]]
+emoji = "🤔"
+file = "assets/thinking.svg"
+
+[[extension.stickers]]
+emoji = "😳"
+file = "assets/blush.svg"
+
+[[extension.stickers]]
+emoji = "🎉"
+file = "assets/party.svg"

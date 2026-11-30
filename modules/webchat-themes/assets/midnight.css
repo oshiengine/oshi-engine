@@ -1,0 +1,21 @@
+/* Midnight: deep blue with a violet accent. */
+[data-theme="midnight"] {
+  --bg: #0d1224;
+  --panel: #131a31;
+  --raised: #1c2442;
+  --line: #28315a;
+  --text: #e6e9f7;
+  --muted: #8f97bd;
+  --accent: #9b8cff;
+  --on-accent: #0d0b24;
+  --ok: #5fd6a0;
+  --warn: #f2c35a;
+  --bad: #ff7084;
+  --info: #6fb6ff;
+  --bubble-her: #1c2442;
+  --bubble-me: #4b3fa8;
+  --on-bubble-me: #f1efff;
+  --chat-bg: radial-gradient(circle at 80% 0%, #1d2550 0, transparent 50%), #0d1224;
+  --shadow: 0 10px 30px rgb(0 0 0 / 0.5);
+  color-scheme: dark;
+}

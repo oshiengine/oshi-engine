@@ -1,0 +1,29 @@
+[module]
+id = "webchat-themes"
+name = "Web chat themes"
+version = "0.5.0"
+kind = "other"
+description = "More looks for the web chat: Sakura, Midnight and Paper."
+engine = ">=0.5.0"
+
+[extension]
+extends = "webchat"
+files = "assets"
+
+[[extension.themes]]
+id = "sakura"
+name = "Sakura"
+css = "assets/sakura.css"
+scheme = "light"
+
+[[extension.themes]]
+id = "midnight"
+name = "Midnight"
+css = "assets/midnight.css"
+scheme = "dark"
+
+[[extension.themes]]
+id = "paper"
+name = "Paper"
+css = "assets/paper.css"
+scheme = "light"
