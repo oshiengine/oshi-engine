@@ -171,6 +171,12 @@ export function optionLabel(o: string): string {
   return has(k) ? t(k) : o;
 }
 
+/** `ui-opt-<field>-<option>` first, for options whose words depend on the field. */
+function enumLabel(key: string, o: string): string {
+  const k = `ui-opt-${slug(key)}-${o.replace(/[._]/g, "-")}`;
+  return has(k) ? t(k) : optionLabel(o);
+}
+
 export function lockedVar(ctx: FormCtx, path: string): string | undefined {
   const parts = path.split(".");
   for (let i = parts.length; i > 0; i--) {
@@ -320,13 +326,13 @@ function ensureTzList() {
   document.body.append(h("datalist", { id: "oshi-tz" }, ...zones.map((z) => h("option", { value: z }))));
 }
 
-function enumEditor(spec: FieldSpec, v: unknown, commit: Commit, disabled: boolean): Editor {
+function enumEditor(spec: FieldSpec, v: unknown, commit: Commit, disabled: boolean, label: (o: string) => string = optionLabel): Editor {
   const opts = spec.options ?? [];
   if (opts.length <= 4) {
-    const seg = segmented(opts.map((o) => ({ value: o, label: optionLabel(o) })), String(v ?? ""), (x) => commit(x), { disabled });
+    const seg = segmented(opts.map((o) => ({ value: o, label: label(o) })), String(v ?? ""), (x) => commit(x), { disabled });
     return { el: seg, set: (x) => seg.set(String(x ?? "")) };
   }
-  const sel = h("select", { disabled }, ...opts.map((o) => h("option", { value: o }, optionLabel(o)))) as HTMLSelectElement;
+  const sel = h("select", { disabled }, ...opts.map((o) => h("option", { value: o }, label(o)))) as HTMLSelectElement;
   sel.value = String(v ?? "");
   sel.addEventListener("change", () => commit(sel.value));
   return { el: sel, set: (x) => (sel.value = String(x ?? "")) };
@@ -517,11 +523,11 @@ function mapEditor(ctx: FormCtx, path: string, key: string, spec: FieldSpec, v: 
 
 // ---- fields ----------------------------------------------------------------------
 
-function fmtDefault(spec: FieldSpec, d: unknown): string {
+function fmtDefault(key: string, spec: FieldSpec, d: unknown): string {
   if (typeof d === "boolean") return d ? t("ui-enabled") : t("ui-disabled");
   if (typeof d === "number") return fmtNumber(d);
   if (Array.isArray(d)) return d.join(", ") || "∅";
-  if (typeof d === "string" && spec.type === "enum") return optionLabel(d);
+  if (typeof d === "string" && spec.type === "enum") return enumLabel(key, d);
   return String(d);
 }
 
@@ -587,7 +593,7 @@ export function field(ctx: FormCtx, path: string, opts: { label?: string } = {})
       editor = numberEditor(spec, value(), commit, disabled);
       break;
     case "enum":
-      editor = enumEditor(spec, value(), commit, disabled);
+      editor = enumEditor(spec, value(), commit, disabled, (o) => enumLabel(key, o));
       break;
     case "time":
     case "date": {
@@ -622,7 +628,7 @@ export function field(ctx: FormCtx, path: string, opts: { label?: string } = {})
   const paintReset = () => {
     const show = spec.default !== undefined && !disabled && !same(value(), spec.default);
     reset.hidden = !show;
-    reset.title = `${t("ui-reset-default")}: ${fmtDefault(spec, spec.default)}`;
+    reset.title = `${t("ui-reset-default")}: ${fmtDefault(key, spec, spec.default)}`;
     fieldEl.dataset.changed = String(show);
   };
   paintReset();

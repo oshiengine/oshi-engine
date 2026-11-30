@@ -41,6 +41,8 @@ pub struct OpenAiCompatible {
     timeout: Duration,
     limit: Arc<Semaphore>,
     official_openai: bool,
+    /// OpenRouter: requests with tools go only to hosts that support them.
+    openrouter: bool,
 }
 
 impl fmt::Debug for OpenAiCompatible {
@@ -85,6 +87,7 @@ impl OpenAiCompatible {
             )));
         }
         let official_openai = parsed.host_str() == Some("api.openai.com");
+        let openrouter = parsed.host_str() == Some("openrouter.ai");
 
         let mut headers = HeaderMap::new();
         for (k, v) in &cfg.headers {
@@ -110,6 +113,7 @@ impl OpenAiCompatible {
             timeout,
             limit: Arc::new(Semaphore::new(cfg.max_concurrency.max(1))),
             official_openai,
+            openrouter,
         })
     }
 
@@ -282,6 +286,11 @@ impl OpenAiCompatible {
         }
         if self.official_openai {
             adapt_for_openai(&mut body, &req.model);
+        }
+        // Some OpenRouter hosts of a model drop the tools silently: the
+        // model then says it did something it could not do.
+        if self.openrouter && !req.tools.is_empty() && !body.contains_key("provider") {
+            body.insert("provider".into(), json!({ "require_parameters": true }));
         }
         Value::Object(body)
     }
@@ -748,6 +757,11 @@ impl Assembler {
         if !tool_calls.is_empty() && finish_reason == FinishReason::Stop {
             finish_reason = FinishReason::ToolCalls;
         }
+        tracing::trace!(
+            content = %self.content,
+            calls = ?tool_calls.iter().map(|c| (&c.name, &c.arguments)).collect::<Vec<_>>(),
+            "stream finished"
+        );
         ChatResponse {
             content: self.content,
             tool_calls,

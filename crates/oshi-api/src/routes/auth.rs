@@ -227,7 +227,8 @@ pub async fn me(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>>
         "expires_at": p.expires_at,
         "session": p.login_id.is_some(),
         "login": login.map(|l| json!({ "id": l.id, "username": l.username })),
-        "user": user.map(|u| json!({ "id": u.id, "display_name": u.display_name, "role": u.role })),
+        // `enabled` is false while a sign-up waits for approval.
+        "user": user.map(|u| json!({ "id": u.id, "display_name": u.display_name, "role": u.role, "enabled": u.enabled })),
     }))
 }
 

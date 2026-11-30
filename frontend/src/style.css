@@ -3773,9 +3773,81 @@ label.in > .pw {
 }
 @media (min-aspect-ratio: 1/1) {
   .keys-grid {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    grid-auto-flow: row;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
   }
+}
+
+/* invites */
+.invite-mode {
+  margin-bottom: 4px;
+}
+.invite-row .kr-main > div:first-child b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.invite-row[data-st="used"] .kr-ic {
+  color: var(--accent);
+}
+.io-code {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--r-m);
+  background: var(--panel);
+}
+.io-code code {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  user-select: all;
+}
+.io-url {
+  font-size: 12px;
+}
+
+/* extension modules: what they add to a part */
+.ext-sum {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.ext-sum > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.ext-sum .icon {
+  width: 14px;
+  height: 14px;
+}
+.ext-adds {
+  display: grid;
+  gap: 10px;
+}
+.ext-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ext-line > .icon {
+  color: var(--muted);
+}
+.ext-stickers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ext-stickers img {
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
 }
 
 /* ---- updates ---- */

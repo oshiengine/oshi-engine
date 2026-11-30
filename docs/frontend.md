@@ -30,7 +30,7 @@ oshi module install ./modules/settings --link
 
 `npm run dev` serves it with hot reload on port 5173 and proxies `/v1` to the engine on 7420. The release builds the same files and packs them as `settings-<version>-any.tar.gz` for the store.
 
-The novel part keeps its source in `modules/novel/web/`; its `npm run build` writes `modules/novel/ui/` (not in git). `.github/scripts/build_uis.sh` builds `frontend/` and every `modules/*/web` that has a `package.json`, in CI and in the release. What the novel client reads and sends is in `novel.md`.
+The novel part keeps its source in `modules/novel/web/`; its `npm run build` writes `modules/novel/ui/` (not in git). The chat part does the same from `modules/webchat/web/` into `modules/webchat/ui/`. `.github/scripts/build_uis.sh` builds `frontend/` and every `modules/*/web` that has a `package.json`, in CI and in the release. What the novel client reads and sends is in `novel.md`.
 
 Everything the UI does goes through the public API, so anything in the UI can also be done with the CLI. `frontend/` is Vite + TypeScript with no framework.
 
@@ -41,7 +41,7 @@ Every view is designed for two ratios first: 16:9 (desktop and TV) and 1:2 (phon
 | View | 16:9 | 1:2 |
 |---|---|---|
 | Settings | icon rail on the left, content in columns using the full width, forms fit without page scroll | bottom tab bar, one column, primary actions in thumb reach |
-| Chat | conversation plus a side panel with her presence, mood and day | conversation full height, her status in the header |
+| Chat | her card on the left (presence, local time, her photos, stickers, your account), the conversation in the rest | conversation full height, her status in a compact header, composer and its buttons at the bottom, menus as sheets |
 | Novel | scene full width, character centered, dialogue box across the bottom third; places and backlog in a side panel that the stage makes room for | scene cropped to portrait, character larger, dialogue at the bottom in thumb reach; places and backlog as bottom sheets |
 
 Use the whole space. No centered narrow column on wide screens, no decorative hero blocks.
@@ -87,8 +87,8 @@ For each screen, the design answers four questions without words: what can I do 
 | Users | `#users/<id>` | people with role and linked platforms, pending users with approve and deny, one person's linked accounts, link codes, features, relationship and her notes |
 | Memory | `#memory` | short memory editor, long memory search with kind filters and a recall test, opinions with score bars and lock timers |
 | Models | `#models` | providers with status lights, the five model routes, the profiles in use |
-| Modules | `#modules/<id>` | installed modules with status, switches, update, rollback and remove, settings from the module schema, the store |
-| Access | `#keys` | web logins and API keys |
+| Modules | `#modules/<id>` | installed modules with status, switches, update, rollback and remove, settings from the module schema, the store; an extension module shows what it adds (theme swatches, its stickers, attachment kinds) |
+| Access | `#keys/<panel>` | web logins, invites for the web chat (with the sign-up switch), API keys |
 | Updates | `#updates` | core version and release, the two update switches and channel, which modules follow the next core, backups |
 | Watcher | `#watcher/<kind>` | incidents with a per-kind count, filterable |
 | Settings | `#settings/<section>` | every other setting by section, with search |
@@ -98,6 +98,56 @@ The 16:9 layout puts an icon rail on the left (views, then links to the other in
 Settings forms read `GET /v1/settings/schema`, `GET /v1/settings` and `GET /v1/settings/locked`. Each field saves on its own: the UI reads the current config, changes only that path, and sends the whole config back with `PUT /v1/settings`, one save at a time. `locked_ignored` and `restart_required` in the answer are shown on the field. The character profile uses the same form against `GET`/`PUT /v1/character/profile`; module settings send only the changed key to `PUT /v1/modules/{id}/settings`. Secrets come back as `••••`; the field stays empty and keeps the stored value until something new is typed.
 
 Live updates come from the event stream: `emotion_changed`, `presence`, `module_status`, `watcher_incident` and `update_status`. The queue is polled every 4 seconds. A dot on the account avatar shows whether the stream is connected.
+
+Invites (Access) are made for a new person or for someone she already knows (a user picker). The code and the sign-up link show once in a yellow box with copy buttons and the time left; "I copied it" closes it. The list shows each invite as open (countdown), used (by which login, when) or expired, and the open ones can be withdrawn with undo. An enum option label can depend on its field: `ui-opt-<field>-<option>` wins over `ui-opt-<option>` (`auth.signup` uses it).
+
+## Chat part
+
+`modules/webchat/web/` is Vite + TypeScript with no framework and no runtime dependency. Like the novel part it copies its small helpers. A messaging app with one contact: her.
+
+| File | Does |
+|---|---|
+| `main.ts` | boot: strings, `GET /v1/ui`, sign-up mode, extensions, then sign-in or the chat |
+| `auth.ts`, `forms.ts` | sign-in, sign-up, the invite code box, the password length ticks |
+| `chat.ts` | the list, paging, her typing and bubbles, sending, approval polling |
+| `bubbles.ts` | one message: text, photo, voice note, sticker, the state icon |
+| `composer.ts` | text, staged photo, sticker panel, hold-to-record voice, notices |
+| `her.ts` | monogram avatar, presence line, her local time |
+| `account.ts`, `sheet.ts` | the account menu as a popover (16:9) or bottom sheet (1:2) |
+| `ext.ts`, `theme.ts`, `media.ts` | extensions, themes, media blobs and the lightbox |
+
+What it reads and sends:
+
+- Sign-in `POST /v1/auth/login`; sign-up `GET`/`POST /v1/auth/signup`. `#signup/<code>` opens sign-up with the code filled in. A browser that is already signed in gets a "continue as" button there too.
+- Her name and time zone from `GET /v1/character/profile`; presence for `webchat` from `GET /v1/character/presence` and `presence` events.
+- The chat id from `GET /v1/chats` (or the first receipt); history from `GET /v1/chats/{id}/messages?before=`, 50 at a time, loaded when the top comes near.
+- `POST /v1/messages` with `platform: "webchat"` and an `external_id` per bubble, so a retry after a lost answer is a duplicate, not a second message. Photos and voice notes go to `POST /v1/media` first.
+- Her bubbles from `message_outbound` events for her chat. Each waits `typing_ms` (at most 12 s) with the typing dots, then slides in; several queue up in order. `typing` events show the dots too.
+- `GET /v1/ui/webchat/extensions` once at start. Without extensions the composer is text only. With them: theme CSS loads with a `<link>` and adds swatches to the picker; stickers add a sticker button and a grid; `image` adds the photo button, `audio` the mic.
+- Media by id with the key (`GET /v1/media/{id}`), kept as blob URLs per id.
+- `POST /v1/users/{me}/link-codes` for "link Telegram or another app", `POST /v1/auth/password`, `POST /v1/auth/logout`.
+- Events with `mine=true` for owner and admin logins; after a reconnect the newest page is fetched again.
+
+Themes set `--bubble-her`, `--bubble-me`, `--on-bubble-me` and `--chat-bg` besides the shared tokens; the built-in three define them too. A swatch in the picker is a small preview of the theme: background, her bubble, yours.
+
+| Situation | What the user sees |
+|---|---|
+| Sending | your bubble slides in with a clock icon |
+| Sent / seen | a single tick, then a double tick once she is typing or has answered |
+| Failed | the bubble gets a red outline and an alert icon; a retry button sits next to it; the error shows above the input |
+| Not delivered | the bubble fades and the receipt notice (feature off, away) shows above the input |
+| She is typing | three dots in a bubble at the end of the list, and "typing…" in the presence line |
+| Her message | it replaces the dots with a short slide from the left |
+| Scrolled up | a round button with a down arrow and a count of new messages |
+| Tab hidden | the count of her new messages in the page title |
+| Waiting for approval | the input becomes a yellow card with an hourglass; it turns back into the input once an admin approves (checked every 15 s and when the tab comes back) |
+| Photo picked | a thumbnail with a remove button above the input; the field asks for a caption; the button turns into send |
+| Recording | the mic grows and turns red, a timer runs, arrows point to the trash; slide left to drop it, release to send; a short tap keeps it recording with a trash button and send |
+| Link code | the code in large type with a copy button, the app links, a strip that runs out; when it does, the code fades and "new code" appears |
+| Empty chat | her monogram, name and presence, and a wave button that says hi |
+| Event stream down | the dot on your avatar turns grey |
+
+Timestamps appear next to a bubble on hover, or on tap on touch screens. Day separators stay pinned at the top while their day scrolls past. A photo opens in a lightbox that grows from the thumbnail; her latest photos also sit in the side card on 16:9.
 
 ## Novel part
 

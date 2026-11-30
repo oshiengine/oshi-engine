@@ -42,6 +42,66 @@ function updateAvailable(m: Json): string | null {
   return c && semverCmp(c, m.installed.current) > 0 ? c : null;
 }
 
+/** URL the engine serves an extension file at: `/v1/ui/<part>/ext/<module>/<path in files>`. */
+function extFileUrl(m: Json, file: string): string {
+  const ext = m.manifest.extension;
+  const base = String(ext.files ?? "").replace(/\/+$/, "");
+  const rel = base && file.startsWith(`${base}/`) ? file.slice(base.length + 1) : file;
+  return `/v1/ui/${encodeURIComponent(ext.extends)}/ext/${encodeURIComponent(m.installed.id)}/${rel.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+const ATTACH_ICON: Record<string, string> = { image: "image", audio: "mic" };
+
+/** Small counts for the list: themes, stickers, attachment kinds. */
+function extSummary(m: Json): HTMLElement | null {
+  const ext = m.manifest.extension;
+  if (!ext) return null;
+  return h(
+    "span.ext-sum",
+    { title: t("ui-ext-adds-to", { part: ext.extends }) },
+    ext.themes?.length ? h("span", icon("palette"), String(ext.themes.length)) : null,
+    ext.stickers?.length ? h("span", icon("sticker"), String(ext.stickers.length)) : null,
+    ...(ext.attachments ?? []).map((a: string) => h("span", icon(ATTACH_ICON[a] ?? "box"))),
+  );
+}
+
+/** What an extension module adds: theme swatches, the stickers, attachment kinds. */
+function extAdds(m: Json): HTMLElement | null {
+  const ext = m.manifest.extension;
+  if (!ext) return null;
+  const lines: HTMLElement[] = [h("div.ext-line", icon("part"), h("span", t("ui-ext-adds-to", { part: ext.extends })))];
+  if (ext.themes?.length) {
+    // Theme CSS stays inside a shadow root so it cannot restyle this page.
+    const host = h("span.ext-themes");
+    const root = host.attachShadow({ mode: "open" });
+    // a constructed sheet, since the page's CSP blocks <style> elements
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(
+      ":host{display:inline-flex;flex-wrap:wrap;gap:6px}.sw{display:inline-flex;align-items:center;gap:6px;padding:3px 10px 3px 3px;border-radius:999px;background:var(--raised,#8882);color:var(--text,inherit);font:12.5px system-ui,sans-serif}.sw i{width:22px;height:22px;border-radius:50%;background:linear-gradient(135deg,var(--bubble-her,#ccc) 0 50%,var(--bubble-me,#888) 50%);box-shadow:0 0 0 1px var(--line,#8884)}",
+    );
+    root.adoptedStyleSheets = [sheet];
+    for (const th of ext.themes) {
+      root.append(h("link", { rel: "stylesheet", href: extFileUrl(m, th.css) }));
+      root.append(h("span.sw", { "data-theme": th.id, title: `${th.name || th.id} · ${th.scheme}` }, h("i"), th.name || th.id));
+    }
+    lines.push(h("div.ext-line", icon("palette"), host));
+  }
+  if (ext.stickers?.length) {
+    lines.push(
+      h(
+        "div.ext-line",
+        icon("sticker"),
+        h("span.count", String(ext.stickers.length)),
+        h("span.ext-stickers", ...ext.stickers.slice(0, 16).map((s: Json) => h("img", { src: extFileUrl(m, s.file), alt: s.emoji, title: s.emoji, loading: "lazy" }))),
+      ),
+    );
+  }
+  if (ext.attachments?.length) {
+    lines.push(h("div.ext-line", ...ext.attachments.map((a: string) => badge(t(`ui-ext-attach-${a}`), "info", ATTACH_ICON[a] ?? "box"))));
+  }
+  return h("div.ext-adds", ...lines);
+}
+
 function modBadges(m: Json): HTMLElement[] {
   const out: HTMLElement[] = [];
   if (m.installed.held) out.push(badge(t("ui-mod-held", { core: m.installed.held.core }), "warn", "pause"));
@@ -83,9 +143,9 @@ export async function modules(ctx: ViewCtx): Promise<ViewResult> {
                 "a.mod-main",
                 { href: `#modules/${id}` },
                 statusDot(m.status),
-                h("span.mod-ic", icon(KIND_ICON[m.manifest.module.kind] ?? "box")),
+                h("span.mod-ic", icon(m.manifest.extension ? "puzzle" : (KIND_ICON[m.manifest.module.kind] ?? "box"))),
                 h("span.mod-name", h("b", m.manifest.module.name || id), h("span.muted.mono", `${m.installed.current}`), connected ? h("span.conn", { title: t("ui-mod-connected") }, icon("online")) : null),
-                h("span.mod-badges", ...modBadges(m)),
+                h("span.mod-badges", extSummary(m), ...modBadges(m)),
               ),
               tg,
             );
@@ -159,7 +219,7 @@ export async function modules(ctx: ViewCtx): Promise<ViewResult> {
     const part = ui ? h("a.btn.ghost", { href: ui.route === "/" ? "/" : `${ui.route}/`, target: "_blank", rel: "noopener" }, icon("external"), h("span", ui.route)) : null;
     return card(
         m.manifest.module.name || id,
-        { icon: KIND_ICON[m.manifest.module.kind] ?? "box", cls: "mod-card", actions: [statusDot(m.status), h("span.muted", t(`ui-mod-status-${m.status.replace(/_/g, "-")}`))] },
+        { icon: m.manifest.extension ? "puzzle" : (KIND_ICON[m.manifest.module.kind] ?? "box"), cls: "mod-card", actions: [statusDot(m.status), h("span.muted", t(`ui-mod-status-${m.status.replace(/_/g, "-")}`))] },
         h("p.mod-desc", m.manifest.module.description),
         h(
           "div.mod-facts",
@@ -169,6 +229,7 @@ export async function modules(ctx: ViewCtx): Promise<ViewResult> {
           ...(m.manifest.module.platforms ?? []).map((p: string) => h("span", icon("chat"), p)),
           part,
         ),
+        extAdds(m),
         h("div.mod-badges", ...modBadges(m)),
         m.installed.last_error && !m.missing_settings?.length ? h("div.err", icon("alert"), h("span.err-detail", m.installed.last_error)) : null,
         actions,

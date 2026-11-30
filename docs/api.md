@@ -169,10 +169,10 @@ The token is a normal API key: send it as `Authorization: Bearer` (or `?token=` 
 ```json
 {"key_id": "…", "name": "session admin", "level": "owner", "scopes": ["…"], "user_id": "…",
  "module_id": null, "expires_at": "…", "session": true,
- "login": {"id": "…", "username": "admin"}, "user": {"id": "…", "display_name": "Filip", "role": "owner"}}
+ "login": {"id": "…", "username": "admin"}, "user": {"id": "…", "display_name": "Filip", "role": "owner", "enabled": true}}
 ```
 
-`login` is null for plain keys, `user` when the key has no user.
+`login` is null for plain keys, `user` when the key has no user. `user.enabled` is false while a sign-up waits for approval.
 
 `POST /v1/auth/password` with `{"current", "new"}` changes the password of the calling session's login. The session stays signed in and the login's other sessions are revoked: `{"changed": true, "revoked_sessions": 1}`. Plain keys get 400; a wrong current password is 401 and counts as a failed login.
 
@@ -327,7 +327,7 @@ or `[voice message, 12 s] are we still on for tonight?`. Without those models a 
 
 ## Media
 
-`POST /v1/media` takes the file as the raw body. `Content-Type` is the type the client claims and `?name=` the file name. The answer is `{"id", "mime", "size", "name"}`. The stored type comes from the file's first bytes: JPEG, PNG, GIF, WebP, BMP, HEIC/HEIF/AVIF, Ogg, MP3/AAC, M4A/MP4, WebM, WAV, FLAC, AMR, PDF. Audio and video that cannot be recognised keep the claimed `audio/*` or `video/*` type; anything else becomes `application/octet-stream`, so nothing uploaded is ever served as HTML or SVG. Files larger than `media.max_upload_mb` get 413.
+`POST /v1/media` takes the file as the raw body. `Content-Type` is the type the client claims and `?name=` the file name. The answer is `{"id", "mime", "size", "name"}`. The stored type comes from the file's first bytes: JPEG, PNG, GIF, WebP, BMP, HEIC/HEIF/AVIF, Ogg, MP3/AAC, M4A/MP4, WebM, WAV, FLAC, AMR, PDF. Audio and video that cannot be recognised keep the claimed `audio/*` or `video/*` type; anything else becomes `application/octet-stream`, so nothing uploaded is ever served as HTML or SVG. Files larger than `media.max_upload_mb` get 413. A file uploaded by a user key, or by an admin key that belongs to a user (the owner signed in to the web chat), is that user's and can be attached to their message.
 
 `GET /v1/media/{id}` returns the bytes with their type, `X-Content-Type-Options: nosniff` and a `Content-Disposition` (inline for images, audio, video and PDF). Module keys and admins can read every file. A user key can read files it uploaded and files sent in that user's chats, including her album photos. Viewer keys get 403.
 

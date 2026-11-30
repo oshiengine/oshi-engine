@@ -750,6 +750,7 @@ async fn generate_and_deliver(
     let mut attempt: u32 = 0;
     let mut rounds = 0usize;
     let mut tools_allowed = true;
+    let mut promised_retry = false;
     let mut leave_reason: Option<String> = None;
     let max_retries = cfg.watcher.max_retries;
 
@@ -972,6 +973,29 @@ async fn generate_and_deliver(
             }
         }
         let queued = ctx.outgoing.lock().map(|o| !o.is_empty()).unwrap_or(false);
+        // Asked for a sticker or a photo and answered with words only:
+        // remind her once that only the tool sends it.
+        if !queued
+            && !promised_retry
+            && tools_allowed
+            && let Some(tool) = asked_to_send(&messages, &ctx.tools)
+        {
+            promised_retry = true;
+            engine.record_incident(
+                Incident::new(
+                    IncidentKind::MalformedToolCall,
+                    format!("asked for a {tool} and answered without calling it"),
+                ),
+                Some(ctx.chat.id),
+            );
+            append_system_note(
+                &mut messages,
+                &format!(
+                    "They asked you to send it. Call {tool} now in this reply, together with a short line; words alone send nothing."
+                ),
+            );
+            continue;
+        }
         if text.trim().is_empty() && !queued {
             let inc = Incident {
                 kind: IncidentKind::EmptyReply,
@@ -1097,6 +1121,40 @@ fn append_system_note(messages: &mut [ChatMessage], note: &str) {
         first.content.push_str("\n\n");
         first.content.push_str(note);
     }
+}
+
+/// The send tool the newest message asks for ("send me a sticker", "can
+/// you show me a photo"), when she has it here.
+fn asked_to_send(messages: &[ChatMessage], tools: &[ToolSpec]) -> Option<&'static str> {
+    let last = messages.iter().rev().find(|m| m.role == ChatRole::User)?;
+    // Only the newest line of a merged turn counts.
+    let text = last.content.lines().last().unwrap_or("").to_lowercase();
+    let asks = [
+        "send",
+        "show",
+        "share",
+        "mandami",
+        "manda",
+        "give me",
+        "can i see",
+        "let me see",
+    ]
+    .iter()
+    .any(|w| text.contains(w));
+    if !asks {
+        return None;
+    }
+    let has = |n: &str| tools.iter().any(|t| t.name == n);
+    if has(tools::SEND_STICKER) && text.contains("sticker") {
+        return Some(tools::SEND_STICKER);
+    }
+    let photo = ["photo", "picture", "pic", "foto"]
+        .iter()
+        .any(|w| text.contains(w));
+    if has(tools::SEND_PHOTO) && photo {
+        return Some(tools::SEND_PHOTO);
+    }
+    None
 }
 
 /// Watcher asked for a flush: drop the working context and rebuild the

@@ -67,7 +67,9 @@ pub async fn upload(
     let (owner, module_id, user_id) = match p.level {
         AccessLevel::Module => (MediaOwner::Module, p.module_id.clone(), None),
         AccessLevel::User if p.user_id.is_some() => (MediaOwner::User, None, p.user_id),
-        l if l >= AccessLevel::Admin => (MediaOwner::Engine, None, None),
+        // An admin login bound to a user (the owner in the web chat) sends
+        // its files as that user, so they keep the user.
+        l if l >= AccessLevel::Admin => (MediaOwner::Engine, None, p.user_id),
         _ => return Err(ApiError(Error::forbidden("this key cannot upload files"))),
     };
     let bytes = match read_upload(&s, &headers, body).await {

@@ -91,7 +91,7 @@ pub fn sticker_tool(emoji: &[String]) -> ToolSpec {
     let list: Vec<&String> = emoji.iter().take(MAX_STICKERS_IN_TOOL).collect();
     ToolSpec {
         name: SEND_STICKER.into(),
-        description: "Send a sticker along with your message, the way people do in chats. Pick it by its emoji. At most one per message, and not every time.".into(),
+        description: "Send a sticker along with your message, picked by its emoji. When someone asks you for a sticker, call this; otherwise use it now and then, at most one per message. Only this sends a sticker.".into(),
         parameters: json!({
             "type": "object",
             "properties": {
@@ -129,7 +129,7 @@ pub fn photo_tool(album: &[AlbumEntry]) -> ToolSpec {
     ToolSpec {
         name: SEND_PHOTO.into(),
         description: format!(
-            "Send one of your own photos with your message, when they ask for one or it fits what you are talking about. Your photos: {list}."
+            "Send one of your own photos with your message, when they ask for one or it fits what you are talking about. Only this sends a photo. Your photos: {list}."
         ),
         parameters: json!({
             "type": "object",

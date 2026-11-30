@@ -1,8 +1,9 @@
-// Access: web logins and API keys.
+// Access: web logins, invites for the web chat, and API keys.
 
 import { api } from "../api";
-import { act, avatar, badge, btn, card, chip, dot, empty, errorLine, toggle } from "../components/controls";
+import { act, avatar, badge, btn, card, chip, dot, empty, errorLine, segmented, toggle } from "../components/controls";
 import { MIN_PASSWORD, passwordField } from "../components/password";
+import { field, loadSettings } from "../components/schemaForm";
 import { ago, countdown } from "../components/time";
 import { undoable } from "../components/undo";
 import { copyText, expand, fill, flash, h, input } from "../dom";
@@ -288,12 +289,131 @@ async function keysPanel(users: Json[]): Promise<HTMLElement> {
   return card(t("ui-nav-keys"), { icon: "key", cls: "fill scroll", actions: [revokedToggle, open] }, tokenHost, form, list);
 }
 
+/** A code and link shown once, with copy buttons, until "I copied it". */
+function inviteOnce(inv: Json, who: string, onDone: () => void): HTMLElement {
+  const url = inv.url ? new URL(inv.url, location.origin).href : null;
+  const copyCode = btn(null, "copy", () => copyText(inv.code, copyCode), { kind: "quiet", title: t("ui-copy") });
+  const copyUrl: HTMLButtonElement | null = url ? btn(t("ui-invites-copy-link"), "link", (): void => void copyText(url, copyUrl!), { kind: "primary" }) : null;
+  const done = btn(t("ui-keys-copied"), "check", onDone, { kind: "ghost" });
+  return h(
+    "div.token-once.invite-once",
+    h("div.to-top", icon("eyeOff"), h("b", t("ui-invites-once")), h("span.grow"), chip(who, { icon: "user" })),
+    h("div.io-code", h("code", inv.code), copyCode),
+    url ? h("div.to-token", h("code.io-url", url), copyUrl) : null,
+    h("div.to-foot", h("span.muted", icon("hourglass"), countdown(inv.expires_at)), h("span.grow"), done),
+  );
+}
+
+async function invitesPanel(users: Json[]): Promise<HTMLElement> {
+  const list = h("div.key-list.invite-list");
+  const write = can("users:write");
+  const names = new Map(users.map((e) => [e.user.id, e.user.display_name]));
+  const load = async () => {
+    const [invites, logins] = await Promise.all([api.get<Json[]>("/v1/auth/invites"), api.get<Json[]>("/v1/logins").catch(() => [] as Json[])]);
+    const loginName = new Map(logins.map((l) => [l.id, l.username]));
+    const nowMs = Date.now();
+    fill(
+      list,
+      invites.length
+        ? invites.map((inv) => {
+            const used = Boolean(inv.used_at);
+            const expired = !used && new Date(inv.expires_at).getTime() < nowMs;
+            const st = used ? "used" : expired ? "expired" : "open";
+            const who = inv.user_id ? (names.get(inv.user_id) ?? "?") : null;
+            const row: HTMLElement = h(
+              `div.key-row.invite-row${st === "open" ? "" : ".off"}`,
+              { "data-st": st },
+              dot(st === "open" ? "ok" : st === "used" ? "accent" : "off", t(`ui-invites-${st}`)),
+              h("span.kr-ic", icon(st === "used" ? "check" : "ticket")),
+              h(
+                "div.kr-main",
+                h("div", h("b", inv.note || t("ui-invites-no-note")), badge(t(`ui-invites-${st}`), st === "open" ? "ok" : st === "used" ? "accent" : "muted")),
+                h(
+                  "div.kr-meta",
+                  h("span", { title: t("ui-invites-for") }, icon(who ? "user" : "plus"), who ?? t("ui-invites-new-person")),
+                  used
+                    ? h("span", { title: t("ui-invites-used-by") }, icon("session"), inv.login_id ? `@${loginName.get(inv.login_id) ?? "?"}` : "–", " ", ago(inv.used_at))
+                    : expired
+                      ? h("span", icon("hourglass"), ago(inv.expires_at))
+                      : h("span", { title: t("ui-keys-expires") }, icon("hourglass"), countdown(inv.expires_at)),
+                ),
+              ),
+              write
+                ? btn(null, st === "open" ? "x" : "trash", () => undoable(row, { label: t(st === "open" ? "ui-invites-withdrawn" : "ui-deleted"), commit: (o) => api.del(`/v1/auth/invites/${encodeURIComponent(inv.id)}`, o) }), { kind: "quiet", title: t(st === "open" ? "ui-invites-withdraw" : "ui-delete") })
+                : null,
+            );
+            return row;
+          })
+        : empty(t("ui-invites-none"), "ticket"),
+    );
+  };
+  await load();
+
+  // create: for a new person, or for someone she already knows
+  const onceHost = h("div.token-host");
+  const note = input({ type: "text", placeholder: t("ui-invites-note"), maxlength: "120", autocomplete: "off" });
+  let forUser = "";
+  const pickable = users.filter((e) => e.user.role !== "owner");
+  const target = segmented(
+    [
+      { value: "new", label: t("ui-invites-new-person"), icon: "plus" },
+      { value: "user", label: t("ui-invites-known"), icon: "user" },
+    ],
+    "new",
+    (v) => {
+      userRow.hidden = v !== "user";
+      forUser = v === "user" ? userSel.value : "";
+      if (!userRow.hidden) expand(userRow);
+    },
+    { disabled: !pickable.length },
+  );
+  const userSel = userSelect(pickable);
+  userSel.addEventListener("change", () => (forUser = userSel.value));
+  const userRow = h("label.in", { hidden: true }, icon("user"), userSel);
+  const create = h("button.btn.primary", { type: "submit" }, icon("ticket"), h("span", t("ui-invites-create"))) as HTMLButtonElement;
+  const form = h("form.create-form", { hidden: true }, h("div.cf-row", target), userRow, h("label.in", icon("edit"), note), h("div.cf-row", h("span.grow"), create));
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    act(create, async () => {
+      const inv = await api.post<Json>("/v1/auth/invites", { user_id: forUser || undefined, note: note.value.trim() });
+      const who = forUser ? (names.get(forUser) ?? "") : t("ui-invites-new-person");
+      note.value = "";
+      form.hidden = true;
+      const panel = inviteOnce(inv, who, () => panel.remove());
+      fill(onceHost, panel);
+      expand(panel);
+      await load();
+      flash(list.firstElementChild ?? list, "restored");
+    }, form);
+  });
+  const open = btn(null, "plus", () => {
+    form.hidden = !form.hidden;
+    if (!form.hidden) {
+      expand(form);
+      note.focus();
+    }
+  }, { kind: "primary", title: t("ui-invites-create"), attrs: { class: "fab" } });
+
+  // the sign-up switch sits with the invites it decides about
+  let mode: HTMLElement | null = null;
+  if (can("settings:read")) {
+    try {
+      const s = await loadSettings(can("settings:write"));
+      mode = h("div.fields.invite-mode", field(s, "auth.signup"));
+    } catch {
+      mode = null;
+    }
+  }
+  return card(t("ui-invites"), { icon: "ticket", cls: "fill scroll", actions: write ? [open] : [] }, mode, onceHost, form, list);
+}
+
 export async function keys(ctx: ViewCtx): Promise<ViewResult> {
   const users = can("users:read") ? await api.get<Json[]>("/v1/users").catch(() => []) : [];
-  const [lp, kp] = await Promise.all([loginsPanel(users), keysPanel(users)]);
-  const panels = h("div.panels.keys-grid", h("div.panel", { "data-id": "logins" }, lp), h("div.panel", { "data-id": "keys" }, kp));
+  const [lp, ip, kp] = await Promise.all([loginsPanel(users), can("users:read") ? invitesPanel(users).catch((e) => card(t("ui-invites"), { icon: "ticket" }, errorLine(e))) : null, keysPanel(users)]);
+  const panels = h("div.panels.keys-grid", h("div.panel", { "data-id": "logins" }, lp), ip ? h("div.panel", { "data-id": "invites" }, ip) : null, h("div.panel", { "data-id": "keys" }, kp));
   const tabs = panelTabs(panels, [
     { id: "logins", label: t("ui-logins"), icon: "user" },
+    ...(ip ? [{ id: "invites", label: t("ui-invites"), icon: "ticket" }] : []),
     { id: "keys", label: t("ui-nav-keys"), icon: "key" },
   ], ctx.params[0]);
   return { el: h("div.view.keys", viewHead(t("ui-nav-access"), "keys"), tabs, panels), update: () => undefined };

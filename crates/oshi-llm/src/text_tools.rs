@@ -108,6 +108,7 @@ pub fn extract_text_tool_calls(text: &str) -> (String, Vec<RawToolCall>) {
 pub fn extract_text_tool_calls_for(text: &str, names: &[String]) -> (String, Vec<RawToolCall>) {
     let mut found = Vec::new();
     found.extend(find_named_tags(text, names));
+    found.extend(find_bare_named(text, names));
     found.extend(find_tool_call_tags(text));
     found.extend(find_function_tags(text));
     found.extend(find_mistral(text));
@@ -484,6 +485,85 @@ fn find_mistral(text: &str) -> Vec<Found> {
         from = end;
     }
     out
+}
+
+/// A tool name written as plain text and followed by its arguments:
+/// `send_sticker{"emoji": "😊"}`, `send_photo("1")`, `send_sticker emoji: 😊`.
+/// Small models do this when a host drops native tool calls. Only names
+/// with an underscore count, so ordinary words are never read as calls.
+fn find_bare_named(text: &str, names: &[String]) -> Vec<Found> {
+    let mut out = Vec::new();
+    for name in names.iter().filter(|n| n.contains('_')) {
+        let mut from = 0;
+        while let Some(rel) = text[from..].find(name.as_str()) {
+            let start = from + rel;
+            let mut p = start + name.len();
+            from = p;
+            let word_before = text[..start]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '<' || c == '`');
+            let word_after = text[p..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_');
+            if word_before || word_after {
+                continue;
+            }
+            p += text[p..].len() - text[p..].trim_start_matches([' ', ':']).len();
+            let rest = &text[p..];
+            let (args, end) = if rest.starts_with('{') {
+                let end = balanced_end(text, p).unwrap_or(text.len());
+                (text[p..end].to_string(), end)
+            } else if let Some(inner) = rest.strip_prefix('(') {
+                let Some(close) = inner.find(')') else {
+                    continue;
+                };
+                let v = inner[..close].trim();
+                let args = if v.starts_with('{') {
+                    v.to_string()
+                } else {
+                    // One positional value; the watcher puts it into the
+                    // tool's only parameter.
+                    quote(v)
+                };
+                (args, p + 1 + close + 1)
+            } else if let Some((key, val)) = rest
+                .lines()
+                .next()
+                .and_then(|l| l.split_once(':'))
+                .filter(|(k, _)| {
+                    k.trim().chars().all(|c| c.is_ascii_lowercase() || c == '_')
+                        && !k.trim().is_empty()
+                })
+            {
+                let line_end = p + rest.find('\n').unwrap_or(rest.len());
+                (
+                    format!("{{{}: {}}}", quote(key.trim()), quote(val.trim())),
+                    line_end,
+                )
+            } else {
+                continue;
+            };
+            out.push(Found {
+                start,
+                end,
+                calls: vec![(name.clone(), args)],
+            });
+            from = end.max(start + 1);
+        }
+    }
+    out
+}
+
+/// A JSON string for `v`, unless it already is one or a number.
+fn quote(v: &str) -> String {
+    let v = v.trim();
+    if (v.starts_with('"') && v.ends_with('"') && v.len() >= 2) || v.parse::<f64>().is_ok() {
+        return v.to_string();
+    }
+    let v = v.trim_matches(['\'', '`']);
+    serde_json::Value::String(v.to_string()).to_string()
 }
 
 fn find_named_tags(text: &str, names: &[String]) -> Vec<Found> {

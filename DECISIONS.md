@@ -108,6 +108,11 @@ Choices made while working through the roadmap without the owner at hand. Each e
 - Keys at the `user` level no longer read the personality text or the tuning fields of the profile (stubbornness, seed and so on), only her name and time zone. Before 0.5 only people the owner added had such keys; with sign-up anyone may.
 - Wrong invite codes count against the client address like wrong passwords.
 - The router learns about module changes in a background task, so for a moment after installing the web chat a client post can still be treated like any other platform message.
+- The engine has no read receipts, so in the web chat your message shows as seen once she starts typing or answers.
+- Each web chat bubble sends its own `external_id`; a retry after a lost answer is then a duplicate, not a second message.
+- `GET /v1/auth/me` includes `user.enabled`, so a sign-up waiting for approval can show a waiting state instead of silence.
+- Files uploaded by an admin or owner login that belongs to a user keep that user, so the owner's photos in their own web chat are not dropped.
+- Mistral Small 3.2 on OpenRouter mostly answered "here you go" without sending the sticker or photo. Three changes fixed it in live runs: requests with tools to OpenRouter set `provider.require_parameters` so only hosts that support tools are used; tool names the model writes as words with arguments (`send_sticker{"emoji": "😊"}`, `send_photo("1")`) are read as calls; and when the newest message asks to send a sticker or photo and the reply sends nothing, the engine retries once with a note to call the tool. The tool rules in `core.md` were rewritten to say what tools do instead of warning against them.
 
 ## Novel UI part (0.4)
 

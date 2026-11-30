@@ -79,10 +79,10 @@ Every milestone follows these rules:
 
 ## 0.5 Web chat
 
-- [ ] Chat UI part at `/` of the main domain, or on its own domain or subdomain
-- [ ] Layouts for 1:2 portrait and 16:9
-- [ ] Chat sub-modules (themes, stickers, attachments)
-- [ ] User accounts mapped to engine users
+- [x] Chat UI part at `/` of the main domain, or on its own domain or subdomain
+- [x] Layouts for 1:2 portrait and 16:9
+- [x] Chat sub-modules (themes, stickers, attachments)
+- [x] User accounts mapped to engine users
 
 ## 0.6 Self-hosting on Dokploy
 
