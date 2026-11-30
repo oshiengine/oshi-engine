@@ -121,7 +121,7 @@ async fn appraise(engine: &Engine, user_id: UserId, user_text: &str, reply: &str
     let cfg = engine.config();
     let now = engine.now();
     let appraisal: Appraisal = if cfg.emotion.appraisal {
-        let persona = oshi_core::text::truncate_chars(&engine.personality(), 1200);
+        let persona = oshi_core::text::truncate_chars(&engine.personality_for_prompt(), 1200);
         let system = format!(
             "{}\n\nCharacter: {}\n{}\n\nHow she felt before: {}",
             oshi_emotion::appraisal_instructions(),

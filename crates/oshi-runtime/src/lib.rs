@@ -186,6 +186,45 @@ mod erased {
 const EMOTION_KEY: &str = "emotion.state";
 const WATCHER_STATS_KEY: &str = "watcher.correction_stats";
 
+/// See [`Engine::personality_for_prompt`].
+pub fn persona_text(raw: &str) -> String {
+    let mut text = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find("<!--") {
+        text.push_str(&rest[..start]);
+        rest = match rest[start..].find("-->") {
+            Some(end) => &rest[start + end + 3..],
+            None => "",
+        };
+    }
+    text.push_str(rest);
+    // Keep a heading only when some text follows before the next heading
+    // of the same or a higher level.
+    let lines: Vec<&str> = text.lines().collect();
+    let level = |l: &str| {
+        let t = l.trim_start();
+        let n = t.chars().take_while(|c| *c == '#').count();
+        (n > 0 && t[n..].starts_with(' ')).then_some(n)
+    };
+    let mut out: Vec<&str> = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        if let Some(n) = level(line) {
+            let has_body = lines[i + 1..]
+                .iter()
+                .take_while(|l| level(l).is_none_or(|m| m > n))
+                .any(|l| !l.trim().is_empty() && level(l).is_none());
+            if !has_body {
+                continue;
+            }
+        }
+        if line.trim().is_empty() && out.last().is_none_or(|l| l.trim().is_empty()) {
+            continue;
+        }
+        out.push(line);
+    }
+    out.join("\n").trim().to_string()
+}
+
 impl Engine {
     /// Loads every subsystem from the data directory and starts the loops.
     /// `cfg` is taken as the whole file layer, with no env overrides.
@@ -533,6 +572,13 @@ impl Engine {
             .read()
             .map(|p| p.clone())
             .unwrap_or_default()
+    }
+
+    /// The personality as the model sees it: `<!-- notes -->` removed, and
+    /// headings with nothing under them dropped, so the unedited template
+    /// sends nothing.
+    pub fn personality_for_prompt(&self) -> String {
+        persona_text(&self.personality())
     }
 
     pub fn set_personality(&self, text: &str) -> Result<()> {

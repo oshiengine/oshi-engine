@@ -87,6 +87,22 @@ Choices made while working through the roadmap without the owner at hand. Each e
 - `/novel` pages get `script-src 'self' 'wasm-unsafe-eval'`: Cubism Core compiles WebAssembly, which browsers refuse without it. It does not allow JavaScript `eval`; the other UI parts keep `script-src 'self'`.
 - Cubism 2 models are refused. Uploads with links or `..` entries are refused whole; unknown file types are skipped and listed.
 
+## Browser module (0.7)
+
+- The per-user permission is the existing `browser` feature (off by default). The module adds no allow list of its own; `user_limits` only changes limits for some people.
+- Rate limit windows (per user per hour and per day, everyone per minute) are kept in the module's data directory, so a restart does not reset a daily limit.
+- PDFs and other binary files are refused with a sentence she can repeat. Plain text and JSON are read.
+- Tool results start with a line naming them as web material, not instructions.
+- Addresses are checked on every redirect, inside the DNS resolver of the HTTP client, and on every request of the headless browser. Only ports 80, 443, 8080 and 8443 unless the host is in `allow_private_hosts`.
+- SearXNG is the default backend, because the full compose file can run it. Brave is implemented from its docs but untested: no key was available.
+
+## Fixes found during the 0.7 end-to-end run
+
+- Two reply jobs for one chat could send the same answer twice. A reply of four words or more equal to her last message in that chat is now dropped and logged as a loop.
+- She sometimes said "I'll look it up" and stopped. The tool rules in `core.md` now say to call the tool in the same reply.
+- The personality template's instructions were sent to the model as her personality. Template guidance is now in `<!-- -->` notes, which are never sent, and headings with nothing under them are dropped. The unedited template sends nothing.
+- `oshi module config <id> <key> <value>` took `<key>` as the global `--key` API key and failed with 401. Fixed.
+
 ## Docker and Dokploy (0.6)
 
 - The image is built from the release archives, not from source, so the binary in the image is byte for byte the one on the release page and the one the updater installs. Base image `debian:trixie-slim` with `tini` and `ca-certificates`; it runs as uid 1000.

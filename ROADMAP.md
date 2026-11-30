@@ -86,20 +86,20 @@ Every milestone follows these rules:
 
 ## 0.6 Self-hosting on Dokploy
 
-- [ ] Docker image `ghcr.io/oshiengine/oshi-engine` (stable, beta and version tags), data in the `/data` volume, launcher as entrypoint
-- [ ] First-party modules bundled as a local store in the image; `OSHI_INSTALL_MODULES` picks what is installed on first start
-- [ ] `docker-compose.yml` (default): engine with web chat, novel and settings
-- [ ] `docker-compose-lite.yml`: engine only
-- [ ] `docker-compose-full.yml`: engine with every module and the sidecar services they need
-- [ ] Compose files that work in Dokploy as they are: `env_file: .env`, named volumes, domains added in the Dokploy UI
-- [ ] Core self-update inside the container (`/data/bin/oshi`, newest binary wins) and image updates through redeploy, both with backup and rollback
+- [x] Docker image `ghcr.io/oshiengine/oshi-engine` (stable, beta and version tags), data in the `/data` volume, launcher as entrypoint
+- [x] First-party modules bundled as a local store in the image; `OSHI_INSTALL_MODULES` picks what is installed on first start
+- [x] `docker-compose.yml` (default): engine with web chat, novel and settings
+- [x] `docker-compose-lite.yml`: engine only
+- [x] `docker-compose-full.yml`: engine with every module and the sidecar services they need
+- [x] Compose files that work in Dokploy as they are: `env_file: .env`, named volumes, domains added in the Dokploy UI
+- [x] Core self-update inside the container (`/data/bin/oshi`, newest binary wins) and image updates through redeploy, both with backup and rollback
 - [ ] Release workflow publishes the image and the module tarballs; store index repository
-- [ ] Dokploy template and a setup guide on the wiki
+- [x] Dokploy template and a setup guide on the wiki
 
 ## 0.7 Browser and internet access
 
-- [ ] Search and page reading tools behind the `browser` feature
-- [ ] Rate limits and per-user permission
+- [x] Search and page reading tools behind the `browser` feature
+- [x] Rate limits and per-user permission
 
 ## 0.8 Calendar
 

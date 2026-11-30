@@ -27,6 +27,7 @@ crates/
   oshi-module-sdk  client library for module authors
   oshi-cli         the `oshi` binary
 modules/telegram   first platform module
+modules/browser    web search and page reading tools
 assets/prompts     engine prompt templates and model profiles (embedded at build time)
 locales/en         Fluent files for CLI, engine and UI strings
 modules/settings   settings UI module (manifest; `npm run build` in frontend/ fills ui/)
@@ -74,11 +75,12 @@ cargo run -p oshi-cli -- serve --home /tmp/oshi
 | Opinions and pushback | `docs/stance.md`, `crates/oshi-stance` |
 | Novel mode: scenes, positions, Live2D | `docs/novel.md`, `crates/oshi-runtime/src/novel.rs`, `scenes.rs`, `live2d.rs`, `crates/oshi-api/src/routes/novel.rs`, `routes/live2d.rs`, `modules/novel` |
 | Guardrails | `docs/watcher.md`, `crates/oshi-watcher` |
+| Web search and page reading | `docs/browser.md`, `modules/browser` |
 | Writing a module | `docs/modules.md`, `crates/oshi-module-sdk`, `modules/telegram` |
 | Web UI serving, logins, first-start setup | `docs/frontend.md`, `crates/oshi-api/src/ui.rs`, `crates/oshi-api/src/routes/auth.rs`, `modules/settings` |
 | API routes and events | `docs/api.md`, `crates/oshi-api/src/routes` |
 | Updates and backups | `docs/updates.md` |
-| Docker, Dokploy, env file, UI domains | `docs/deployment.md` |
+| Docker, Dokploy, env file, UI domains | `docs/deployment.md`, `docker/`, `docker-compose*.yml`, `dokploy/` |
 | Config keys | `docs/configuration.md`, `crates/oshi-core/src/config.rs` |
 | UI conventions | `docs/frontend.md` |
 

@@ -965,6 +965,8 @@ pub enum ModuleCmd {
     /// Show settings, or set one: `oshi module config telegram bot_token 123:abc`
     Config {
         id: String,
+        // Own id: `key` is taken by the global `--key` (the API key).
+        #[arg(id = "setting", value_name = "KEY")]
         key: Option<String>,
         value: Option<String>,
     },

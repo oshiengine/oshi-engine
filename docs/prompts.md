@@ -2,7 +2,7 @@
 
 There are three kinds of prompt text.
 
-1. The personality prompt, `character/personality.md`, written by the owner. `oshi init` copies a template from `assets/character/personality.example.md`.
+1. The personality prompt, `character/personality.md`, written by the owner. `oshi init` copies a template from `assets/character/personality.example.md`. Before it reaches the model, `<!-- notes -->` are removed and headings with nothing under them are dropped, so the unedited template sends nothing.
 2. Model profiles, `assets/prompts/models/*.toml`. Each holds a short system prompt that fixes habits of one model family (assistant phrasing, markdown in chat, language switching, emoji spam) plus quirks: whether the template supports a system role, native tool calling, JSON mode, context window, thinking tags to strip. The profile is picked by `llm.chat.profile` or by matching the model name. Files in `prompts/models/` override or add profiles.
 3. Engine templates, `assets/prompts/engine/*.md`, embedded at build time. A file with the same name in `prompts/engine/` replaces one. Placeholders are `{{name}}`.
 

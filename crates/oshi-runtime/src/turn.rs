@@ -628,7 +628,7 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
             (_, None) => String::new(),
         };
         situation_block = format!("{situation_block}\n\n{closing}").trim().to_string();
-        let personality = engine.personality();
+        let personality = engine.personality_for_prompt();
         let input = PromptInput {
             personality: &personality,
             chat: &chat,
@@ -972,6 +972,21 @@ async fn generate_and_deliver(
 
     let (final_text, attachments) =
         crate::media::outgoing_for(engine, &ctx.outgoing, &ctx.tools, &final_text).await;
+    // Two jobs for the same chat can produce the same answer; the second
+    // one is dropped instead of sent again.
+    if attachments.is_empty() && already_said_last(engine, ctx.chat.id, &final_text).await {
+        engine.record_incident(
+            Incident::new(
+                IncidentKind::Loop,
+                format!(
+                    "dropped a reply equal to the last one: {}",
+                    truncate_chars(&final_text, 80)
+                ),
+            ),
+            Some(ctx.chat.id),
+        );
+        return Ok(());
+    }
     let sent = deliver(
         engine,
         &ctx.chat,
@@ -989,6 +1004,27 @@ async fn generate_and_deliver(
 }
 
 /// Her last few replies in this request; returns one that `text` repeats.
+/// True when the newest message of the chat is hers and says the same.
+async fn already_said_last(engine: &Engine, chat: ChatId, text: &str) -> bool {
+    let text = text.trim();
+    // Short lines like "ok" or "hi" may repeat on purpose.
+    if oshi_core::text::words(text).len() < 4 {
+        return false;
+    }
+    let Ok(last) = engine
+        .inner
+        .db
+        .call(move |c| chats::recent(c, &chat, 1))
+        .await
+    else {
+        return false;
+    };
+    last.first().is_some_and(|m| {
+        m.origin == Origin::Character
+            && (m.content.trim() == text || oshi_core::text::jaccard(&m.content, text) >= 0.95)
+    })
+}
+
 fn repeats_earlier_reply(messages: &[ChatMessage], text: &str) -> Option<String> {
     if oshi_core::text::words(text).len() < 4 {
         return None;

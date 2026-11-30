@@ -38,7 +38,7 @@ pub(crate) async fn run(
         return oshi_stance::prompt_block(&relevant, now);
     }
     let llm = engine.llm();
-    let persona = truncate_chars(&engine.personality(), 1500);
+    let persona = truncate_chars(&engine.personality_for_prompt(), 1500);
     let system = match engine.inner.prompts.raw("stance_extract") {
         Some(custom) => custom.to_string(),
         None => oshi_stance::extraction_instructions().to_string(),

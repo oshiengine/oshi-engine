@@ -100,7 +100,7 @@ A core update can leave a module without a compatible release. The module is the
 
 `modules.*` settings apply when saved: the next store lookup, install and health check use the new `registry_url` and `health_timeout_secs`, and a running module uses the new `restart_backoff_secs` from its next crash on. Modules already installed keep updating from the store they were installed from.
 
-The Docker image bundles first-party modules in a local store, and `OSHI_INSTALL_MODULES` picks which ones are installed on first start (`deployment.md`).
+First-party modules live in `modules/`: `telegram`, `browser` (`browser.md`), `settings`, `novel`. The Docker image bundles them in a local store, and `OSHI_INSTALL_MODULES` picks which ones are installed on first start (`deployment.md`).
 
 An install or update downloads the tarball, verifies the checksum, extracts it next to the current version (absolute paths, `..`, escaping links and device files are rejected; setuid bits are stripped), validates the manifest (id, version, engine requirement, `[ui]` entry), then starts the new version and waits for hello. A module without `[entry]` skips the start and the wait. If it does not become healthy within `modules.health_timeout_secs`, the new version is stopped and removed, the previous one is started again and `last_error` records why. The previous version is kept so `oshi module rollback <id>` works.
 
