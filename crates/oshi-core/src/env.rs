@@ -44,8 +44,45 @@ const NOT_SETTINGS: &[&str] = &[
     "OSHI_MODULE_DATA",
     "OSHI_URL",
     "OSHI_KEY",
+    "OSHI_AUTO_INIT",
+    "OSHI_BUNDLED_STORE",
+    "OSHI_CORE_DIR",
+    // Read by the compose files, not by the engine.
+    "OSHI_IMAGE_TAG",
 ];
-const NOT_SETTING_PREFIXES: &[&str] = &["OSHI_LIVE_"];
+/// `OSHI_MODULE_<ID>__<KEY>` are module settings, see [`module_settings`].
+const NOT_SETTING_PREFIXES: &[&str] = &["OSHI_LIVE_", MODULE_PREFIX];
+
+const MODULE_PREFIX: &str = "OSHI_MODULE_";
+
+/// Env name of a module setting: `telegram`, `bot_token` ->
+/// `OSHI_MODULE_TELEGRAM__BOT_TOKEN`. A `-` in the id becomes `_`.
+pub fn module_env_name(module_id: &str, key: &str) -> String {
+    format!(
+        "{MODULE_PREFIX}{}__{}",
+        module_id.replace('-', "_").to_ascii_uppercase(),
+        key.to_ascii_uppercase()
+    )
+}
+
+/// Module settings set in env for `module_id`: key, variable and raw value.
+/// The module manifest decides how a value is read.
+pub fn module_settings(vars: &EnvVars, module_id: &str) -> Vec<(String, String, String)> {
+    let want = module_id.replace('-', "_").to_ascii_uppercase();
+    vars.iter()
+        .filter_map(|(var, raw)| {
+            let rest = var.strip_prefix(MODULE_PREFIX)?;
+            let (id, key) = rest.split_once("__")?;
+            (id == want && !key.is_empty())
+                .then(|| (key.to_ascii_lowercase(), var.to_string(), raw.to_string()))
+        })
+        .collect()
+}
+
+/// Reads a module setting value as TOML when it parses, else as text.
+pub fn parse_module_value(raw: &str) -> Option<Value> {
+    parse_value(raw)
+}
 
 /// Section order used when writing `oshi.toml`.
 const SECTION_ORDER: &[&str] = &[

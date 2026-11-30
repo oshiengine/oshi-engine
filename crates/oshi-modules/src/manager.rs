@@ -8,12 +8,13 @@
 //! `health_timeout_secs`; otherwise the old version is put back and
 //! started again, and the new directory is deleted.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use oshi_core::config::ModulesConfig;
+use oshi_core::env::EnvVars;
 use oshi_core::paths::DataPaths;
 use oshi_core::time::{SharedClock, system_clock};
 use oshi_core::{Error, Result};
@@ -27,7 +28,9 @@ use crate::installed::{
     Hold, InstalledModule, ModuleInfo, STAGING_DIR, Source, StoreEntry, UiPart, data_dir,
     installed_ids, load_settings, load_state, module_root, save_settings, save_state, version_dirs,
 };
-use crate::manifest::{MANIFEST_FILE, Manifest, ModuleKind, ModuleMeta, check_id, engine_matches};
+use crate::manifest::{
+    MANIFEST_FILE, Manifest, ModuleKind, ModuleMeta, SettingType, check_id, engine_matches,
+};
 use crate::registry::{Artifact, Index, Registry, Release, current_target};
 use crate::supervisor::Supervisor;
 
@@ -68,6 +71,46 @@ pub struct ModuleManager {
     clock: SharedClock,
     /// Bumped whenever modules may have changed on disk.
     changes: tokio::sync::watch::Sender<u64>,
+    /// `OSHI_MODULE_<ID>__<KEY>` variables lock module settings.
+    env: RwLock<EnvVars>,
+}
+
+/// A module setting set in env.
+#[derive(Debug, Clone)]
+struct LockedSetting {
+    var: String,
+    value: Value,
+}
+
+/// Reads an env value the way the manifest declares the setting.
+fn env_value(kind: SettingType, raw: &str) -> Option<Value> {
+    match kind {
+        SettingType::String => Some(Value::String(raw.to_string())),
+        SettingType::Boolean => match raw.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" | "yes" | "on" => Some(Value::Bool(true)),
+            "false" | "0" | "no" | "off" => Some(Value::Bool(false)),
+            _ => None,
+        },
+        SettingType::Integer => raw.trim().parse::<i64>().ok().map(Value::from),
+        SettingType::Number => raw.trim().parse::<f64>().ok().map(Value::from),
+        SettingType::Array => match oshi_core::env::parse_module_value(raw) {
+            Some(v @ toml::Value::Array(_)) => serde_json::to_value(v).ok(),
+            // Plain text: a comma separated list.
+            _ => Some(Value::Array(
+                raw.split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| Value::String(s.to_string()))
+                    .collect(),
+            )),
+        },
+        SettingType::Object => match oshi_core::env::parse_module_value(raw) {
+            Some(v @ toml::Value::Table(_)) => serde_json::to_value(v).ok(),
+            _ => serde_json::from_str::<Value>(raw)
+                .ok()
+                .filter(Value::is_object),
+        },
+    }
 }
 
 /// Bumps the change counter when dropped, so every exit path of a
@@ -93,9 +136,70 @@ impl ModuleManager {
             op: tokio::sync::Mutex::new(()),
             clock: system_clock(),
             changes: tokio::sync::watch::channel(0).0,
+            env: RwLock::new(EnvVars::default()),
         };
         m.recover();
         Ok(m)
+    }
+
+    /// Env variables to read `OSHI_MODULE_<ID>__<KEY>` from.
+    pub fn set_env(&self, vars: EnvVars) {
+        if let Ok(mut e) = self.env.write() {
+            *e = vars;
+        }
+    }
+
+    /// Settings of `id` set in env, checked against its manifest. Values
+    /// that do not fit are logged and skipped.
+    fn locked_settings(&self, id: &str, man: &Manifest) -> BTreeMap<String, LockedSetting> {
+        let Ok(vars) = self.env.read() else {
+            return BTreeMap::new();
+        };
+        let mut out = BTreeMap::new();
+        for (key, var, raw) in oshi_core::env::module_settings(&vars, id) {
+            let Some(spec) = man.settings.get(&key) else {
+                tracing::warn!(%var, module = id, "no such module setting, ignored");
+                continue;
+            };
+            match env_value(spec.kind, &raw).filter(|v| spec.problem(&key, v).is_none()) {
+                Some(value) => {
+                    out.insert(key, LockedSetting { var, value });
+                }
+                None => {
+                    tracing::warn!(%var, module = id, "value does not fit the setting, ignored")
+                }
+            }
+        }
+        out
+    }
+
+    /// Stored settings with the env values on top.
+    fn settings_with_env(&self, id: &str, man: &Manifest) -> Result<Value> {
+        let mut stored = load_settings(&self.paths, id)?;
+        let locked = self.locked_settings(id, man);
+        if locked.is_empty() {
+            return Ok(stored);
+        }
+        if !stored.is_object() {
+            stored = Value::Object(Map::new());
+        }
+        if let Value::Object(o) = &mut stored {
+            for (k, l) in locked {
+                o.insert(k, l.value);
+            }
+        }
+        Ok(stored)
+    }
+
+    /// Settings of `id` set in env: key to variable name.
+    pub fn locked(&self, id: &str) -> Result<BTreeMap<String, String>> {
+        let st = self.require(id)?;
+        let man = Manifest::load(&st.dir(&self.paths))?;
+        Ok(self
+            .locked_settings(id, &man)
+            .into_iter()
+            .map(|(k, l)| (k, l.var))
+            .collect())
     }
 
     /// Clock for `installed_at` / `updated_at`.
@@ -274,7 +378,7 @@ impl ModuleManager {
             let r = async {
                 let man = Manifest::load(&dir)?;
                 man.validate(&self.engine)?;
-                let missing = man.missing_required(&load_settings(&self.paths, &id)?);
+                let missing = man.missing_required(&self.settings_with_env(&id, &man)?);
                 if !missing.is_empty() {
                     return Err(Error::invalid(format!(
                         "configure required settings: {}",
@@ -334,7 +438,8 @@ impl ModuleManager {
         let dir = st.dir(&self.paths);
         match Manifest::load(&dir) {
             Ok(manifest) => {
-                let missing = load_settings(&self.paths, &st.id)
+                let missing = self
+                    .settings_with_env(&st.id, &manifest)
                     .map(|s| manifest.missing_required(&s))
                     .unwrap_or_default();
                 let status = if running {
@@ -638,10 +743,69 @@ impl ModuleManager {
     /// Installs from the store: the newest fitting release, or `version`.
     /// Installing the version already present is a no-op.
     pub async fn install(&self, id: &str, version: Option<Version>) -> Result<InstalledModule> {
+        let registry = self.config().registry_url;
+        self.install_from(&registry, &registry, id, version).await
+    }
+
+    /// Installs the modules `wanted` (or every module with `all`) from a
+    /// store bundled with the engine, e.g. in the Docker image. Each module
+    /// is tried once per data directory, so a module the owner removed later
+    /// does not come back. Installed modules update from the configured
+    /// store afterwards.
+    pub async fn install_bundled(
+        &self,
+        index: &str,
+        wanted: &[String],
+    ) -> Vec<(String, Result<InstalledModule>)> {
+        let marker = self.paths.modules_dir().join(".bundled.json");
+        let mut done: Vec<String> = std::fs::read(&marker)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let ids: Vec<String> = if wanted.iter().any(|w| w == "all") {
+            match self.registry.fetch(index).await {
+                Ok(idx) => idx.modules.iter().map(|m| m.id.clone()).collect(),
+                Err(e) => return vec![("all".into(), Err(e))],
+            }
+        } else {
+            wanted.to_vec()
+        };
+        let online = self.config().registry_url;
+        let mut out = Vec::new();
+        for id in ids {
+            if done.contains(&id) {
+                continue;
+            }
+            if load_state(&self.paths, &id).ok().flatten().is_some() {
+                done.push(id);
+                continue;
+            }
+            let r = self.install_from(index, &online, &id, None).await;
+            // A module that cannot run without settings is still installed.
+            if r.is_ok() || load_state(&self.paths, &id).ok().flatten().is_some() {
+                done.push(id.clone());
+            }
+            out.push((id, r));
+        }
+        if let Ok(raw) = serde_json::to_vec(&done) {
+            let _ = oshi_core::paths::write_atomic(&marker, &raw);
+        }
+        out
+    }
+
+    /// Installs from the store at `fetch_from` and records `record_as` as
+    /// the store the module updates from.
+    async fn install_from(
+        &self,
+        fetch_from: &str,
+        record_as: &str,
+        id: &str,
+        version: Option<Version>,
+    ) -> Result<InstalledModule> {
         check_id(id)?;
         let _g = self.op.lock().await;
         let _c = self.change();
-        let registry = self.config().registry_url;
+        let registry = fetch_from.to_string();
         let existing = load_state(&self.paths, id)?;
         let idx = self.registry.fetch(&registry).await?;
         let sm = idx
@@ -684,8 +848,15 @@ impl ModuleManager {
             return Ok(ex.clone());
         }
         let staged = self.fetch_release(id, &registry, rel, art).await?;
-        self.commit(id, staged, existing, Source::Store { registry })
-            .await
+        self.commit(
+            id,
+            staged,
+            existing,
+            Source::Store {
+                registry: record_as.to_string(),
+            },
+        )
+        .await
     }
 
     /// Installs from a local directory with an `oshi-module.toml`. Copies it
@@ -763,7 +934,7 @@ impl ModuleManager {
         let man = Manifest::load(&dir)?;
         man.validate(&self.engine)?;
         check_ui_files(&man, &dir)?;
-        let missing = man.missing_required(&load_settings(&self.paths, id)?);
+        let missing = man.missing_required(&self.settings_with_env(id, &man)?);
         if !missing.is_empty() {
             return Err(Error::invalid(format!(
                 "configure required settings: {}",
@@ -925,7 +1096,7 @@ impl ModuleManager {
     pub fn settings(&self, id: &str, mask_secrets: bool) -> Result<Value> {
         let st = self.require(id)?;
         let man = Manifest::load(&st.dir(&self.paths))?;
-        let eff = man.effective_settings(&load_settings(&self.paths, id)?);
+        let eff = man.effective_settings(&self.settings_with_env(id, &man)?);
         Ok(if mask_secrets { mask(&man, eff) } else { eff })
     }
 
@@ -955,9 +1126,14 @@ impl ModuleManager {
                     .collect()
             })
             .unwrap_or_default();
+        let locked = self.locked_settings(id, &man);
         for (k, v) in patch {
             let secret = man.settings.get(&k).is_some_and(|s| s.secret);
             if secret && v.as_str() == Some(SECRET_MASK) {
+                continue;
+            }
+            // Set in env: env wins, the stored value stays as it was.
+            if locked.contains_key(&k) {
                 continue;
             }
             if v.is_null() {
@@ -966,9 +1142,13 @@ impl ModuleManager {
                 merged.insert(k, v);
             }
         }
+        let mut with_env = merged.clone();
+        for (k, l) in &locked {
+            with_env.insert(k.clone(), l.value.clone());
+        }
         let merged = Value::Object(merged);
         man.check_settings(&merged, false)?;
-        let missing = man.missing_required(&merged);
+        let missing = man.missing_required(&Value::Object(with_env.clone()));
         if st.enabled && !missing.is_empty() {
             return Err(Error::invalid(format!(
                 "{} is required while {id} is enabled",
@@ -993,7 +1173,7 @@ impl ModuleManager {
             st.last_error = Some(e.message.clone());
             save_state(&self.paths, &st)?;
         }
-        Ok(mask(&man, man.effective_settings(&merged)))
+        Ok(mask(&man, man.effective_settings(&Value::Object(with_env))))
     }
 
     fn cleanup_partial(&self, id: &str, partial: &Path, fresh: bool) {
@@ -1100,7 +1280,7 @@ impl ModuleManager {
             staged.discard();
             return Err(e);
         }
-        let missing = man.missing_required(&load_settings(&self.paths, id)?);
+        let missing = man.missing_required(&self.settings_with_env(id, &man)?);
         if let Some(old) = &existing
             && old.enabled
             && !missing.is_empty()

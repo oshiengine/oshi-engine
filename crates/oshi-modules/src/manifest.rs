@@ -254,7 +254,7 @@ pub struct SettingSpec {
 
 impl SettingSpec {
     /// Why `v` does not fit this setting, if it does not.
-    fn problem(&self, key: &str, v: &Value) -> Option<String> {
+    pub(crate) fn problem(&self, key: &str, v: &Value) -> Option<String> {
         if !self.kind.accepts(v) {
             return Some(format!("`{key}` must be of type {}", self.kind.as_str()));
         }

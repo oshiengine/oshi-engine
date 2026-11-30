@@ -74,6 +74,88 @@ fn local_timezone() -> String {
     "UTC".into()
 }
 
+/// Personality template, default scenes, the owner user with the terminal
+/// identity, and the owner key in `cli.key`.
+fn seed(paths: &DataPaths, cfg: &EngineConfig, owner_name: &str) -> anyhow::Result<(Db, String)> {
+    if !paths.personality().exists() {
+        write_atomic(&paths.personality(), PERSONALITY_TEMPLATE.as_bytes())?;
+    }
+    // Her room, a café and a park, so novel mode works out of the box.
+    oshi_runtime::scenes::seed_defaults(paths)?;
+
+    let db = Db::open(&paths.database())?;
+    let now = chrono::Utc::now();
+    let token = db.call_blocking(|c| {
+        let owner = users::ensure_owner(
+            c,
+            owner_name,
+            &cfg.locale.default,
+            Some(cfg.character.timezone.clone()),
+            now,
+        )?;
+        users::link_identity(
+            c,
+            &Identity {
+                platform: Platform::new(Platform::TERMINAL),
+                external_id: TERMINAL_OWNER.into(),
+                user_id: owner.id,
+                display_name: Some(owner.display_name.clone()),
+                username: None,
+            },
+        )?;
+        let mut req = oshi_auth::NewKey::new("cli", AccessLevel::Owner);
+        req.user_id = Some(owner.id);
+        Ok(oshi_auth::issue(c, req, now)?.token)
+    })?;
+    write_atomic(&paths.cli_key(), token.as_bytes())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(paths.cli_key(), std::fs::Permissions::from_mode(0o600));
+        let _ =
+            std::fs::set_permissions(paths.config_file(), std::fs::Permissions::from_mode(0o600));
+    }
+    Ok((db, token))
+}
+
+/// First start without `oshi init` (Docker sets `OSHI_AUTO_INIT=1`): a
+/// small `oshi.toml`, everything else from env and defaults. The owner
+/// signs in to the settings UI with the setup code from the log.
+pub fn auto(paths: &DataPaths) -> anyhow::Result<bool> {
+    if paths.config_file().exists() {
+        return Ok(false);
+    }
+    paths.ensure().context("create data directory")?;
+    let layers = oshi_core::env::LayeredConfig::load(paths)?;
+    let cfg = layers.effective().clone();
+    let tz = if layers.env().is_locked("character.timezone") {
+        None
+    } else {
+        Some(local_timezone())
+    };
+    let mut text = String::from(
+        "# Created on first start. Settings saved in the UI are written here;\n\
+         # values set in the environment win over this file.\n",
+    );
+    if let Some(tz) = &tz {
+        text.push_str(&format!("\n[character]\ntimezone = \"{tz}\"\n"));
+    }
+    write_atomic(&paths.config_file(), text.as_bytes())?;
+    let mut cfg = cfg;
+    if let Some(tz) = tz {
+        cfg.character.timezone = tz;
+    }
+    seed(paths, &cfg, "Owner")?;
+    eprintln!(
+        "{}",
+        oshi_i18n::ta(
+            "cli-init-auto",
+            &[("path", &paths.root.display().to_string())]
+        )
+    );
+    Ok(true)
+}
+
 pub fn run(paths: &DataPaths, a: InitArgs) -> anyhow::Result<()> {
     let root = paths.root.display().to_string();
     if paths.config_file().exists() && !a.force {
@@ -109,47 +191,8 @@ pub fn run(paths: &DataPaths, a: InitArgs) -> anyhow::Result<()> {
     cfg.validate()?;
     write_atomic(&paths.config_file(), cfg.to_toml()?.as_bytes())?;
 
-    if !paths.personality().exists() {
-        write_atomic(&paths.personality(), PERSONALITY_TEMPLATE.as_bytes())?;
-    }
-    // Her room, a café and a park, so novel mode works out of the box.
-    oshi_runtime::scenes::seed_defaults(paths)?;
-
-    // Owner user, terminal identity and owner key.
-    let db = Db::open(&paths.database())?;
+    let (db, token) = seed(paths, &cfg, &a.owner)?;
     let now = chrono::Utc::now();
-    let owner_name = a.owner;
-    let token = db.call_blocking(|c| {
-        let owner = users::ensure_owner(
-            c,
-            &owner_name,
-            &cfg.locale.default,
-            Some(cfg.character.timezone.clone()),
-            now,
-        )?;
-        users::link_identity(
-            c,
-            &Identity {
-                platform: Platform::new(Platform::TERMINAL),
-                external_id: TERMINAL_OWNER.into(),
-                user_id: owner.id,
-                display_name: Some(owner.display_name.clone()),
-                username: None,
-            },
-        )?;
-        let mut req = oshi_auth::NewKey::new("cli", AccessLevel::Owner);
-        req.user_id = Some(owner.id);
-        Ok(oshi_auth::issue(c, req, now)?.token)
-    })?;
-    write_atomic(&paths.cli_key(), token.as_bytes())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(paths.cli_key(), std::fs::Permissions::from_mode(0o600));
-        let _ =
-            std::fs::set_permissions(paths.config_file(), std::fs::Permissions::from_mode(0o600));
-    }
-
     // A web UI login: the test login, or a setup code for the first visit.
     let (user, password) = TEST_LOGIN;
     let test_login = if a.test_login {

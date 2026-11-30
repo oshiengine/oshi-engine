@@ -51,7 +51,7 @@ class ModuleDoc implements Doc {
 export async function moduleForm(id: string, canWrite: boolean, onSaved?: () => void): Promise<HTMLElement> {
   const enc = encodeURIComponent(id);
   const [schema, values] = await Promise.all([
-    api.get<{ schema: Record<string, ModuleSetting> }>(`/v1/modules/${enc}/schema`),
+    api.get<{ schema: Record<string, ModuleSetting>; locked?: Record<string, string> }>(`/v1/modules/${enc}/schema`),
     api.get<Record<string, unknown>>(`/v1/modules/${enc}/settings`),
   ]);
   const entries = Object.entries(schema.schema ?? {});
@@ -76,7 +76,8 @@ export async function moduleForm(id: string, canWrite: boolean, onSaved?: () => 
         return r;
       },
     },
-    locked: {},
+    // Set in .env: read-only with the variable name.
+    locked: schema.locked ?? {},
     canWrite,
   };
   const el = h(

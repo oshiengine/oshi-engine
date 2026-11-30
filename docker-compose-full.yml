@@ -1,0 +1,60 @@
+# Oshi Engine with every first-party module and the services they need:
+# SearXNG for web search and a headless Chrome for pages that need
+# JavaScript (browser module).
+#
+# Dokploy: set the compose path to ./docker-compose-full.yml and add
+# SEARXNG_SECRET to the Environment tab (`openssl rand -hex 32`).
+# Only `engine` gets a domain; searxng and browser stay internal.
+services:
+  engine:
+    image: ghcr.io/oshiengine/oshi-engine:${OSHI_IMAGE_TAG:-stable}
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      OSHI_INSTALL_MODULES: ${OSHI_INSTALL_MODULES:-all}
+      OSHI_MODULE_BROWSER__SEARXNG_URL: http://searxng:8080
+      OSHI_MODULE_BROWSER__RENDER_URL: http://browser:9222
+    expose:
+      - "7420"
+    volumes:
+      - oshi-data:/data
+    depends_on:
+      - searxng
+      - browser
+
+  searxng:
+    image: docker.io/searxng/searxng:latest
+    restart: unless-stopped
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?set SEARXNG_SECRET, e.g. openssl rand -hex 32}
+    configs:
+      - source: searxng-settings
+        target: /etc/searxng/settings.yml
+    expose:
+      - "8080"
+
+  browser:
+    image: docker.io/chromedp/headless-shell:stable
+    restart: unless-stopped
+    shm_size: 512m
+    expose:
+      - "9222"
+
+configs:
+  # json must be on: the browser module reads results as JSON. The limiter
+  # is off because only the engine talks to this instance.
+  searxng-settings:
+    content: |
+      use_default_settings: true
+      server:
+        limiter: false
+        image_proxy: false
+      search:
+        formats:
+          - html
+          - json
+
+volumes:
+  oshi-data: {}

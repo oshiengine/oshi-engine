@@ -1,20 +1,20 @@
 # Deployment
 
-Status: design. The Docker image and the compose files are not built yet, see `ROADMAP.md`. Bare-metal use with `oshi init` and `oshi serve` works today, and so do the env file, the `OSHI_*` variables, the UI domains and CORS between them.
-
 ## Docker image
 
-One image, `ghcr.io/oshiengine/oshi-engine:<tag>`, for every variant. Tags: `stable`, `beta`, and exact versions like `0.4.2`.
+One image, `ghcr.io/oshiengine/oshi-engine:<tag>`, for every variant, built for amd64 and arm64 by the release workflow. Tags: the exact version (`0.6.0`), `major.minor` (`0.6`), `beta` for every release, and `stable` and `latest` for releases that are not prereleases.
 
-- Entrypoint `oshi serve` (the launcher), data in the `/data` volume (`OSHI_HOME=/data`), API and UI on port 7420 (`OSHI_BIND=0.0.0.0:7420`).
-- The image carries a local store under `/opt/oshi/store` (an `index.json` plus module tarballs for `webchat`, `novel`, `settings` and the other first-party modules). On first start, the modules named in `OSHI_INSTALL_MODULES` are installed from it into `/data/modules`, so a fresh deployment works offline. Later updates come from the online store.
-- First start initializes `/data` the same way `oshi init` does, using the values in the env file. The settings UI then shows a one-time setup screen to create the owner login. It asks for a setup code, which the engine writes to the container log on every start until the first login exists:
+- Entrypoint `oshi serve` (the launcher, under `tini`), data in the `/data` volume (`OSHI_HOME=/data`), API and UI on port 7420 (`OSHI_BIND=0.0.0.0:7420`). It runs as user `oshi` (uid 1000).
+- The image carries a local store under `/opt/oshi/store`: an `index.json` plus the tarballs of every first-party module of that release. On first start, the modules named in `OSHI_INSTALL_MODULES` (comma separated, or `all`) are installed from it into `/data/modules`, so a fresh deployment works offline. Each module is installed once per volume: one you remove later does not come back. Updates come from the online store.
+- `OSHI_AUTO_INIT=1` (set in the image) turns an empty `/data` into an instance on first start, like `oshi init`: a small `oshi.toml`, the personality template, the default scenes, the owner user and an owner key in `/data/cli.key`. Everything else comes from the env file and the defaults. The settings UI then shows a one-time setup screen to create the owner login. It asks for a setup code, which the engine writes to the container log on every start until the first login exists:
 
   ```
   WARN No login exists yet. Open the settings UI and enter this setup code to create the owner login: K7QM-4XPA
   ```
 
   In Dokploy it is in the service's Logs tab; elsewhere `docker compose logs engine`. The code is also in `/data/run/setup-code`. It works once, so a stranger who finds a fresh instance first cannot claim it.
+
+The CLI works inside the container with the owner key: `docker compose exec engine oshi status`. The health check runs `oshi health`.
 
 ## Compose files
 
@@ -24,21 +24,22 @@ Three files at the repository root. Dokploy deploys `docker-compose.yml` unless 
 |---|---|
 | `docker-compose.yml` (default) | `engine` with `webchat`, `novel` and `settings` installed |
 | `docker-compose-lite.yml` | `engine` only. Manage it with the `oshi` CLI inside the container or through the API |
-| `docker-compose-full.yml` | `engine` with every first-party module, plus the sidecar services some modules need (for example a headless browser for internet access) |
+| `docker-compose-full.yml` | `engine` with every first-party module, plus SearXNG and a headless Chrome for the browser module |
 
-The three files use the same image and differ in `OSHI_INSTALL_MODULES` and the sidecars. The default file looks like this:
+The three files use the same image and differ in `OSHI_INSTALL_MODULES` and the sidecars. The default file:
 
 ```yaml
 services:
   engine:
-    image: ghcr.io/oshiengine/oshi-engine:stable
+    image: ghcr.io/oshiengine/oshi-engine:${OSHI_IMAGE_TAG:-stable}
     restart: unless-stopped
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
-      - OSHI_INSTALL_MODULES=${OSHI_INSTALL_MODULES:-webchat,novel,settings}
-    ports:
-      - 7420
+      OSHI_INSTALL_MODULES: ${OSHI_INSTALL_MODULES:-webchat,novel,settings}
+    expose:
+      - "7420"
     volumes:
       - oshi-data:/data
 
@@ -46,7 +47,13 @@ volumes:
   oshi-data: {}
 ```
 
+`expose` keeps the port inside the Docker network for the reverse proxy. To reach it on the machine itself, add `ports: ["127.0.0.1:7420:7420"]`.
+
+The full file needs `SEARXNG_SECRET` (`openssl rand -hex 32`). Its SearXNG gets a settings file from the compose file with the JSON format on, and the engine reaches both sidecars by service name. Only `engine` gets a domain.
+
 The LLM server is not part of any compose file. Point `OSHI_LLM__PROVIDERS__LOCAL__BASE_URL` at an existing server, or add an Ollama or llama.cpp service to the stack yourself.
+
+To build the image from a checkout for this machine: `docker/build-local.sh` (tag `oshi-engine:local`), then set `OSHI_IMAGE_TAG=local` and change the image name, or retag it.
 
 ## Dokploy
 
@@ -56,6 +63,8 @@ The LLM server is not part of any compose file. Point `OSHI_LLM__PROVIDERS__LOCA
 4. Deploy. Data lives in the named volume `oshi-data`, which Dokploy's volume backups can include.
 
 Do not bind-mount absolute host paths. Dokploy cleans them up on redeploy; use the named volume, or `../files/...` for files you want to edit on the host.
+
+`dokploy/oshi-engine/` holds a template in the format of the Dokploy template store (`docker-compose.yml`, `template.toml`, `meta.json`, a logo). It creates the domain on port 7420 and prefills the environment. To use it before it is in the store, open a Compose service, go to Advanced, Import, and paste the base64 of the template, or copy the two files by hand.
 
 ## Env file
 
@@ -87,6 +96,8 @@ Naming rules and precedence are in `configuration.md`. Changing the env file is 
 
 Settings set here show as locked in the settings UI and are never written to `oshi.toml`. Remove the line and restart to manage the setting from the UI again.
 
+Module settings have env names too: `OSHI_MODULE_<ID>__<KEY>`, for example `OSHI_MODULE_TELEGRAM__BOT_TOKEN`. A `-` in the module id becomes `_`. The value is read as the manifest declares the setting: text as is, `true`/`false` (also `1`/`0`, `yes`/`no`, `on`/`off`), numbers, and lists as TOML (`[1, 2]`) or comma separated text. These are locked in the module's settings form the same way. A value that does not fit the setting is logged and ignored.
+
 ## UI domains
 
 The whole UI runs on one domain by default:
@@ -108,4 +119,6 @@ Behind a reverse proxy, login rate limits count per client address from the last
 
 Modules update inside the volume, the same way as on bare metal.
 
-For the core, the launcher runs whichever binary is newer: the one in the image (`/usr/local/bin/oshi`) or the one the updater wrote to `/data/bin/oshi`. That keeps self-update, backup and rollback working without access to the Docker socket. Pulling a newer image (a Dokploy redeploy) also updates the core; the launcher then removes the older binary from the volume. Both paths take the same pre-update backup, run the same health check and roll back the same way (see `updates.md`).
+For the core, the launcher runs the engine from `/data/bin/oshi` (`OSHI_CORE_DIR=/data/bin`), which the updater can replace, while the image's own binary (`/usr/local/bin/oshi`) stays read-only. On every start it compares the two and runs the newer one. Pulling a newer image (a Dokploy redeploy) therefore updates the core too: the launcher backs up the volume, copies the image's binary into `/data/bin` and runs the usual health check. If that fails, it rolls back and does not try that image version again. Both paths take the same pre-update backup, run the same health check and roll back the same way (see `updates.md`). No access to the Docker socket is needed.
+
+The same works on bare metal: set `OSHI_CORE_DIR` and the launcher runs the engine from there.

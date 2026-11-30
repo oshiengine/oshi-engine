@@ -33,6 +33,14 @@ use crate::logging::Logging;
 /// Exit code the daemon uses to ask the launcher for a restart.
 pub const RESTART_CODE: u8 = 42;
 
+/// Modules to install from the bundled store, comma separated, or `all`.
+const INSTALL_MODULES_VAR: &str = "OSHI_INSTALL_MODULES";
+/// Store index shipped next to the binary, e.g. in the Docker image.
+const BUNDLED_STORE_VAR: &str = "OSHI_BUNDLED_STORE";
+/// Writable directory the launcher runs the engine binary from, so core
+/// updates work when the shipped binary is read-only (Docker).
+pub const CORE_DIR_VAR: &str = "OSHI_CORE_DIR";
+
 async fn shutdown_signal() {
     let ctrl_c = async {
         let _ = tokio::signal::ctrl_c().await;
@@ -157,6 +165,7 @@ pub async fn daemon(paths: &DataPaths) -> anyhow::Result<u8> {
     let env_print = oshi_core::env::file_fingerprint(&env_path);
     let layers = LayeredConfig::load(paths).context("load oshi.toml and env")?;
     let cfg = layers.effective().clone();
+    let layers_env = layers.env().vars().clone();
     let logging = Logging::init(paths, &cfg.logging, layers.env().vars());
     log_env_warnings(&layers);
     let engine =
@@ -171,6 +180,7 @@ pub async fn daemon(paths: &DataPaths) -> anyhow::Result<u8> {
         cfg.modules.clone(),
         version.clone(),
     )?);
+    modules.set_env(layers_env.clone());
     let bind: SocketAddr = cfg.server.bind.parse().context("server.bind")?;
     let api_url = format!("http://{bind}");
     let supervisor = Arc::new(Supervisor::new(
@@ -198,6 +208,7 @@ pub async fn daemon(paths: &DataPaths) -> anyhow::Result<u8> {
         oshi_i18n::ta("cli-serve-listening", &[("addr", &bind.to_string())])
     );
     modules.start_enabled().await;
+    install_bundled(&modules, &layers_env).await;
     // On a fresh instance the owner opens the settings UI with this code.
     if let Err(e) = oshi_api::prepare_setup(&state).await {
         tracing::warn!(error = %e, "could not create the setup code");
@@ -230,6 +241,41 @@ pub async fn daemon(paths: &DataPaths) -> anyhow::Result<u8> {
     let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
     logging.flush();
     Ok(code)
+}
+
+/// Installs the modules named in `OSHI_INSTALL_MODULES` from the store in
+/// `OSHI_BUNDLED_STORE` (the Docker image has one). Each one once.
+async fn install_bundled(modules: &ModuleManager, env: &oshi_core::env::EnvVars) {
+    let (Some(index), Some(list)) = (env.get(BUNDLED_STORE_VAR), env.get(INSTALL_MODULES_VAR))
+    else {
+        return;
+    };
+    let wanted: Vec<String> = list
+        .split(',')
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if wanted.is_empty() || index.trim().is_empty() {
+        return;
+    }
+    for (id, r) in modules.install_bundled(index.trim(), &wanted).await {
+        match r {
+            Ok(m) => tracing::info!(
+                "{}",
+                oshi_i18n::ta(
+                    "cli-serve-bundled-installed",
+                    &[("module", &id), ("version", &m.current.to_string())]
+                )
+            ),
+            Err(e) => tracing::warn!(
+                "{}",
+                oshi_i18n::ta(
+                    "cli-serve-bundled-failed",
+                    &[("module", &id), ("error", &e.to_string())]
+                )
+            ),
+        }
+    }
 }
 
 async fn server_died(h: &tokio::task::JoinHandle<oshi_core::Result<()>>) -> String {
@@ -358,8 +404,96 @@ async fn update_round(state: &ApiState, cfg: &EngineConfig) -> bool {
     }
 }
 
+/// Version an engine binary reports for `--version`.
+async fn binary_version(bin: &std::path::Path) -> Option<semver::Version> {
+    let run = tokio::process::Command::new(bin)
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let out = tokio::time::timeout(Duration::from_secs(10), run)
+        .await
+        .ok()?
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.split_whitespace().last()?.parse().ok()
+}
+
+/// With `OSHI_CORE_DIR` the engine runs from `<dir>/oshi`, which core
+/// updates can replace, while the shipped binary may be read-only. The
+/// newer of the two wins: a newer shipped binary (a pulled image) is
+/// copied in after a backup, and the usual health check and rollback
+/// follow. A version that was rolled back before is not tried again.
+async fn prepare_core(
+    paths: &DataPaths,
+    cfg: &EngineConfig,
+    shipped: &std::path::Path,
+    dir: &std::path::Path,
+) -> anyhow::Result<PathBuf> {
+    let target = dir.join("oshi");
+    let shipped_v: semver::Version = oshi_core::ENGINE_VERSION.parse()?;
+    let install = |from: &std::path::Path| -> anyhow::Result<()> {
+        oshi_update::fsutil::copy_file_atomic(from, &target)?;
+        oshi_update::fsutil::set_mode(&target, 0o755)?;
+        Ok(())
+    };
+    let current = if target.is_file() {
+        binary_version(&target).await
+    } else {
+        None
+    };
+    let Some(current) = current else {
+        // First start, or a broken copy: nothing to roll back to.
+        install(shipped)?;
+        return Ok(target);
+    };
+    if shipped_v <= current {
+        return Ok(target);
+    }
+    let updater = Updater::new(cfg.updates.clone(), paths.clone(), current.clone());
+    match updater.read_marker() {
+        Some(m) if m.state == MarkerState::Pending => return Ok(target),
+        Some(m) if m.state == MarkerState::RolledBack && m.to == shipped_v => {
+            eprintln!(
+                "{}",
+                oshi_i18n::ta(
+                    "cli-serve-core-skipped",
+                    &[
+                        ("version", &shipped_v.to_string()),
+                        ("current", &current.to_string())
+                    ]
+                )
+            );
+            return Ok(target);
+        }
+        _ => {}
+    }
+    let backup = updater.backup("pre-update", &target, None)?;
+    updater.write_marker(&oshi_update::UpdateMarker::pending(
+        current.clone(),
+        shipped_v.clone(),
+        backup.path,
+        chrono::Utc::now(),
+    ))?;
+    install(shipped)?;
+    eprintln!(
+        "{}",
+        oshi_i18n::ta(
+            "cli-serve-core-from-image",
+            &[
+                ("from", &current.to_string()),
+                ("to", &shipped_v.to_string())
+            ]
+        )
+    );
+    Ok(target)
+}
+
 pub async fn launcher(paths: &DataPaths) -> anyhow::Result<u8> {
-    let exe = std::env::current_exe()?;
+    let shipped = std::env::current_exe()?;
+    let core_dir = std::env::var_os(CORE_DIR_VAR)
+        .map(PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty());
     let version: semver::Version = oshi_core::ENGINE_VERSION.parse()?;
     let mut last_good: Option<EngineConfig> = None;
     let mut crashes: VecDeque<Instant> = VecDeque::new();
@@ -380,6 +514,10 @@ pub async fn launcher(paths: &DataPaths) -> anyhow::Result<u8> {
             },
         };
         last_good = Some(cfg.clone());
+        let exe = match &core_dir {
+            Some(dir) => prepare_core(paths, &cfg, &shipped, dir).await?,
+            None => shipped.clone(),
+        };
         let updater = Updater::new(cfg.updates.clone(), paths.clone(), version.clone());
         let url = format!("http://{}", cfg.server.bind);
         let mut child = tokio::process::Command::new(&exe)

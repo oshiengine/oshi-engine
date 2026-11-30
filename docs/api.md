@@ -263,11 +263,12 @@ Browsers may call the API from `server.public_url`, `server.chat_url`, `server.n
 {"module": "example",
  "schema": {"bot_token": {"type": "string", "secret": true, "required": true, "description": "…"},
             "mode": {"type": "string", "secret": false, "required": false, "default": "fast", "description": "", "enum": ["fast", "slow"]},
-            "level": {"type": "integer", "secret": false, "required": false, "description": "", "min": 1.0, "max": 5.0}},
- "ui": null}
+             "level": {"type": "integer", "secret": false, "required": false, "description": "", "min": 1.0, "max": 5.0}},
+ "ui": null,
+ "locked": {"bot_token": "OSHI_MODULE_EXAMPLE__BOT_TOKEN"}}
 ```
 
-`ui` is the module's `[ui]` section (`{"route", "entry", "standalone"}`) or null. `GET /v1/modules` carries the same manifest for every module.
+`ui` is the module's `[ui]` section (`{"route", "entry", "standalone"}`) or null. `locked` lists the settings set in env (`OSHI_MODULE_<ID>__<KEY>`) with their variable; a `PUT` leaves them as they are. `GET /v1/modules` carries the same manifest for every module.
 
 `GET /v1/updates` asks GitHub every time (nothing is cached), so a "check now" button is this call:
 

@@ -1,0 +1,15 @@
+services:
+  engine:
+    image: ghcr.io/oshiengine/oshi-engine:stable
+    restart: unless-stopped
+    # Every OSHI_* line of the Environment tab reaches the engine.
+    env_file:
+      - path: .env
+        required: false
+    expose:
+      - "7420"
+    volumes:
+      - oshi-data:/data
+
+volumes:
+  oshi-data: {}

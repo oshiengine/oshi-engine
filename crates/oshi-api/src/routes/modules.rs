@@ -181,7 +181,8 @@ pub async fn schema(
 ) -> ApiResult<Json<Value>> {
     auth.require(Scope::ModulesRead)?;
     let m = s.modules.get(&id)?.manifest;
-    to_json(json!({ "module": id, "schema": m.settings, "ui": m.ui }))
+    let locked = s.modules.locked(&id)?;
+    to_json(json!({ "module": id, "schema": m.settings, "ui": m.ui, "locked": locked }))
 }
 
 pub async fn put_settings(

@@ -1,0 +1,18 @@
+{
+  "id": "oshi-engine",
+  "name": "Oshi Engine",
+  "version": "stable",
+  "description": "Self-hosted backend that runs one LLM character with a daily routine, moods, opinions and one memory across Telegram, a web chat and a visual-novel mode. Bring your own OpenAI-compatible model server.",
+  "logo": "logo.svg",
+  "links": {
+    "github": "https://github.com/oshiengine/oshi-engine",
+    "website": "https://github.com/oshiengine/oshi-engine",
+    "docs": "https://github.com/oshiengine/oshi-engine/wiki"
+  },
+  "tags": [
+    "ai",
+    "llm",
+    "chatbot",
+    "self-hosted"
+  ]
+}

@@ -77,7 +77,12 @@ These variables are not settings and are never locked:
 |---|---|
 | `OSHI_HOME` | data directory |
 | `OSHI_ENV_FILE` | env file, default `<data>/.env`. Read from the process environment only |
-| `OSHI_INSTALL_MODULES` | Docker: modules installed from the bundled store on first start |
+| `OSHI_INSTALL_MODULES` | modules installed from the bundled store on first start, comma separated or `all`, each once per data directory |
+| `OSHI_BUNDLED_STORE` | store index shipped with the engine; the Docker image sets `/opt/oshi/store/index.json` |
+| `OSHI_AUTO_INIT` | `1`: `oshi serve` creates an instance in an empty data directory. The Docker image sets it |
+| `OSHI_CORE_DIR` | directory the launcher runs the engine binary from, so core updates work when the shipped binary is read-only. The Docker image sets `/data/bin` |
+| `OSHI_IMAGE_TAG` | image tag the compose files pull |
+| `OSHI_MODULE_<ID>__<KEY>` | module settings, locked in the module's form (`deployment.md`) |
 | `OSHI_URL`, `OSHI_KEY` | CLI: API address and key of a running engine |
 | `OSHI_API_URL`, `OSHI_API_KEY`, `OSHI_MODULE_ID`, `OSHI_MODULE_DATA` | set by the supervisor for module processes |
 | `OSHI_LIVE_*` | harness live tests |

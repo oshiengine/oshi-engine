@@ -1,0 +1,26 @@
+# Oshi Engine with web chat, novel mode and settings.
+#
+# Dokploy: create a Compose service from this repository and keep this
+# path. Paste .env.example into the Environment tab, fill in the model
+# server, then add your domain to the `engine` service on port 7420.
+# Locally: copy .env.example to .env and run `docker compose up -d`; to
+# reach it on this machine, add `ports: ["127.0.0.1:7420:7420"]` below.
+#
+# The setup code for the first login is in the log:
+#   docker compose logs engine | grep -i setup
+services:
+  engine:
+    image: ghcr.io/oshiengine/oshi-engine:${OSHI_IMAGE_TAG:-stable}
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      OSHI_INSTALL_MODULES: ${OSHI_INSTALL_MODULES:-webchat,novel,settings}
+    expose:
+      - "7420"
+    volumes:
+      - oshi-data:/data
+
+volumes:
+  oshi-data: {}

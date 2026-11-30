@@ -87,6 +87,21 @@ Choices made while working through the roadmap without the owner at hand. Each e
 - `/novel` pages get `script-src 'self' 'wasm-unsafe-eval'`: Cubism Core compiles WebAssembly, which browsers refuse without it. It does not allow JavaScript `eval`; the other UI parts keep `script-src 'self'`.
 - Cubism 2 models are refused. Uploads with links or `..` entries are refused whole; unknown file types are skipped and listed.
 
+## Docker and Dokploy (0.6)
+
+- The image is built from the release archives, not from source, so the binary in the image is byte for byte the one on the release page and the one the updater installs. Base image `debian:trixie-slim` with `tini` and `ca-certificates`; it runs as uid 1000.
+- Release binaries are now built on Ubuntu 22.04 runners, so they need glibc 2.35 instead of 2.38 and run on Debian 12 and Ubuntu 22.04.
+- `latest` points at the newest release that is not a prerelease, the same as `stable`. `beta` follows every release.
+- The bundled store is generated per architecture next to the image (`docker/context.sh`), with relative artifact paths. Modules installed from it record the online store as their source, so they update from there.
+- `OSHI_INSTALL_MODULES` installs each module once per volume. A module the owner removes does not come back on the next start; one that failed to install is tried again.
+- An empty volume becomes an instance on first start (`OSHI_AUTO_INIT=1` in the image). The file written is a short `oshi.toml` with only the time zone, so later default changes still apply.
+- The engine runs from `/data/bin/oshi` (`OSHI_CORE_DIR`). The launcher compares it with the image's binary on every start and runs the newer one. A newer image gets a backup, the health check and rollback like a self-update; an image version that was rolled back once is not tried again until a different image arrives.
+- Module settings get env names, `OSHI_MODULE_<ID>__<KEY>`, read with the type the manifest declares. They are locked in the module form like engine settings, and never written to `settings.json`. A value that does not fit is logged and ignored rather than stopping the start, because modules come and go independently of the env file.
+- The compose files use `expose`, not `ports`: Traefik in Dokploy reaches the service on the Docker network, and nothing is published on the host by default.
+- The full compose file runs SearXNG with a settings file from a compose `configs` block (JSON format on, limiter off) and `chromedp/headless-shell` for rendering. Neither gets a domain.
+- The Dokploy template lives in `dokploy/oshi-engine/` in the store's format, ready for a pull request to `Dokploy/templates`. The pull request itself is not opened.
+- The local Docker on the build machine has no buildx, so the Dockerfile takes `TARGETARCH` as a build argument too; `docker/build-local.sh` passes it.
+
 ## Core updates and module compatibility (0.1)
 
 - Linked dev modules (`--link`) count as compatible and are never held: no store release will ever arrive for them. On an incompatible core they stay enabled, do not start, and `last_error` says why.

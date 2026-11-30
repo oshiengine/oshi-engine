@@ -52,6 +52,8 @@ enum Command {
     Chat,
     /// Check config, database and model connections
     Doctor,
+    /// Exit 0 when the engine answers /health (for container health checks)
+    Health,
     /// API keys
     #[command(subcommand)]
     Key(commands::KeyCmd),
@@ -115,11 +117,36 @@ fn main() -> std::process::ExitCode {
     }
 }
 
+/// 0 when `/health` answers within 4 seconds, else 1. A wildcard bind
+/// address is reached through loopback.
+async fn health(paths: &DataPaths, url: Option<String>) -> u8 {
+    let base = url.unwrap_or_else(|| {
+        let bind = oshi_core::config::EngineConfig::load_effective(paths)
+            .map(|c| c.server.bind)
+            .unwrap_or_else(|_| "127.0.0.1:7420".into());
+        let bind = bind
+            .replace("0.0.0.0", "127.0.0.1")
+            .replace("[::]", "[::1]");
+        format!("http://{bind}")
+    });
+    let client = reqwest::Client::new();
+    let ok = client
+        .get(format!("{}/health", base.trim_end_matches('/')))
+        .timeout(std::time::Duration::from_secs(4))
+        .send()
+        .await
+        .is_ok_and(|r| r.status().is_success());
+    if ok { 0 } else { 1 }
+}
+
 async fn run(cli: Cli, paths: DataPaths) -> anyhow::Result<u8> {
     let api = || client::Api::new(&paths, cli.url.clone(), cli.key.clone());
     match cli.command {
         Command::Init(args) => init::run(&paths, args).map(|_| 0),
         Command::Serve { no_supervise } => {
+            if std::env::var("OSHI_AUTO_INIT").is_ok_and(|v| matches!(v.trim(), "1" | "true")) {
+                init::auto(&paths)?;
+            }
             if no_supervise {
                 serve::daemon(&paths).await
             } else {
@@ -132,6 +159,7 @@ async fn run(cli: Cli, paths: DataPaths) -> anyhow::Result<u8> {
         Command::Doctor => commands::doctor(&paths, cli.url.clone(), cli.key.clone())
             .await
             .map(|_| 0),
+        Command::Health => Ok(health(&paths, cli.url.clone()).await),
         Command::Key(c) => commands::key(&api()?, c).await.map(|_| 0),
         Command::Login(c) => commands::login(&api()?, c).await.map(|_| 0),
         Command::User(c) => commands::user(&api()?, c).await.map(|_| 0),
