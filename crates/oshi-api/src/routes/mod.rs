@@ -1,15 +1,18 @@
+pub mod auth;
 mod character;
 mod chat;
 mod events;
+mod media;
 mod modules;
 mod people;
 mod system;
 pub mod updates;
 
 use axum::Router;
-use axum::routing::{delete, get, post, put};
+use axum::extract::DefaultBodyLimit;
+use axum::routing::{delete, get, patch, post, put};
 
-use crate::ApiState;
+use crate::{ApiState, ui};
 
 pub fn all() -> Router<ApiState> {
     Router::new()
@@ -23,6 +26,17 @@ pub fn all() -> Router<ApiState> {
             get(system::get_settings).put(system::put_settings),
         )
         .route("/v1/settings/locked", get(system::locked_settings))
+        .route("/v1/settings/schema", get(system::settings_schema_route))
+        .route("/v1/queue", get(system::queue))
+        .route("/v1/ui", get(ui::info))
+        // logins and sessions
+        .route("/v1/auth/login", post(auth::login))
+        .route("/v1/auth/logout", post(auth::logout))
+        .route("/v1/auth/me", get(auth::me))
+        .route("/v1/auth/password", post(auth::change_password))
+        .route("/v1/auth/setup", get(auth::setup_status).post(auth::setup))
+        .route("/v1/logins", get(auth::list).post(auth::create))
+        .route("/v1/logins/{id}", patch(auth::patch).delete(auth::remove))
         .route("/v1/models/profiles", get(system::model_profiles))
         .route("/v1/models/check", get(system::model_check))
         .route("/v1/watcher/incidents", get(system::incidents))
@@ -33,6 +47,12 @@ pub fn all() -> Router<ApiState> {
         .route("/v1/tools", get(chat::list_tools))
         .route("/v1/tools/results", post(chat::tool_result))
         .route("/v1/events", get(events::stream))
+        // files; the size limit is media.max_upload_mb, checked per request
+        .route(
+            "/v1/media",
+            post(media::upload).layer(DefaultBodyLimit::disable()),
+        )
+        .route("/v1/media/{id}", get(media::download))
         // modules talking to the engine
         .route("/v1/modules/hello", post(modules::hello))
         .route("/v1/modules/self/settings", get(modules::self_settings))
@@ -48,6 +68,7 @@ pub fn all() -> Router<ApiState> {
                 .delete(people::delete_user),
         )
         .route("/v1/users/{id}/identities", post(people::link_identity))
+        .route("/v1/users/{id}/link-codes", post(people::create_link_code))
         .route(
             "/v1/users/{id}/identities/{platform}/{external}",
             delete(people::unlink_identity),
@@ -80,6 +101,14 @@ pub fn all() -> Router<ApiState> {
         .route("/v1/character/life", get(character::life))
         .route("/v1/character/presence", get(character::presence))
         .route(
+            "/v1/character/album",
+            get(media::album).merge(post(media::album_add).layer(DefaultBodyLimit::disable())),
+        )
+        .route(
+            "/v1/character/album/{id}",
+            patch(media::album_patch).delete(media::album_remove),
+        )
+        .route(
             "/v1/memory/short",
             get(character::get_short).put(character::put_short),
         )
@@ -101,6 +130,7 @@ pub fn all() -> Router<ApiState> {
             "/v1/modules/{id}/settings",
             get(modules::get_settings).put(modules::put_settings),
         )
+        .route("/v1/modules/{id}/schema", get(modules::schema))
         // engine updates
         .route("/v1/updates", get(updates::check))
         .route("/v1/updates/apply", post(updates::apply))

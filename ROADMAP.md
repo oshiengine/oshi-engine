@@ -45,15 +45,15 @@ Every milestone follows these rules:
 ## 0.2 Telegram
 
 - [x] Bot module: long polling, private and group chats, mentions and replies, typing indicator, ordered delivery
-- [ ] Photos and voice messages (download, describe with a vision model, transcribe)
-- [ ] Sending stickers and photos
-- [ ] Linking a Telegram account to an existing user from the chat (one-time code)
+- [x] Photos and voice messages (download, describe with a vision model, transcribe)
+- [x] Sending stickers and photos
+- [x] Linking a Telegram account to an existing user from the chat (one-time code)
 
 ## 0.3 Settings UI
 
-- [ ] One UI shell served by the engine on one domain: chat at `/`, novel at `/novel`, settings at `/settings`, API at `/v1`
-- [ ] Chat, novel and settings can each be served on their own domain or subdomain (`OSHI_CHAT_URL`, `OSHI_NOVEL_URL`, `OSHI_SETTINGS_URL`), with CORS between the configured domains
-- [ ] Modules declare UI parts in their manifest (`[ui]`: route, entry, standalone)
+- [x] One UI shell served by the engine on one domain: chat at `/`, novel at `/novel`, settings at `/settings`, API at `/v1`
+- [x] Chat, novel and settings can each be served on their own domain or subdomain (`OSHI_CHAT_URL`, `OSHI_NOVEL_URL`, `OSHI_SETTINGS_URL`), with CORS between the configured domains
+- [x] Modules declare UI parts in their manifest (`[ui]`: route, entry, standalone)
 - [ ] Layouts for 16:9 (icon rail, full-width columns) and 1:2 (bottom tabs, one column), switched on aspect ratio
 - [ ] Overview: presence, mood, current activity, queue
 - [ ] Character: personality editor, profile, day plan preview
@@ -64,7 +64,7 @@ Every milestone follows these rules:
 - [ ] API keys, updates and backups, watcher incidents
 - [ ] Update switches for core and modules; modules waiting for a newer core shown as "needs core X"
 - [ ] Settings set in the env file shown locked, with a marker that they come from `.env`
-- [ ] Login module (username and password, test login admin/admin)
+- [x] Logins built into the engine (username and password, test login admin/admin)
 - [ ] First-start setup screen that creates the owner login
 - [x] Dark, OLED and light themes (skeleton)
 

@@ -5,8 +5,10 @@ usage: package_modules.py <cargo target dir> <arch-os> <out dir>
 
 A module whose [entry] command is a binary in the cargo target dir becomes
 <id>-<version>-<arch-os>.tar.gz. A module without a built binary (scripts,
-UI-only modules) becomes <id>-<version>-any.tar.gz; the caller should then
-build it on one runner only. Each tarball gets a .sha256 file next to it.
+UI-only modules without [entry]) becomes <id>-<version>-any.tar.gz; the
+caller should then build it on one runner only. A module with [ui] must
+have its entry file built first (the settings UI: `npm run build` in
+frontend/). Each tarball gets a .sha256 file next to it.
 """
 
 import hashlib
@@ -40,6 +42,10 @@ def main() -> int:
         native = binary is not None and binary.is_file()
         if only_native and not native:
             continue
+        ui = manifest.get("ui")
+        if ui and not (mod_dir / ui["entry"]).is_file():
+            print(f"{meta['id']}: {ui['entry']} is missing, build the UI first", file=sys.stderr)
+            return 1
         target = arch if native else "any"
         stage = out / "stage" / meta["id"]
         if stage.exists():

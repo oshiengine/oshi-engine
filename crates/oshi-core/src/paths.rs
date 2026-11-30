@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::ids::UserId;
+use crate::ids::{MediaId, UserId};
 
 #[derive(Debug, Clone)]
 pub struct DataPaths {
@@ -103,9 +103,17 @@ impl DataPaths {
     pub fn cli_key(&self) -> PathBuf {
         self.root.join("cli.key")
     }
-    /// Directory with the built settings UI, when installed.
-    pub fn ui_dir(&self) -> PathBuf {
-        self.root.join("ui")
+    /// One-time code that lets the first visitor create the owner login.
+    /// Present only while no login exists.
+    pub fn setup_code(&self) -> PathBuf {
+        self.run_dir().join("setup-code")
+    }
+    /// Uploaded photos, voice messages and album pictures, one file per media id.
+    pub fn media_dir(&self) -> PathBuf {
+        self.root.join("media")
+    }
+    pub fn media_file(&self, id: &MediaId) -> PathBuf {
+        self.media_dir().join(id.to_string())
     }
 
     /// Creates every directory the engine writes to.
@@ -122,6 +130,7 @@ impl DataPaths {
             self.backups_dir(),
             self.logs_dir(),
             self.run_dir(),
+            self.media_dir(),
         ] {
             std::fs::create_dir_all(d)?;
         }

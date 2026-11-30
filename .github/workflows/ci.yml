@@ -32,4 +32,6 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
+      # Builds into modules/settings/ui, the settings module.
       - run: npm run build
+      - run: test -f ../modules/settings/ui/index.html

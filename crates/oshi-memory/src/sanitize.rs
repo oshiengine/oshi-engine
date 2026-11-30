@@ -121,12 +121,20 @@ pub fn sanitize_item(text: &str) -> Result<String, Rejection> {
 }
 
 /// Cleans a whole document (short memory, user profile). Lines that talk
-/// about the engine are dropped instead of rejecting the document.
+/// about the engine are dropped instead of rejecting the document, and so
+/// are exact repeats of an earlier line (small models repeat filler lines).
 pub fn sanitize_document(text: &str) -> Result<String, Rejection> {
-    let cleaned = clean(text);
+    // She reads these notes every turn; markdown in them leaks into chat.
+    let cleaned = clean(text).replace("**", "");
+    let mut seen = std::collections::HashSet::new();
     let kept: Vec<&str> = cleaned
         .lines()
+        .map(|l| l.trim_start_matches('#').trim_start())
         .filter(|l| engine_term(l).is_none())
+        .filter(|l| {
+            let key = l.trim().to_lowercase();
+            key.is_empty() || seen.insert(key)
+        })
         .collect();
     let out = kept.join("\n").trim().to_string();
     if out.is_empty() {

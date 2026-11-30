@@ -376,6 +376,8 @@ const WRAPPER_KEYS: &[&str] = &[
     "args",
     "params",
     "kwargs",
+    // copied from the schema by small models
+    "properties",
 ];
 const CALL_META_KEYS: &[&str] = &["name", "type", "id", "tool", "tool_name", "function"];
 

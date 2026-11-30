@@ -82,6 +82,24 @@ pub struct ModuleInfo {
     pub store: Option<StoreStatus>,
 }
 
+/// An enabled module's web UI part.
+#[derive(Serialize, Clone, Debug)]
+pub struct UiPart {
+    pub module: String,
+    /// `chat`, `novel`, `settings`, or the module id for other parts.
+    pub part: String,
+    /// `/`, `/novel`, `/settings` or `/<module id>`.
+    pub route: String,
+    /// May be served at the root of its own domain.
+    pub standalone: bool,
+    /// Directory served as the part's root (the one holding `index`).
+    #[serde(skip)]
+    pub root: PathBuf,
+    /// The part's `index.html`, served for paths that are not files.
+    #[serde(skip)]
+    pub index: PathBuf,
+}
+
 /// A store module with what this engine would install.
 #[derive(Serialize, Clone, Debug)]
 pub struct StoreEntry {

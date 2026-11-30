@@ -1,6 +1,6 @@
 # Deployment
 
-Status: design. The Docker image and the compose files are not built yet, see `ROADMAP.md`. Bare-metal use with `oshi init` and `oshi serve` works today, and so do the env file, the `OSHI_*` variables and CORS between the configured UI domains.
+Status: design. The Docker image and the compose files are not built yet, see `ROADMAP.md`. Bare-metal use with `oshi init` and `oshi serve` works today, and so do the env file, the `OSHI_*` variables, the UI domains and CORS between them.
 
 ## Docker image
 
@@ -8,7 +8,13 @@ One image, `ghcr.io/oshiengine/oshi-engine:<tag>`, for every variant. Tags: `sta
 
 - Entrypoint `oshi serve` (the launcher), data in the `/data` volume (`OSHI_HOME=/data`), API and UI on port 7420 (`OSHI_BIND=0.0.0.0:7420`).
 - The image carries a local store under `/opt/oshi/store` (an `index.json` plus module tarballs for `webchat`, `novel`, `settings` and the other first-party modules). On first start, the modules named in `OSHI_INSTALL_MODULES` are installed from it into `/data/modules`, so a fresh deployment works offline. Later updates come from the online store.
-- First start initializes `/data` the same way `oshi init` does, using the values in the env file. The settings UI then shows a one-time setup screen to create the owner login.
+- First start initializes `/data` the same way `oshi init` does, using the values in the env file. The settings UI then shows a one-time setup screen to create the owner login. It asks for a setup code, which the engine writes to the container log on every start until the first login exists:
+
+  ```
+  WARN No login exists yet. Open the settings UI and enter this setup code to create the owner login: K7QM-4XPA
+  ```
+
+  In Dokploy it is in the service's Logs tab; elsewhere `docker compose logs engine`. The code is also in `/data/run/setup-code`. It works once, so a stranger who finds a fresh instance first cannot claim it.
 
 ## Compose files
 
@@ -92,7 +98,11 @@ https://oshi.example.com/settings    settings
 https://oshi.example.com/v1/...      API
 ```
 
-Chat, novel and settings can each move to their own domain or subdomain. When `OSHI_CHAT_URL` (or `OSHI_NOVEL_URL`, `OSHI_SETTINGS_URL`) is set, requests whose host matches that URL serve only that part, at the root of the domain. The engine allows CORS between all configured domains on its own; the API stays reachable from every one of them. All domains point at the same `engine` service and port, so in Dokploy each is just another domain entry.
+A part is there when its module is installed and enabled (`webchat`, `novel`, `settings`). Without a chat module, `/` opens the settings.
+
+Chat, novel and settings can each move to their own domain or subdomain. When `OSHI_CHAT_URL` (or `OSHI_NOVEL_URL`, `OSHI_SETTINGS_URL`) is set, requests whose host matches that URL serve only that part, at the root of the domain; the main domain keeps serving it at its path too. The engine reads the host from `X-Forwarded-Host`, else `Host`, so the reverse proxy must pass one of them through (Traefik in Dokploy does). The URLs can also be set in the settings UI and apply at once. The engine allows CORS between all configured domains on its own; the API stays reachable from every one of them at `/v1`. All domains point at the same `engine` service and port, so in Dokploy each is just another domain entry.
+
+Behind a reverse proxy, login rate limits count per client address from the last `X-Forwarded-For` entry. That works when the proxy is the only way in; do not publish port 7420 to the internet next to the proxy.
 
 ## Updates in Docker
 

@@ -61,8 +61,16 @@ id_type!(
     SessionId
 );
 id_type!(ApiKeyId);
+id_type!(
+    /// A username and password for the web UI.
+    LoginId
+);
 id_type!(StanceId);
 id_type!(IncidentId);
+id_type!(
+    /// A file stored under `<data>/media/`.
+    MediaId
+);
 id_type!(
     /// A tool invocation, used to route results from modules back to a turn.
     CallId

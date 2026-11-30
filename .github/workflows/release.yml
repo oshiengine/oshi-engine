@@ -1,7 +1,7 @@
 # Builds release archives in the layouts the updaters expect:
 # - engine: oshi-<arch>-<os>.tar.gz with the `oshi` binary, plus .sha256
 # - modules: <id>-<version>-<target>.tar.gz with oshi-module.toml and the
-#   module files, plus .sha256
+#   module files, plus .sha256. UI-only modules (settings) are `any`.
 # - SHA256SUMS for everything, and store.json with the store index entries
 #   for the module tarballs. oshiengine/oshi-modules merges store.json from
 #   every release into its index.json.
@@ -48,6 +48,18 @@ jobs:
           cp target/${{ matrix.target }}/release/oshi stage/engine/
           tar -C stage/engine -czf "dist/oshi-${{ matrix.name }}.tar.gz" .
           (cd dist && sha256sum "oshi-${{ matrix.name }}.tar.gz" > "oshi-${{ matrix.name }}.tar.gz.sha256")
+      # The settings UI is a module without a binary: build it once, on the
+      # runner that packages the `any` modules.
+      - uses: actions/setup-node@v4
+        if: matrix.any
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: build the settings UI
+        if: matrix.any
+        working-directory: frontend
+        run: npm ci && npm run build
       - name: package modules
         run: |
           flag=--native-only

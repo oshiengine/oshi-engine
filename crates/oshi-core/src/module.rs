@@ -24,6 +24,11 @@ pub struct ModuleHello {
     /// Emoji of the stickers the module can send, when it has `stickers`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stickers: Vec<String>,
+    /// Link that opens the platform chat with a one-time link code, with
+    /// `{code}` in place of the code, e.g. `https://t.me/<bot>?start={code}`.
+    /// The person then sends `/link <code>` to the engine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_url: Option<String>,
 }
 
 /// Values for [`ModuleHello::capabilities`].

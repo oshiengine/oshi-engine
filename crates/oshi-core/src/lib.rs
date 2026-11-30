@@ -6,6 +6,7 @@
 
 pub mod character;
 pub mod config;
+pub mod config_schema;
 pub mod emotion;
 pub mod env;
 pub mod error;

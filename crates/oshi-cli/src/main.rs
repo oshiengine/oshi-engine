@@ -54,6 +54,9 @@ enum Command {
     /// API keys
     #[command(subcommand)]
     Key(commands::KeyCmd),
+    /// Usernames and passwords for the web UI
+    #[command(subcommand)]
+    Login(commands::LoginCmd),
     /// Users, linked accounts and per-user features
     #[command(subcommand)]
     User(commands::UserCmd),
@@ -123,6 +126,7 @@ async fn run(cli: Cli, paths: DataPaths) -> anyhow::Result<u8> {
             .await
             .map(|_| 0),
         Command::Key(c) => commands::key(&api()?, c).await.map(|_| 0),
+        Command::Login(c) => commands::login(&api()?, c).await.map(|_| 0),
         Command::User(c) => commands::user(&api()?, c).await.map(|_| 0),
         Command::Character(c) => commands::character(&paths, &api()?, c).await.map(|_| 0),
         Command::Memory(c) => commands::memory(&paths, &api()?, c).await.map(|_| 0),

@@ -29,7 +29,8 @@ crates/
 modules/telegram   first platform module
 assets/prompts     engine prompt templates and model profiles (embedded at build time)
 locales/en         Fluent files for CLI, engine and UI strings
-frontend/          settings UI (Vite + TypeScript)
+modules/settings   settings UI module (manifest; `npm run build` in frontend/ fills ui/)
+frontend/          settings UI source (Vite + TypeScript)
 docs/              documentation for agents and contributors
 ```
 
@@ -73,6 +74,7 @@ cargo run -p oshi-cli -- serve --home /tmp/oshi
 | Opinions and pushback | `docs/stance.md`, `crates/oshi-stance` |
 | Guardrails | `docs/watcher.md`, `crates/oshi-watcher` |
 | Writing a module | `docs/modules.md`, `crates/oshi-module-sdk`, `modules/telegram` |
+| Web UI serving, logins, first-start setup | `docs/frontend.md`, `crates/oshi-api/src/ui.rs`, `crates/oshi-api/src/routes/auth.rs`, `modules/settings` |
 | API routes and events | `docs/api.md`, `crates/oshi-api/src/routes` |
 | Updates and backups | `docs/updates.md` |
 | Docker, Dokploy, env file, UI domains | `docs/deployment.md` |

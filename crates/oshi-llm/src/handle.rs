@@ -11,18 +11,28 @@ use serde_json::Value;
 use crate::json::extract_json;
 use crate::openai::is_context_overflow;
 use crate::profile::ModelProfile;
-use crate::provider::{ChatProvider, ChatStream, EmbeddingProvider};
-use crate::text_tools::{contains_tool_markup, extract_text_tool_calls, render_tools_as_text};
-use crate::types::{ChatMessage, ChatRequest, ChatResponse, ChatRole, FinishReason, StreamEvent};
+use crate::provider::{ChatProvider, ChatStream, EmbeddingProvider, TranscriptionProvider};
+use crate::text_tools::{contains_tool_markup, extract_text_tool_calls_for, render_tools_as_text};
+use crate::types::{
+    ChatMessage, ChatRequest, ChatResponse, ChatRole, FinishReason, StreamEvent, data_url,
+};
 
 /// Embedding batch size per request.
 const EMBED_BATCH: usize = 32;
 /// Background JSON calls never run hotter than this.
 const JSON_MAX_TEMPERATURE: f32 = 0.5;
 const JSON_RETRY_TEMPERATURE: f32 = 0.2;
+/// Background notes; much colder and small models start looping.
+const PLAIN_MAX_TEMPERATURE: f32 = 0.7;
+/// Output floor for background JSON, so a small chat reply budget on a
+/// shared route does not cut the JSON short.
+const JSON_MIN_OUTPUT_TOKENS: u32 = 1024;
 const JSON_NUDGE: &str = "Reply with valid JSON only.";
 /// Stops a prompt-tooled model from inventing its own tool results.
 const TEXT_TOOL_STOP: &str = "[Result of";
+/// After a text tool result small models answer the result instead of the
+/// person, so the result says what to do next.
+const TEXT_TOOL_RESULT_CUE: &str = "(Only you can see this result. Now write your reply to the last chat message, using it if it helps.)";
 
 /// Tags whose content never reaches the user while streaming. `None` as
 /// the close tag hides everything to the end of the reply.
@@ -72,6 +82,14 @@ impl ModelHandle {
 
     pub fn max_output_tokens(&self) -> u32 {
         self.profile.max_output_tokens
+    }
+
+    /// A copy allowed to write at least `tokens` tokens. Notes written in
+    /// the background need more room than a chat reply.
+    pub fn with_min_output_tokens(&self, tokens: u32) -> Self {
+        let mut h = self.clone();
+        h.profile.max_output_tokens = h.profile.max_output_tokens.max(tokens);
+        h
     }
 
     /// Builds a provider request from engine messages.
@@ -175,7 +193,20 @@ impl ModelHandle {
     ) -> Result<ChatResponse> {
         let req = self.build_request(messages, tools, false);
         let resp = self.provider.complete(req).await?;
-        Ok(postprocess_response(&self.profile, resp, !tools.is_empty()))
+        Ok(postprocess_response(
+            &self.profile,
+            resp,
+            &tool_names(tools),
+        ))
+    }
+
+    /// Plain text for background work (notes, summaries): no chat-style
+    /// profile prompt, no tools, a moderate temperature.
+    pub async fn complete_plain(&self, messages: Vec<ChatMessage>) -> Result<ChatResponse> {
+        let mut req = self.build(messages, &[], false, false);
+        req.temperature = Some(self.profile.temperature.min(PLAIN_MAX_TEMPERATURE));
+        let resp = self.provider.complete(req).await?;
+        Ok(postprocess_response(&self.profile, resp, &[]))
     }
 
     /// Streaming completion. Text inside thinking tags and tool call
@@ -189,7 +220,7 @@ impl ModelHandle {
         let req = self.build_request(messages, tools, false);
         let inner = self.provider.stream(req).await?;
         let profile = self.profile.clone();
-        let has_tools = !tools.is_empty();
+        let names = tool_names(tools);
         let mut filter = StreamFilter::new(&profile);
         let stream = inner.flat_map(move |item| {
             let mut out: Vec<Result<StreamEvent>> = Vec::with_capacity(2);
@@ -206,7 +237,7 @@ impl ModelHandle {
                         out.push(Ok(StreamEvent::Delta(tail)));
                     }
                     out.push(Ok(StreamEvent::Done(postprocess_response(
-                        &profile, resp, has_tools,
+                        &profile, resp, &names,
                     ))));
                 }
                 Err(e) => out.push(Err(e)),
@@ -225,6 +256,8 @@ impl ModelHandle {
         let messages = vec![ChatMessage::system(system), ChatMessage::user(user)];
         let mut req = self.build(messages, &[], self.profile.json_mode, false);
         req.temperature = Some(self.profile.temperature.min(JSON_MAX_TEMPERATURE));
+        let budget = self.profile.max_output_tokens.max(JSON_MIN_OUTPUT_TOKENS);
+        req.max_tokens = Some(budget);
         let first = match self.provider.complete(req.clone()).await {
             Ok(r) => r,
             Err(e) if req.json_mode && e.kind == ErrorKind::Backend && !is_context_overflow(&e) => {
@@ -246,6 +279,7 @@ impl ModelHandle {
         ];
         let mut retry = self.build(nudged, &[], req.json_mode, false);
         retry.temperature = Some(self.profile.temperature.min(JSON_RETRY_TEMPERATURE));
+        retry.max_tokens = Some(budget);
         let second = self.provider.complete(retry).await?;
         let text = self.postprocess(&second.content);
         extract_json(&text).ok_or_else(|| {
@@ -255,6 +289,105 @@ impl ModelHandle {
                 oshi_core::text::truncate_chars(text.trim(), 200)
             ))
         })
+    }
+
+    /// Plain-text description of an image, for a vision model. `prompt`
+    /// is the instruction; the profile's chat-style prompt is skipped.
+    pub async fn describe_image(&self, bytes: &[u8], mime: &str, prompt: &str) -> Result<String> {
+        let messages = vec![ChatMessage::user_with_images(
+            prompt,
+            vec![data_url(mime, bytes)],
+        )];
+        let mut req = self.build(messages, &[], false, false);
+        req.temperature = Some(self.profile.temperature.min(DESCRIBE_MAX_TEMPERATURE));
+        let resp = self.provider.complete(req).await?;
+        let text = self.postprocess(&resp.content);
+        if text.is_empty() {
+            return Err(Error::backend(format!(
+                "{}: empty image description",
+                self.model
+            )));
+        }
+        Ok(text)
+    }
+}
+
+const DESCRIBE_MAX_TEMPERATURE: f32 = 0.3;
+
+/// One speech-to-text model.
+#[derive(Clone)]
+pub struct TranscriptionHandle {
+    pub provider: Arc<dyn TranscriptionProvider>,
+    pub provider_name: String,
+    pub model: String,
+    pub language: Option<String>,
+}
+
+impl std::fmt::Debug for TranscriptionHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TranscriptionHandle")
+            .field("provider", &self.provider_name)
+            .field("model", &self.model)
+            .finish()
+    }
+}
+
+impl TranscriptionHandle {
+    /// Transcribes an audio file. The file name gets an extension that
+    /// matches `mime` when it has none.
+    pub async fn transcribe(
+        &self,
+        audio: Vec<u8>,
+        mime: &str,
+        name: Option<&str>,
+    ) -> Result<String> {
+        let file_name = audio_file_name(name, mime);
+        self.provider
+            .transcribe(
+                &self.model,
+                audio,
+                mime,
+                &file_name,
+                self.language.as_deref(),
+            )
+            .await
+    }
+}
+
+/// `voice.ogg` style name; speech servers pick the decoder by extension.
+pub fn audio_file_name(name: Option<&str>, mime: &str) -> String {
+    let ext = match mime
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "audio/ogg" | "audio/opus" | "application/ogg" => "ogg",
+        "audio/mpeg" | "audio/mp3" => "mp3",
+        "audio/mp4" | "audio/m4a" | "audio/x-m4a" | "audio/aac" => "m4a",
+        "audio/wav" | "audio/x-wav" | "audio/wave" => "wav",
+        "audio/webm" | "video/webm" => "webm",
+        "audio/flac" | "audio/x-flac" => "flac",
+        "video/mp4" => "mp4",
+        _ => "ogg",
+    };
+    let base: String = name
+        .unwrap_or("audio")
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("audio")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .collect();
+    let has_ext = base
+        .rsplit_once('.')
+        .is_some_and(|(stem, e)| !stem.is_empty() && (1..=5).contains(&e.len()));
+    match (base.is_empty(), has_ext) {
+        (true, _) => format!("audio.{ext}"),
+        (false, true) => base,
+        (false, false) => format!("{base}.{ext}"),
     }
 }
 
@@ -272,7 +405,10 @@ fn tool_turn_as_text(mut m: ChatMessage) -> ChatMessage {
     match m.role {
         ChatRole::Tool => {
             let id = m.tool_call_id.take().unwrap_or_else(|| "tool".into());
-            ChatMessage::user(format!("[Result of {id}]\n{}", m.content))
+            ChatMessage::user(format!(
+                "[Result of {id}]\n{}\n\n{TEXT_TOOL_RESULT_CUE}",
+                m.content
+            ))
         }
         ChatRole::Assistant if !m.tool_calls.is_empty() => {
             let mut text = m.content.trim().to_string();
@@ -347,7 +483,7 @@ fn fold_system(messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
 /// Merges consecutive messages with the same role, keeping speaker names.
 fn merge_same_role(messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
     let mut out: Vec<ChatMessage> = Vec::with_capacity(messages.len());
-    for m in messages {
+    for mut m in messages {
         let mergeable = |a: &ChatMessage, b: &ChatMessage| {
             a.role == b.role
                 && matches!(
@@ -359,6 +495,7 @@ fn merge_same_role(messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
         };
         match out.last_mut() {
             Some(last) if mergeable(last, &m) => {
+                last.images.append(&mut m.images);
                 if last.name != m.name
                     && let Some(n) = last.name.take()
                 {
@@ -413,14 +550,35 @@ fn postprocess_text(profile: &ModelProfile, text: &str) -> String {
     text.trim().to_string()
 }
 
+/// Cuts a tool tag that was cut off at the end, like `[TOOL_C`. Some
+/// providers return that when their own tool parser fails.
+fn strip_partial_tool_tag(text: &str) -> &str {
+    let t = text.trim_end();
+    for (open, _) in TOOL_TAGS {
+        for n in (3..open.len()).rev() {
+            let part = &open[..n];
+            if let Some(head) = t.strip_suffix(part)
+                && head.chars().last().is_none_or(char::is_whitespace)
+            {
+                return head.trim_end();
+            }
+        }
+    }
+    text
+}
+
+fn tool_names(tools: &[ToolSpec]) -> Vec<String> {
+    tools.iter().map(|t| t.name.clone()).collect()
+}
+
 fn postprocess_response(
     profile: &ModelProfile,
     mut resp: ChatResponse,
-    has_tools: bool,
+    tools: &[String],
 ) -> ChatResponse {
-    resp.content = postprocess_text(profile, &resp.content);
-    if resp.tool_calls.is_empty() && (has_tools || contains_tool_markup(&resp.content)) {
-        let (rest, calls) = extract_text_tool_calls(&resp.content);
+    resp.content = strip_partial_tool_tag(&postprocess_text(profile, &resp.content)).to_string();
+    if resp.tool_calls.is_empty() && (!tools.is_empty() || contains_tool_markup(&resp.content)) {
+        let (rest, calls) = extract_text_tool_calls_for(&resp.content, tools);
         if !calls.is_empty() {
             resp.content = rest;
             resp.tool_calls = calls;
@@ -548,7 +706,8 @@ impl StreamFilter {
             out = self.push(&held);
         }
         let rest = if self.inside.is_none() {
-            std::mem::take(&mut self.buf)
+            let buf = std::mem::take(&mut self.buf);
+            strip_partial_tool_tag(&buf).to_string()
         } else {
             self.buf.clear();
             String::new()

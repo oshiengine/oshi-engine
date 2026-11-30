@@ -9,8 +9,11 @@ use std::sync::{Mutex, RwLock};
 use std::time::Duration;
 
 use oshi_core::feature;
+use oshi_core::platform::Platform;
+use oshi_core::text::truncate_chars;
 use oshi_core::tool::{ToolOwner, ToolResult, ToolSpec};
 use oshi_core::{Error, Result};
+use oshi_store::AlbumEntry;
 use serde_json::json;
 use tokio::sync::oneshot;
 
@@ -18,6 +21,10 @@ pub const RECALL: &str = "recall_memory";
 pub const TOPIC_CHANGED: &str = "topic_changed";
 pub const SEND_MESSAGE: &str = "send_message";
 pub const LEAVE: &str = "leave_conversation";
+pub const SEND_STICKER: &str = "send_sticker";
+pub const SEND_PHOTO: &str = "send_photo";
+/// Sticker emoji offered in the tool at most; long lists confuse small models.
+pub const MAX_STICKERS_IN_TOOL: usize = 50;
 
 pub fn builtin() -> Vec<ToolSpec> {
     vec![
@@ -72,6 +79,121 @@ pub fn builtin() -> Vec<ToolSpec> {
             feature: None,
         },
     ]
+}
+
+/// `send_sticker` with the emoji the platform's module can send.
+pub fn sticker_tool(emoji: &[String]) -> ToolSpec {
+    let list: Vec<&String> = emoji.iter().take(MAX_STICKERS_IN_TOOL).collect();
+    ToolSpec {
+        name: SEND_STICKER.into(),
+        description: "Send a sticker along with your message, the way people do in chats. Pick it by its emoji. At most one per message, and not every time.".into(),
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "emoji": {"type": "string", "enum": list, "description": "Emoji of the sticker"}
+            },
+            "required": ["emoji"]
+        }),
+        owner: ToolOwner::Engine,
+        feature: Some(feature::ATTACHMENTS.into()),
+    }
+}
+
+/// `send_photo` listing the photos in her album.
+pub fn photo_tool(album: &[AlbumEntry]) -> ToolSpec {
+    let mut entries: Vec<&AlbumEntry> = album.iter().collect();
+    entries.sort_by_key(|e| std::cmp::Reverse(e.id));
+    entries.truncate(crate::media::MAX_ALBUM_IN_TOOL);
+    let ids: Vec<String> = entries.iter().map(|e| e.id.to_string()).collect();
+    let list = entries
+        .iter()
+        .map(|e| {
+            let tags = if e.tags.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", e.tags.join(", "))
+            };
+            format!(
+                "{}: {}{tags}",
+                e.id,
+                truncate_chars(e.description.trim(), 160)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    ToolSpec {
+        name: SEND_PHOTO.into(),
+        description: format!(
+            "Send one of your own photos with your message, when they ask for one or it fits what you are talking about. Your photos: {list}."
+        ),
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "photo": {"type": "string", "enum": ids, "description": "Number of the photo"}
+            },
+            "required": ["photo"]
+        }),
+        owner: ToolOwner::Engine,
+        feature: Some(feature::ATTACHMENTS.into()),
+    }
+}
+
+/// Sticker and photo tools for a chat on `platform`: offered when the
+/// platform's module can deliver them, the user has `attachments` on and,
+/// for photos, her album is not empty.
+pub(crate) async fn media_tools(
+    engine: &crate::Engine,
+    platform: &Platform,
+    enabled: &(dyn Fn(&str) -> bool + Sync),
+) -> Vec<ToolSpec> {
+    if !enabled(feature::ATTACHMENTS) {
+        return Vec::new();
+    }
+    let caps = engine.platform_caps(platform);
+    let mut out = Vec::new();
+    if caps.can_send_stickers() {
+        out.push(sticker_tool(&caps.stickers));
+    }
+    if caps.can_send_photos() {
+        match engine.album().await {
+            Ok(album) if !album.is_empty() => out.push(photo_tool(&album)),
+            Ok(_) => {}
+            Err(e) => tracing::debug!(error = %e, "could not read the album"),
+        }
+    }
+    out
+}
+
+/// Every tool she has in a chat on `platform`, given the user's features.
+pub(crate) async fn for_chat(
+    engine: &crate::Engine,
+    platform: &Platform,
+    enabled: &(dyn Fn(&str) -> bool + Sync),
+) -> Vec<ToolSpec> {
+    let mut tools = engine.inner.tools.available(enabled);
+    tools.extend(media_tools(engine, platform, enabled).await);
+    tools
+}
+
+impl crate::Engine {
+    /// The tools she would be offered in a chat right now.
+    pub async fn tools_for_chat(
+        &self,
+        chat: oshi_core::ids::ChatId,
+    ) -> oshi_core::Result<Vec<ToolSpec>> {
+        let c = crate::turn::load_chat(self, chat).await?;
+        let user = match c.user_id {
+            Some(id) => {
+                self.inner
+                    .db
+                    .call(move |db| oshi_store::users::get(db, &id))
+                    .await?
+            }
+            None => None,
+        };
+        let enabled = |f: &str| user.as_ref().is_some_and(|u| self.feature_enabled(u, f));
+        Ok(for_chat(self, &c.platform, &enabled).await)
+    }
 }
 
 /// Tools declared by connected modules plus calls waiting for their results.

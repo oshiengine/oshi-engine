@@ -4,7 +4,18 @@
 engine-unknown-user = This chat is private. Ask the owner to add you.
 engine-pending-user = Your request was sent to the owner. You will be able to chat once it is approved.
 engine-feature-disabled = This feature is turned off for your account.
+engine-link-done = Done: this account is now linked to { $name }.
+engine-link-already = This account is already linked to { $name }.
+engine-link-invalid = That code is not valid or has expired.
+engine-link-too-many = Too many wrong codes. Try again in an hour.
 engine-error-generic = Something went wrong on the server. Try again in a moment.
+
+# First start and web UI serving
+engine-setup-code = No login exists yet. Open the settings UI and enter this setup code to create the owner login: { $code }
+engine-ui-none = No web UI is installed. Install the settings UI with `oshi module install settings`.
+engine-ui-off = The web UI is turned off (server.serve_ui).
+engine-ui-missing = This part of the UI has no built files. Build it and reload the page.
+engine-ui-not-found = Not found.
 
 # API error titles
 api-error-unauthorized = Missing or invalid API key.
@@ -12,5 +23,6 @@ api-error-forbidden = This API key is not allowed to do that.
 api-error-not-found = Not found.
 api-error-invalid = The request is not valid.
 api-error-conflict = That already exists.
+api-error-rate-limited = Too many attempts. Wait a few minutes and try again.
 api-error-unavailable = The service is not available right now.
 api-error-internal = Internal error.

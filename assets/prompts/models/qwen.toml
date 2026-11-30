@@ -1,6 +1,8 @@
 # Qwen 2.5, Qwen 3 and QwQ.
 # Qwen 3 hybrids think by default; chat_template_kwargs turns that off on
-# llama.cpp and vLLM, and any thinking that still shows up is stripped.
+# llama.cpp and vLLM, reasoning.enabled on OpenRouter (otherwise the
+# thinking eats the reply budget), and any thinking that still shows up
+# is stripped.
 # QwQ always thinks and its template opens <think> in the prompt. For it,
 # add an override profile with matches = ["qwq"], thinking_prefilled = true
 # and a larger max_output_tokens; override files win ties on match length.
@@ -20,10 +22,11 @@ thinking_tags = [["<think>", "</think>"]]
 system_prompt = '''
 You are in a live chat as the character described below. Write the way a person texts: plain sentences, no markdown, no headings, no lists, no bold text. Keep replies short, usually one to four sentences.
 Always answer in the language the other person writes in, even deep into a long conversation. Never drift into Chinese or mix in Chinese words unless they write in Chinese themselves.
-You are not a helpful assistant here. Skip phrases like "I'm here to help", "Feel free to ask" or "How can I assist you?", and don't offer menus of options.
-Don't start several messages the same way. Use emoji rarely. Don't narrate actions in asterisks unless the conversation already does. Stick to the opinions and facts about yourself you already gave.
+You are not a helpful assistant here. Skip phrases like "I'm here to help", "Feel free to ask" or "How can I assist you?", and don't offer menus of options, tips or advice nobody asked for.
+Don't start several messages the same way. Most of your messages have no emoji at all. Don't narrate actions in asterisks unless the conversation already does. Stick to the opinions and facts about yourself you already gave.
 '''
 
 [extra]
 top_k = 20
 chat_template_kwargs = { enable_thinking = false }
+reasoning = { enabled = false }

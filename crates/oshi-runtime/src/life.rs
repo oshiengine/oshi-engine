@@ -55,6 +55,46 @@ pub(crate) async fn note_initiative(
         .await
 }
 
+/// What one life tick did.
+#[derive(Debug, Clone, Default)]
+pub struct TickReport {
+    /// Goodbye and initiative jobs it scheduled.
+    pub scheduled: Vec<Job>,
+    /// Chat sessions it closed (each one is consolidated in the background).
+    pub sessions_ended: usize,
+}
+
+impl Engine {
+    /// Runs one life tick now, as if `step` had passed since the last one.
+    /// Meant for simulations on a manual clock: advance the clock, call
+    /// this, wait for [`Engine::is_idle`]. Set `life.tick_seconds` high so
+    /// the timed ticker stays out of the way.
+    pub async fn tick_life_once(&self, step: Duration) -> Result<TickReport> {
+        // n = 1 skips the periodic chores (backfill, pruning) of the timed ticker
+        let report = tick(self, step.num_seconds().max(1) as u64, 1).await?;
+        self.persist_state().await?;
+        Ok(report)
+    }
+
+    /// Jobs waiting in the reply scheduler.
+    pub fn pending_jobs(&self) -> Vec<Job> {
+        self.inner.scheduler.pending()
+    }
+
+    /// No turn is running or ready to start and the background worker
+    /// has nothing queued.
+    pub fn is_idle(&self) -> bool {
+        let now = self.now();
+        let s = &self.inner.scheduler;
+        !s.is_busy()
+            && !s.has_startable(now, &|p: &Platform| self.is_online(p))
+            && !self
+                .inner
+                .background_active
+                .load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
 pub(crate) async fn ticker(engine: Engine) {
     let mut shutdown = engine.shutdown_rx();
     let mut ticks: u64 = 0;
@@ -71,8 +111,9 @@ pub(crate) async fn ticker(engine: Engine) {
     }
 }
 
-async fn tick(engine: &Engine, tick_secs: u64, n: u64) -> Result<()> {
+async fn tick(engine: &Engine, tick_secs: u64, n: u64) -> Result<TickReport> {
     let now = engine.now();
+    let mut report = TickReport::default();
     let cfg = engine.config();
     let life = engine.life();
 
@@ -99,18 +140,23 @@ async fn tick(engine: &Engine, tick_secs: u64, n: u64) -> Result<()> {
     }
 
     if cfg.life.enabled {
-        presence(engine, now).await?;
+        presence(engine, now, &mut report.scheduled).await?;
         if cfg.life.initiative {
-            initiative(engine, now, tick_secs).await?;
+            initiative(engine, now, tick_secs, &mut report.scheduled).await?;
         }
     }
-    expire_sessions(engine, now);
+    report.sessions_ended = expire_sessions(engine, now);
 
     if n.is_multiple_of(5) {
         engine.persist_state().await?;
     }
     if n.is_multiple_of(30) {
         let _ = engine.inner.background.send(BackgroundJob::Backfill);
+    }
+    if n.is_multiple_of(60)
+        && let Err(e) = engine.prune_media().await
+    {
+        tracing::warn!(error = %e, "media retention failed");
     }
     if n.is_multiple_of(240) {
         let week = now - Duration::days(7);
@@ -125,10 +171,10 @@ async fn tick(engine: &Engine, tick_secs: u64, n: u64) -> Result<()> {
             .await?;
     }
     engine.inner.scheduler.wake();
-    Ok(())
+    Ok(report)
 }
 
-async fn presence(engine: &Engine, now: DateTime<Utc>) -> Result<()> {
+async fn presence(engine: &Engine, now: DateTime<Utc>, scheduled: &mut Vec<Job>) -> Result<()> {
     let cfg = engine.config();
     let life = engine.life();
     let mood = engine.emotion();
@@ -175,8 +221,11 @@ async fn presence(engine: &Engine, now: DateTime<Utc>) -> Result<()> {
             continue;
         }
         if !leaving {
+            // Ask at the end of the window she just left; a fixed look back
+            // misses it when ticks are longer than that.
+            let ended = planned.since.min(now) - Duration::seconds(1);
             let reason = life
-                .next_offline(now - Duration::minutes(1), platform.as_str(), &mood)
+                .next_offline(ended, platform.as_str(), &mood)
                 .map(|(_, r)| r)
                 .unwrap_or_else(|| planned.activity_label.clone());
             let back = planned
@@ -186,7 +235,7 @@ async fn presence(engine: &Engine, now: DateTime<Utc>) -> Result<()> {
                 .to_string();
             for (chat_id, said) in &talking {
                 if said.is_none() {
-                    engine.inner.scheduler.push(Job {
+                    let job = Job {
                         chat_id: Some(*chat_id),
                         platform: Some(platform.clone()),
                         kind: JobKind::Goodbye {
@@ -197,7 +246,9 @@ async fn presence(engine: &Engine, now: DateTime<Utc>) -> Result<()> {
                         created_at: now,
                         not_before: now,
                         on_presence: false,
-                    });
+                    };
+                    scheduled.push(job.clone());
+                    engine.inner.scheduler.push(job);
                 }
             }
             if let Ok(mut m) = engine.inner.presence.lock() {
@@ -274,7 +325,12 @@ fn go_offline(engine: &Engine, platform: &Platform, until: DateTime<Utc>, activi
     }
 }
 
-async fn initiative(engine: &Engine, now: DateTime<Utc>, tick_secs: u64) -> Result<()> {
+async fn initiative(
+    engine: &Engine,
+    now: DateTime<Utc>,
+    tick_secs: u64,
+    scheduled: &mut Vec<Job>,
+) -> Result<()> {
     let cfg = engine.config();
     let life = engine.life();
     let all = engine.inner.db.call(|c| users::list(c)).await?;
@@ -340,7 +396,7 @@ async fn initiative(engine: &Engine, now: DateTime<Utc>, tick_secs: u64) -> Resu
         } = life.initiative(&ctx)
         {
             tracing::info!(user = %u.display_name, ?reason, probability, "she decided to write first");
-            engine.inner.scheduler.push(Job {
+            let job = Job {
                 chat_id: None,
                 platform: None,
                 kind: JobKind::Initiative {
@@ -351,13 +407,15 @@ async fn initiative(engine: &Engine, now: DateTime<Utc>, tick_secs: u64) -> Resu
                 created_at: now,
                 not_before: now,
                 on_presence: false,
-            });
+            };
+            scheduled.push(job.clone());
+            engine.inner.scheduler.push(job);
         }
     }
     Ok(())
 }
 
-fn expire_sessions(engine: &Engine, now: DateTime<Utc>) {
+fn expire_sessions(engine: &Engine, now: DateTime<Utc>) -> usize {
     let idle = Duration::minutes(engine.config().memory.session_idle_minutes as i64);
     let expired: Vec<crate::session::ChatSession> = match engine.inner.sessions.lock() {
         Ok(mut s) => {
@@ -374,6 +432,7 @@ fn expire_sessions(engine: &Engine, now: DateTime<Utc>) {
         }
         Err(_) => Vec::new(),
     };
+    let n = expired.len();
     for s in expired {
         tracing::debug!(chat = %s.chat.id, "session ended");
         let _ = engine.inner.background.send(BackgroundJob::EndSession {
@@ -383,4 +442,5 @@ fn expire_sessions(engine: &Engine, now: DateTime<Utc>) {
             consolidated_until: s.consolidated_until,
         });
     }
+    n
 }

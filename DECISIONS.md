@@ -27,6 +27,33 @@ Choices made while working through the roadmap without the owner at hand. Each e
 - Changing the embedding model never mixes vector spaces: each memory row records the model it was embedded with, the index holds only the current one, and a backfill re-embeds the rest 64 at a time. Until it finishes those rows are missing from vector recall.
 - Variables from the bare-metal `.env` are not passed to module processes. Modules keep the cleared environment and read their settings from the engine.
 
+## Telegram media, stickers and linking (0.2)
+
+- The engine decides a file's type from its first bytes, not from the header. Allowed: images, audio, video, PDF and octet-stream. Downloads send `nosniff` and a Content-Disposition, so an upload is never served as HTML or SVG.
+- A `media_id` can only be attached by the key that uploaded it, once. Anything else is dropped and shows as a plain `[photo]`.
+- Image descriptions and transcripts are optional routes (`llm.vision`, `llm.transcription`). Without them she sees `[photo]` or `[voice message]`, as before.
+- Photos she sends come from an owner-curated album (`/v1/character/album`), not from image generation.
+- Stickers are picked by emoji from Telegram sticker sets named in the module settings (`sticker_sets`). An emoji without a sticker is sent as plain text.
+- Link codes: 8 characters, valid 15 minutes, at most 3 open per user, 5 wrong tries per account per hour. These are constants, not settings. The failure counter is in memory.
+- Linking an account that was a guest moves its chats, messages and sessions on that platform to the target user. A guest left with no accounts is deleted after its memories and profile are moved.
+- A reply waits until the photos and voice messages of the message are read. If the engine restarts in between, the message stays `[photo]` and gets no reply (the scheduler is in memory).
+- A tool call with no text used to count as an empty reply and was retried, so tools without text never ran. Fixed in passing.
+
+## UI serving and logins (0.3)
+
+- The settings UI ships as a UI-only module, `settings`, like `webchat` and `novel` will. `frontend/` stays the source; `npm run build` writes into `modules/settings/ui/` with relative asset paths, so one build works at `/settings` and at the root of its own domain.
+- `[entry]` is optional in a manifest. A module without it has no process and counts as healthy once enabled.
+- A UI route must be `/`, `/novel`, `/settings` or `/<module id>`. Only one module may hold a route; a second one installs disabled. The ids `v1`, `health`, `ui` and `assets` are reserved.
+- The UI entry file must sit in a subdirectory, so the served root never exposes `oshi-module.toml`.
+- A part is served alone at a domain root only when its manifest says `standalone = true` and its host differs from `public_url`. The main domain keeps serving every part.
+- Logins are built into the engine, not a separate module process: the API key is already the session mechanism, and a process would need its own way to mint keys. A login session is an API key with an expiry (`auth.session_days`, 30).
+- Passwords use argon2id. Unknown usernames still run a dummy hash so timing does not reveal them.
+- A fresh instance needs a one-time setup code to create the owner login. It is logged at start and printed by `oshi init`, so a stranger who finds a fresh public instance cannot claim it.
+- Failed logins are limited per username and per client address (10 in 15 minutes by default, both settings). `X-Forwarded-For` is trusted only when the TCP peer is a loopback or private address. Counters are in memory.
+- The API requires passwords of 8 characters or more. Owner keys from the CLI may bypass this with a warning, so the test login `admin`/`admin` (`oshi init --test-login`) works.
+- A new password signs out the login's other sessions. Disabling a login, changing its level or its user signs out all of them. The last enabled owner login cannot be disabled, lowered or deleted.
+- Deleting the last login reopens setup with a new code.
+
 ## Core updates and module compatibility (0.1)
 
 - Linked dev modules (`--link`) count as compatible and are never held: no store release will ever arrive for them. On an incompatible core they stay enabled, do not start, and `last_error` says why.

@@ -1,0 +1,24 @@
+# Mistral Nemo 12B. Same as the mistral profile, but tools go through
+# text: hosted routes (seen on OpenRouter) often cut its [TOOL_CALLS]
+# token and return "[TOOL_C" or nothing, while it follows the
+# <tool_call> text format reliably.
+id = "mistral-nemo"
+name = "Mistral Nemo"
+matches = ["mistral-nemo", "mistral_nemo"]
+native_tools = false
+system_role = true
+json_mode = true
+alternate_roles = true
+context_window = 8192
+max_output_tokens = 1024
+temperature = 0.7
+top_p = 0.95
+stop = ["</s>", "[INST]"]
+strip_thinking = true
+thinking_tags = [["<think>", "</think>"], ["[THINK]", "[/THINK]"]]
+system_prompt = '''
+You are in a live chat as the character described below. Write the way a person texts: plain sentences, no markdown, no lists, no bold text. Keep it short, usually one to four sentences, and skip flowery or dramatic prose.
+Don't reuse the same phrases, openers or sentence shapes from your earlier messages. Each reply should sound fresh.
+You are not an assistant here: no offers of help, no "How can I assist you?", no option menus. Don't write the other person's lines or actions for them.
+Don't narrate actions in asterisks unless the conversation already does. Use emoji rarely. Reply in the other person's language and keep your stated opinions consistent.
+'''

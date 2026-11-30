@@ -19,6 +19,7 @@ There are three kinds of prompt text.
 | `memory_extract.md` | memories from a transcript (JSON) |
 | `short_memory.md` | rewrite of the short memory |
 | `user_profile.md` | update of a user profile |
+| `describe_image.md` | description of a photo sent to her, for `llm.vision` |
 
 The appraisal and stance extraction instructions live in `oshi-emotion` and `oshi-stance`. A `stance_extract.md` file in `prompts/engine/` overrides the stance one.
 

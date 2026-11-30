@@ -108,6 +108,31 @@ pub fn owner(c: &Connection) -> Result<Option<User>> {
     }
 }
 
+/// The owner user, created with these values when there is none yet.
+pub fn ensure_owner(
+    c: &Connection,
+    display_name: &str,
+    locale: &str,
+    timezone: Option<String>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<User> {
+    if let Some(o) = owner(c)? {
+        return Ok(o);
+    }
+    let u = User {
+        id: UserId::new(),
+        display_name: display_name.to_string(),
+        role: UserRole::Owner,
+        locale: locale.to_string(),
+        timezone,
+        enabled: true,
+        created_at: now,
+        features: BTreeMap::new(),
+    };
+    create(c, &u)?;
+    Ok(u)
+}
+
 pub fn update(c: &Connection, u: &User) -> Result<()> {
     let n = c
         .execute(
@@ -209,6 +234,37 @@ pub fn unlink_identity(c: &Connection, platform: &Platform, external_id: &str) -
     )
     .db()?
         > 0)
+}
+
+/// Moves what one user has on a platform (chats, messages) to another user,
+/// with the long memories about them. Used when an account that was a
+/// guest is linked to an existing user.
+pub fn move_platform(
+    c: &Connection,
+    from: &UserId,
+    to: &UserId,
+    platform: &Platform,
+    with_memories: bool,
+) -> Result<()> {
+    let p = params![from.to_string(), to.to_string(), platform.as_str()];
+    c.execute(
+        "UPDATE chats SET user_id = ?2 WHERE user_id = ?1 AND platform = ?3",
+        p,
+    )
+    .db()?;
+    c.execute(
+        "UPDATE messages SET user_id = ?2 WHERE user_id = ?1 AND platform = ?3",
+        p,
+    )
+    .db()?;
+    if with_memories {
+        c.execute(
+            "UPDATE memories SET user_id = ?2 WHERE user_id = ?1",
+            params![from.to_string(), to.to_string()],
+        )
+        .db()?;
+    }
+    Ok(())
 }
 
 pub fn identities(c: &Connection, user: &UserId) -> Result<Vec<Identity>> {

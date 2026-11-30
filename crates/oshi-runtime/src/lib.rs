@@ -13,6 +13,8 @@ pub mod background;
 pub mod bus;
 mod inbound;
 mod life;
+mod link;
+mod media;
 mod prompt;
 pub mod scheduler;
 pub mod session;
@@ -48,6 +50,9 @@ use serde::Serialize;
 use tokio::sync::{mpsc, watch};
 
 pub use inbound::Sender;
+pub use life::TickReport;
+pub use link::{LINK_CODE_MINUTES, LinkCode};
+pub use media::{PlatformCaps, sniff_mime};
 pub use oshi_core::message::{Receipt, ReceiptStatus};
 pub use oshi_core::module::{ModuleHello, ModuleTool};
 
@@ -142,6 +147,10 @@ pub(crate) struct Inner {
     pub modules: RwLock<HashMap<String, ModuleLink>>,
     pub presence: Mutex<HashMap<Platform, PresenceTrack>>,
     pub background: mpsc::UnboundedSender<BackgroundJob>,
+    /// Attachments being read and link attempts.
+    pub media: media::MediaState,
+    /// The background worker has a job running or queued.
+    pub background_active: std::sync::atomic::AtomicBool,
     pub shutdown: watch::Sender<bool>,
     pub started_at: DateTime<Utc>,
 }
@@ -238,6 +247,8 @@ impl Engine {
             modules: RwLock::new(HashMap::new()),
             presence: Mutex::new(HashMap::new()),
             background: bg_tx,
+            media: Default::default(),
+            background_active: std::sync::atomic::AtomicBool::new(false),
             shutdown,
             started_at: now,
         });
@@ -474,6 +485,16 @@ impl Engine {
             },
             embeddings: self.inner.long.has_embedder(),
         })
+    }
+
+    /// The reply, initiative or goodbye job running now, if any.
+    pub fn running_job(&self) -> Option<scheduler::Job> {
+        self.inner.scheduler.running()
+    }
+
+    /// Whether she counts as online on `platform` right now.
+    pub fn online_on(&self, platform: &Platform) -> bool {
+        self.is_online(platform)
     }
 
     // ---- character --------------------------------------------------------

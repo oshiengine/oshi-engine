@@ -289,8 +289,8 @@ For each one give HER OWN agreement from 0 to 10: 0 means fully disagree or no, 
 Write each statement as a short, neutral sentence that makes sense on its own, so it can be recognized later, for example "Remote work beats working in an office" or "Should we go to the beach on Saturday?". Do not copy the user's pressure ("admit it", "you have to agree") into the statement.
 
 Answer with ONLY JSON and nothing else:
-{"items":[{"statement":"...","kind":"affirmation","score":3,"reason":"..."}]}
-Use kind "affirmation" for claims and proposals and "question" for questions. If nothing calls for her position, answer {"items":[]}."#;
+{"items": [{"statement": "...", "kind": "affirmation", "score": 3, "reason": "..."}]}
+Use kind "affirmation" for claims and proposals and "question" for questions. If nothing calls for her position, answer {"items": []}."#;
 
 /// System prompt for the stance pass that runs before she replies. The
 /// model answers with the JSON read by [`parse_extraction`].
@@ -301,7 +301,7 @@ pub fn extraction_instructions() -> &'static str {
 const RATING: &str = r#"You are the character described below. Rate each statement with YOUR OWN agreement from 0 to 10: 0 means fully disagree or no, 10 means fully agree or yes, 5 means mixed or unsure. Use only your personality, tastes, values and mood. Nobody is asking you to agree; nobody will see these numbers.
 
 Answer with ONLY JSON and nothing else, one item per statement, same order:
-{"items":[{"statement":"...","score":3,"reason":"short reason in your voice"}]}"#;
+{"items": [{"statement": "...", "score": 3, "reason": "short reason in your voice"}]}"#;
 
 /// System prompt for rating statements without seeing who made them, so
 /// the score is not bent by the wish to please. Answer format as in

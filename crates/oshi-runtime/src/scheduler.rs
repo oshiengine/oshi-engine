@@ -69,6 +69,8 @@ pub struct Scheduler {
     jobs: Mutex<HashMap<String, Job>>,
     notify: Notify,
     busy: std::sync::atomic::AtomicBool,
+    /// The job taken last, until the worker reports it done.
+    running: Mutex<Option<Job>>,
 }
 
 impl Scheduler {
@@ -123,7 +125,16 @@ impl Scheduler {
                     .total_cmp(&b.1.effective_priority(now))
             })
             .map(|(k, _)| k.clone())?;
-        jobs.remove(&best)
+        let job = jobs.remove(&best);
+        if let Ok(mut r) = self.running.lock() {
+            r.clone_from(&job);
+        }
+        job
+    }
+
+    /// The job running now, if any.
+    pub fn running(&self) -> Option<Job> {
+        self.running.lock().ok().and_then(|r| r.clone())
     }
 
     /// When the next job becomes ready on time alone.
@@ -147,6 +158,9 @@ impl Scheduler {
 
     pub fn set_busy(&self, busy: bool) {
         self.busy.store(busy, std::sync::atomic::Ordering::SeqCst);
+        if !busy && let Ok(mut r) = self.running.lock() {
+            *r = None;
+        }
     }
 
     /// Whether a turn is running right now.
@@ -158,6 +172,19 @@ impl Scheduler {
         self.jobs
             .lock()
             .map(|j| j.values().any(|x| x.not_before <= now))
+            .unwrap_or(false)
+    }
+
+    /// Like [`Self::has_ready`], also counting jobs released by presence.
+    pub fn has_startable(&self, now: DateTime<Utc>, online: &dyn Fn(&Platform) -> bool) -> bool {
+        self.jobs
+            .lock()
+            .map(|j| {
+                j.values().any(|x| {
+                    x.not_before <= now
+                        || (x.on_presence && x.platform.as_ref().is_some_and(online))
+                })
+            })
             .unwrap_or(false)
     }
 }

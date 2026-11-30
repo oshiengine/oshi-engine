@@ -11,6 +11,8 @@ pub enum ErrorKind {
     Conflict,
     Unavailable,
     Timeout,
+    /// Too many attempts; try again later.
+    RateLimited,
     Config,
     Io,
     Backend,
@@ -27,6 +29,7 @@ impl ErrorKind {
             ErrorKind::Conflict => "conflict",
             ErrorKind::Unavailable => "unavailable",
             ErrorKind::Timeout => "timeout",
+            ErrorKind::RateLimited => "rate_limited",
             ErrorKind::Config => "config",
             ErrorKind::Io => "io",
             ErrorKind::Backend => "backend",
@@ -81,6 +84,9 @@ impl Error {
     }
     pub fn timeout(m: impl Into<String>) -> Self {
         Self::new(ErrorKind::Timeout, m)
+    }
+    pub fn rate_limited(m: impl Into<String>) -> Self {
+        Self::new(ErrorKind::RateLimited, m)
     }
     pub fn config(m: impl Into<String>) -> Self {
         Self::new(ErrorKind::Config, m)

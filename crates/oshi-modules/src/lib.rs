@@ -14,10 +14,11 @@ pub mod registry;
 pub mod supervisor;
 
 pub use compat::{CompatReport, CompatStatus, ModuleCompat, NeedsCore, StoreStatus, min_core};
-pub use installed::{Hold, InstalledModule, ModuleInfo, Source, StoreEntry};
+pub use installed::{Hold, InstalledModule, ModuleInfo, Source, StoreEntry, UiPart};
 pub use manager::{ModuleManager, SECRET_MASK};
 pub use manifest::{
-    Entry, MANIFEST_FILE, Manifest, ModuleKind, ModuleMeta, SettingSpec, SettingType, valid_id,
+    Entry, MANIFEST_FILE, Manifest, ModuleKind, ModuleMeta, SettingSpec, SettingType, UI_PARTS,
+    UiSpec, valid_id,
 };
 pub use registry::{Artifact, Index, Registry, Release, StoreModule, current_target};
 pub use supervisor::{HealthProbe, KeyProvider, Supervisor};

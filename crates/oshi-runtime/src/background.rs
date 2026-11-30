@@ -55,6 +55,8 @@ pub(crate) async fn worker(engine: Engine, mut rx: mpsc::UnboundedReceiver<Backg
             _ = shutdown.changed() => None,
         };
         let Some(job) = job else { break };
+        let active = &engine.inner.background_active;
+        active.store(true, std::sync::atomic::Ordering::SeqCst);
         // Let replies go first; give up waiting after 30 s.
         for _ in 0..60 {
             let now = engine.now();
@@ -67,6 +69,7 @@ pub(crate) async fn worker(engine: Engine, mut rx: mpsc::UnboundedReceiver<Backg
         if let Err(e) = run(&engine, job).await {
             tracing::warn!(job = %name, error = %e, "background job failed");
         }
+        active.store(!rx.is_empty(), std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -373,10 +376,26 @@ async fn consolidate_range(
 
     let mut new_items: Vec<String> = Vec::new();
     if memory_on {
-        let known = user
+        let mut known = user
             .as_ref()
             .map(|u| engine.inner.profiles.read(&u.id).unwrap_or_default())
             .unwrap_or_default();
+        // Recent memories too, so a later session does not store them again.
+        if let Some(u) = &user {
+            let recent = engine
+                .inner
+                .long
+                .list(oshi_store::MemoryQuery {
+                    user_id: Some(u.id),
+                    limit: 15,
+                    ..Default::default()
+                })
+                .await
+                .unwrap_or_default();
+            for m in recent {
+                known.push_str(&format!("\n- {}", m.content));
+            }
+        }
         let drafts = maintain::extract_memories(
             llm,
             prompts,
@@ -400,8 +419,11 @@ async fn consolidate_range(
         for inc in oshi_watcher::memory_guard::check_items(&texts) {
             engine.record_incident(inc, Some(chat_id));
         }
-        for d in drafts {
-            let at = d.happened_at.unwrap_or(until);
+        for mut d in drafts {
+            // A plan for next week is remembered from when she heard it;
+            // its date stays in the sentence.
+            let at = d.happened_at.filter(|t| *t <= until).unwrap_or(until);
+            d.happened_at = Some(at);
             let emotion = emotion_at(engine, at).await;
             if let Some(m) = engine
                 .inner

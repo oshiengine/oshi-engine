@@ -14,7 +14,7 @@
 //! let client = ModuleClient::from_env()?;
 //! let hello = ModuleHello { module_id: client.module_id().into(), version: "0.1.0".into(),
 //!     platforms: vec!["example".into()], tools: vec![], features: vec![],
-//!     capabilities: vec![], stickers: vec![] };
+//!     capabilities: vec![], stickers: vec![], link_url: None };
 //! client.run(hello, |event| async move { println!("{event:?}"); }).await;
 //! # Ok(()) }
 //! ```

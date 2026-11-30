@@ -38,8 +38,40 @@ pub fn render_tools_as_text(tools: &[ToolSpec]) -> String {
         }
         out.push_str("\n  arguments: ");
         out.push_str(&schema);
+        // Small models copy an example better than they read a schema.
+        out.push_str("\n  example: ");
+        out.push_str(&example_call(t));
     }
     out
+}
+
+/// A filled-in call for one tool, built from its schema.
+fn example_call(t: &ToolSpec) -> String {
+    let mut args = Map::new();
+    if let Some(props) = t.parameters.get("properties").and_then(Value::as_object) {
+        for (k, p) in props {
+            let v = if let Some(first) = p
+                .get("enum")
+                .and_then(Value::as_array)
+                .and_then(|e| e.first())
+            {
+                first.clone()
+            } else if let Some(d) = p.get("default") {
+                d.clone()
+            } else {
+                match p.get("type").and_then(Value::as_str) {
+                    Some("boolean") => Value::Bool(true),
+                    Some("integer") | Some("number") => Value::from(1),
+                    Some("array") => Value::Array(Vec::new()),
+                    _ => Value::String("...".into()),
+                }
+            };
+            args.insert(k.clone(), v);
+        }
+    }
+    let name = Value::String(t.name.clone());
+    let args = Value::Object(args);
+    format!("{TOOL_CALL_OPEN}{{\"name\": {name}, \"arguments\": {args}}}{TOOL_CALL_CLOSE}")
 }
 
 /// Whether `text` contains explicit tool call markup.
@@ -67,7 +99,15 @@ struct Found {
 /// `<|python_tag|>{json}`, and a reply that is nothing but a call object.
 /// Returns the text with the calls removed. Arguments stay raw strings.
 pub fn extract_text_tool_calls(text: &str) -> (String, Vec<RawToolCall>) {
+    extract_text_tool_calls_for(text, &[])
+}
+
+/// Like [`extract_text_tool_calls`], also reading calls written as a tag
+/// named after one of `names`: `<recall_memory {"query": "x"}>` or
+/// `<recall_memory>{"query": "x"}</recall_memory>`.
+pub fn extract_text_tool_calls_for(text: &str, names: &[String]) -> (String, Vec<RawToolCall>) {
     let mut found = Vec::new();
+    found.extend(find_named_tags(text, names));
     found.extend(find_tool_call_tags(text));
     found.extend(find_function_tags(text));
     found.extend(find_mistral(text));
@@ -422,6 +462,57 @@ fn find_mistral(text: &str) -> Vec<Found> {
             },
         });
         from = end;
+    }
+    out
+}
+
+fn find_named_tags(text: &str, names: &[String]) -> Vec<Found> {
+    let mut out = Vec::new();
+    for name in names.iter().filter(|n| !n.is_empty()) {
+        let open = format!("<{name}");
+        let close = format!("</{name}>");
+        let mut from = 0;
+        while let Some(rel) = text[from..].find(&open) {
+            let start = from + rel;
+            let mut p = start + open.len();
+            // `<recall_memory_x` is another word, not this tool.
+            if text[p..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_')
+            {
+                from = p;
+                continue;
+            }
+            p += text[p..].len() - text[p..].trim_start_matches([' ', '>', ':', '(']).len();
+            let (args, mut end) = if text[p..].starts_with('{') {
+                let end = balanced_end(text, p).unwrap_or(text.len());
+                (text[p..end].to_string(), end)
+            } else {
+                let stop = text[p..].find(&close).map(|i| p + i).unwrap_or(p);
+                let body = text[p..stop].trim();
+                let args = if body.is_empty() {
+                    "{}".into()
+                } else {
+                    body.to_string()
+                };
+                (args, stop)
+            };
+            // Leftover brackets and the closing tag belong to the call.
+            end += text[end..].len()
+                - text[end..]
+                    .trim_start_matches(['}', '{', ')', '>', ' '])
+                    .len();
+            if text[end..].starts_with(&close) {
+                end += close.len();
+            }
+            out.push(Found {
+                start,
+                end,
+                calls: vec![(name.clone(), args)],
+            });
+            from = end.max(start + 1);
+        }
     }
     out
 }

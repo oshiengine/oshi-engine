@@ -1,6 +1,6 @@
 # Configuration
 
-Every key has a default (`crates/oshi-core/src/config.rs`). A setting can come from three places, highest first:
+Every key has a default (`crates/oshi-core/src/config.rs`) and a type hint for the settings form (`crates/oshi-core/src/config_schema.rs`, served at `GET /v1/settings/schema`). A new key needs an entry in both, an env line in `.env.example` and a line here. A setting can come from three places, highest first:
 
 1. The environment: the process environment, then the env file. `.env.example` lists every setting; most lines are commented out.
 2. `oshi.toml` in the data directory. The settings UI, `PUT /v1/settings` and the CLI write here.
@@ -21,10 +21,13 @@ What a save does to work that is already running:
 
 - `llm`: the models are rebuilt and swapped in. A reply being written finishes on the old model. A provider whose settings did not change keeps its client, so `max_concurrency` still counts every request. A setup that cannot be built, such as an unknown provider kind or a bad URL, is refused and nothing is written.
 - `llm.embedding`: memories embedded with another model, or with another `dimensions`, drop out of vector search and are embedded again in the background. Vectors from two models are never compared.
+- `llm.vision`, `llm.transcription`: the next photo or voice message uses the new model. Removing one leaves photos as `[photo]` and voice messages untranscribed.
+- `media`: the next upload checks the new size limit; the next hourly pass uses the new retention.
 - `watcher`: new checks use the new limits at once, open chats included. Incidents and correction stats stay.
 - `stance`: new ratings use the new lock times. Opinions that are already locked keep their end time.
 - `logging`: the level and the log file switch at once. `RUST_LOG`, when set, wins over `logging.level`.
-- `server`: CORS and `serve_ui` read the config on every request.
+- `server`: CORS, `serve_ui` and the UI domains read the config on every request.
+- `auth`: the next login gets the new session length; the failed-login limits apply to the next attempt. Sessions already handed out keep their expiry.
 - `modules`, `updates`: handed to the module manager and the updater.
 
 ## Locked settings
@@ -95,7 +98,7 @@ chat_url = ""                    # optional separate domains for parts of the UI
 novel_url = ""
 settings_url = ""
 cors_origins = []                # more browser origins; the UI domains above are always allowed, "*" allows any
-serve_ui = true                  # today: <data>/ui at /ui; planned: one UI at /, /novel and /settings
+serve_ui = true                  # serve module UI parts: chat at /, novel at /novel, settings at /settings
 
 [locale]
 default = "en"
@@ -125,6 +128,15 @@ provider = "local"
 model = "nomic-embed-text"
 dimensions = 768                 # optional; longer vectors are cut to this size
 
+[llm.vision]                     # optional; describes photos sent to her, same keys as llm.chat
+provider = "openrouter"
+model = "google/gemini-2.5-flash-lite"
+
+[llm.transcription]              # optional; voice messages, POST {base_url}/audio/transcriptions
+provider = "openrouter"
+model = "openai/whisper-1"       # whisper-1 on OpenAI, the loaded model on whisper.cpp
+language = "it"                  # optional hint; detected when unset
+
 [character]
 name = "Oshi"
 timezone = "Europe/Rome"
@@ -152,6 +164,11 @@ unknown_users = "ignore"         # ignore | pending | guest
 default_features = { browser = false }
 guest_features = ["chat"]
 
+[auth]                           # username and password logins of the web UI
+session_days = 30                # how long a login stays signed in
+max_failed_logins = 10           # per username and per client address...
+failed_login_window_minutes = 15 # ...within this window, then 429 until it passes
+
 [memory]
 fresh_context_messages = 3
 short_memory_max_chars = 6000
@@ -164,6 +181,10 @@ topic_window = 3
 session_idle_minutes = 30
 context_budget_ratio = 0.7
 keep_after_compaction = 4
+
+[media]
+max_upload_mb = 25               # largest file for POST /v1/media and the album
+retention_days = 30              # uploaded files older than this are removed; album photos stay; 0 keeps all
 
 [emotion]
 half_life_minutes = 90
@@ -223,7 +244,7 @@ file = true
 
 ## Per-user features
 
-Features are switches checked per user: `chat`, `initiative`, `memory`, `stance`, `novel`, `live2d`, `browser`, `calendar`, `attachments`, plus any a module declares. Resolution order: the user's override, `users.default_features`, then the built-in or module default. Guests get only `users.guest_features`.
+Features are switches checked per user: `chat`, `initiative`, `memory`, `stance`, `novel`, `live2d`, `browser`, `calendar`, `attachments`, plus any a module declares. `attachments` covers reading photos and voice messages and the `send_sticker` and `send_photo` tools. Resolution order: the user's override, `users.default_features`, then the built-in or module default. Guests get only `users.guest_features`.
 
 ```
 oshi user feature <id> initiative off

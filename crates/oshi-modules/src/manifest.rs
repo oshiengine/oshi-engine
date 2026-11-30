@@ -1,7 +1,7 @@
 //! `oshi-module.toml`, the file every module ships at its root.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use oshi_core::scope::{AccessLevel, Scope};
 use oshi_core::{Error, Result};
@@ -60,9 +60,79 @@ pub enum ModuleKind {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Manifest {
     pub module: ModuleMeta,
-    pub entry: Entry,
+    /// The process to run. UI-only modules have none.
+    #[serde(default)]
+    pub entry: Option<Entry>,
+    /// A web UI part the engine serves.
+    #[serde(default)]
+    pub ui: Option<UiSpec>,
     #[serde(default)]
     pub settings: BTreeMap<String, SettingSpec>,
+}
+
+/// UI parts with a fixed route and their own domain setting.
+pub const UI_PARTS: [(&str, &str); 3] = [
+    ("chat", "/"),
+    ("novel", "/novel"),
+    ("settings", "/settings"),
+];
+
+/// Module ids that cannot be used as a UI route (`/<id>`).
+const RESERVED_ROUTES: [&str; 4] = ["v1", "health", "ui", "assets"];
+
+/// `[ui]`: a web UI part. The directory holding `entry` is served as is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiSpec {
+    /// `/` (chat), `/novel`, `/settings`, or `/<module id>` for other parts.
+    pub route: String,
+    /// The part's `index.html`, relative to the module directory and
+    /// inside a subdirectory, e.g. `ui/index.html`.
+    pub entry: String,
+    /// May be served at the root of its own domain.
+    #[serde(default)]
+    pub standalone: bool,
+}
+
+impl UiSpec {
+    /// `chat`, `novel` or `settings` for the known routes, else the module id.
+    pub fn part(&self, module_id: &str) -> String {
+        UI_PARTS
+            .iter()
+            .find(|(_, r)| *r == self.route)
+            .map(|(p, _)| p.to_string())
+            .unwrap_or_else(|| module_id.to_string())
+    }
+
+    /// `entry` as a relative path.
+    pub fn entry_path(&self) -> PathBuf {
+        PathBuf::from(self.entry.trim())
+    }
+
+    fn validate(&self, module_id: &str) -> Result<()> {
+        let route = self.route.as_str();
+        let known = UI_PARTS.iter().any(|(_, r)| *r == route);
+        let own =
+            route.strip_prefix('/') == Some(module_id) && !RESERVED_ROUTES.contains(&module_id);
+        if !known && !own {
+            return Err(Error::invalid(format!(
+                "{module_id}: ui.route `{route}` must be /, /novel, /settings or /{module_id}"
+            )));
+        }
+        let entry = self.entry_path();
+        let parts: Vec<Component> = entry.components().collect();
+        let clean = parts.len() >= 2 && parts.iter().all(|c| matches!(c, Component::Normal(_)));
+        let html = entry
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("html"));
+        if !clean || !html {
+            return Err(Error::invalid(format!(
+                "{module_id}: ui.entry `{}` must be a relative .html file inside a subdirectory, e.g. ui/index.html",
+                self.entry
+            )));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -172,9 +242,35 @@ pub struct SettingSpec {
     pub default: Option<Value>,
     #[serde(default)]
     pub description: String,
+    /// Allowed values.
+    #[serde(default, rename = "enum", skip_serializing_if = "Option::is_none")]
+    pub options: Option<Vec<Value>>,
+    /// Bounds for numbers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
 }
 
 impl SettingSpec {
+    /// Why `v` does not fit this setting, if it does not.
+    fn problem(&self, key: &str, v: &Value) -> Option<String> {
+        if !self.kind.accepts(v) {
+            return Some(format!("`{key}` must be of type {}", self.kind.as_str()));
+        }
+        if let Some(opts) = &self.options
+            && !opts.contains(v)
+        {
+            return Some(format!("`{key}` must be one of the listed values"));
+        }
+        if let Some(n) = v.as_f64()
+            && (self.min.is_some_and(|m| n < m) || self.max.is_some_and(|m| n > m))
+        {
+            return Some(format!("`{key}` is out of range"));
+        }
+        None
+    }
+
     /// A required value counts as missing when absent, null or an empty string.
     fn is_set(v: Option<&Value>) -> bool {
         match v {
@@ -203,7 +299,8 @@ impl Manifest {
         Self::parse(&raw).map_err(|e| e.context(dir.display()))
     }
 
-    /// Checks the id, the engine requirement, the entry and the settings schema.
+    /// Checks the id, the engine requirement, the entry, the UI part and
+    /// the settings schema.
     pub fn validate(&self, engine: &Version) -> Result<()> {
         let m = &self.module;
         check_id(&m.id)?;
@@ -213,8 +310,20 @@ impl Manifest {
                 m.id, m.version, m.engine
             )));
         }
-        if self.entry.command.trim().is_empty() {
-            return Err(Error::invalid(format!("{}: entry.command is empty", m.id)));
+        match (&self.entry, &self.ui) {
+            (None, None) => {
+                return Err(Error::invalid(format!(
+                    "{}: a module needs [entry], [ui] or both",
+                    m.id
+                )));
+            }
+            (Some(e), _) if e.command.trim().is_empty() => {
+                return Err(Error::invalid(format!("{}: entry.command is empty", m.id)));
+            }
+            _ => {}
+        }
+        if let Some(ui) = &self.ui {
+            ui.validate(&m.id)?;
         }
         for (key, spec) in &self.settings {
             let ok_key = !key.is_empty()
@@ -229,16 +338,26 @@ impl Manifest {
                 )));
             }
             if let Some(d) = &spec.default
-                && !spec.kind.accepts(d)
+                && let Some(p) = spec.problem(key, d)
+            {
+                return Err(Error::invalid(format!("{}: default of {p}", m.id)));
+            }
+            if let Some(opts) = &spec.options
+                && opts.iter().any(|o| !spec.kind.accepts(o))
             {
                 return Err(Error::invalid(format!(
-                    "{}: default of `{key}` is not of type {}",
+                    "{}: enum of `{key}` has values that are not of type {}",
                     m.id,
                     spec.kind.as_str()
                 )));
             }
         }
         Ok(())
+    }
+
+    /// True when the module runs a process.
+    pub fn has_process(&self) -> bool {
+        self.entry.is_some()
     }
 
     /// Strict check of a full settings object: rejects unknown keys and
@@ -269,14 +388,15 @@ impl Manifest {
         let mut missing: Vec<&str> = Vec::new();
         for (key, spec) in &self.settings {
             match obj.get(key) {
-                Some(v) if !v.is_null() => {
-                    if spec.kind.accepts(v) {
+                Some(v) if !v.is_null() => match spec.problem(key, v) {
+                    None => {
                         out.insert(key.clone(), v.clone());
-                    } else {
-                        problems.push(format!("`{key}` must be of type {}", spec.kind.as_str()));
+                    }
+                    Some(p) => {
+                        problems.push(p);
                         continue;
                     }
-                }
+                },
                 _ => {
                     if let Some(d) = &spec.default {
                         out.insert(key.clone(), d.clone());
@@ -303,7 +423,7 @@ impl Manifest {
         let mut out = Map::new();
         for (key, spec) in &self.settings {
             match stored.get(key) {
-                Some(v) if !v.is_null() && spec.kind.accepts(v) => {
+                Some(v) if !v.is_null() && spec.problem(key, v).is_none() => {
                     out.insert(key.clone(), v.clone());
                 }
                 _ => {

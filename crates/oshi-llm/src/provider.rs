@@ -32,3 +32,19 @@ pub trait EmbeddingProvider: Send + Sync {
     /// One vector per input, in input order.
     async fn embed(&self, model: &str, inputs: Vec<String>) -> Result<Vec<Vec<f32>>>;
 }
+
+#[async_trait]
+pub trait TranscriptionProvider: Send + Sync {
+    fn name(&self) -> &str;
+
+    /// Speech to text. `file_name` should end in the audio format's
+    /// extension; some servers pick the decoder from it.
+    async fn transcribe(
+        &self,
+        model: &str,
+        audio: Vec<u8>,
+        mime: &str,
+        file_name: &str,
+        language: Option<&str>,
+    ) -> Result<String>;
+}

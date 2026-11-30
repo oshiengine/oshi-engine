@@ -22,7 +22,7 @@
 
 Modules are separate processes. The supervisor gives each one `OSHI_API_URL`, a fresh module-level `OSHI_API_KEY`, `OSHI_MODULE_ID` and a data directory. A module calls `POST /v1/modules/hello`, opens `GET /v1/events` (WebSocket), forwards platform messages to `POST /v1/messages` and delivers `message_outbound` events.
 
-The same HTTP server serves the web UI on one domain: chat at `/`, novel mode at `/novel`, settings at `/settings`, the API at `/v1`. Each of the three parts can also run on its own domain (`frontend.md`). The UI is optional; the lite deployment runs without it.
+The same HTTP server serves the web UI on one domain: chat at `/`, novel mode at `/novel`, settings at `/settings`, the API at `/v1`. Each part is the `[ui]` of an enabled module, and each of the three can also run on its own domain (`frontend.md`). The UI is optional; the lite deployment runs without it. People sign in with a username and password; a login hands out an ordinary API key that expires (`api.md`).
 
 The engine restarts in two cases only: the env file changed, or the software was updated. Settings changed in the UI apply live (`configuration.md`).
 
@@ -37,26 +37,26 @@ Everything an instance owns lives under one directory (`$OSHI_HOME`, default `~/
 ```
 .env                      env file on bare metal (OSHI_ENV_FILE); in Docker the container environment
 oshi.toml                 settings saved by the UI, the API and the CLI
-oshi.db                   SQLite: users, identities, chats, messages, memories, keys, settings, incidents
+oshi.db                   SQLite: users, identities, chats, messages, memories, keys, logins, settings, incidents
 cli.key                   owner key for the local CLI (0600)
 character/personality.md  personality prompt, written by the owner
 character/scenes/         novel mode locations
 memory/short.md           short memory note
 memory/users/<id>.md      her notes about each user
 memory/stances.json       stance ledger
+media/<id>                photos and voice messages sent to her, her album photos
 prompts/engine/*.md       overrides for assets/prompts/engine
 prompts/models/*.toml     overrides and additions for model profiles
-modules/<id>/             installed versions, state.json, settings.json, data/
+modules/<id>/             installed versions (UI parts included), state.json, settings.json, data/
 backups/                  pre-update backups
 logs/                     engine and module logs
-run/                      update marker, staged binaries
-ui/                       built settings UI (today; served at /ui)
+run/                      update marker, staged binaries, setup-code until the first login
 bin/oshi                  Docker only: core binary written by the updater
 ```
 
 ## One reply, step by step
 
-1. A module posts an `InboundMessage`. `Engine::receive` (`oshi-runtime/src/inbound.rs`) resolves the sender through `identities`, applies the unknown-user policy and the `chat` feature, stores the message and computes a reply delay from the life simulation (`LifeSim::reply_delay`): seconds when she is online, minutes to hours when she is busy, until morning when she sleeps.
+1. A module posts an `InboundMessage`. `Engine::receive` (`oshi-runtime/src/inbound.rs`) resolves the sender through `identities`, applies the unknown-user policy and the `chat` feature, stores the message (photos and voice messages are described and transcribed in a task first, `memory.md`) and computes a reply delay from the life simulation (`LifeSim::reply_delay`): seconds when she is online, minutes to hours when she is busy, until morning when she sleeps.
 2. A `Reply` job goes into the scheduler. Jobs for the same chat merge. The worker takes one ready job at a time, ordered by how much she likes the person (`Relationship::preference`) plus a waiting bonus. A job that waits for presence starts as soon as she comes online on that platform.
 3. `run_turn` (`turn.rs`) syncs the chat session. On activation (no open session) it reads the unread messages plus at least `memory.fresh_context_messages` (3) earlier ones. While a session is open, everything said in the chat stays in context.
 4. The stance pass rates the questions and claims in the newest message before she answers (see `stance.md`).

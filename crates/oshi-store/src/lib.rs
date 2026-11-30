@@ -9,6 +9,8 @@
 pub mod chats;
 pub mod incidents;
 pub mod keys;
+pub mod logins;
+pub mod media;
 pub mod memories;
 mod migrations;
 pub mod settings;
@@ -26,6 +28,8 @@ pub use rusqlite::Connection;
 pub use chats::{Chat, SessionRecord};
 pub use incidents::IncidentRow;
 pub use keys::ApiKeyRecord;
+pub use logins::LoginRecord;
+pub use media::{AlbumEntry, MediaOwner, MediaRecord};
 pub use memories::{MemoryKind, MemoryQuery, MemoryRecord};
 pub use util::{SqlResultExt, fmt_ts, parse_ts};
 

@@ -39,7 +39,7 @@ const INSTRUCTIONS: &str = r#"You are the inner voice of a character. Decide how
 You get her persona summary, how she feels right now and the latest exchange.
 
 Answer with ONLY a JSON object and nothing else:
-{"emotions":{"joy":0.1,"anger":-0.05},"energy":0.0,"relationship":{"affection":0.02,"trust":0.0,"irritation":0.0},"reason":"short"}
+{"emotions": {"joy": 0.1, "anger": -0.05}, "energy": 0.0, "relationship": {"affection": 0.02, "trust": 0.0, "irritation": 0.0}, "reason": "short"}
 
 Rules:
 - "emotions" holds changes, not levels. Allowed names: joy, sadness, anger, fear, surprise, disgust, affection, trust, loneliness, stress, boredom, excitement.
@@ -47,7 +47,7 @@ Rules:
 - "energy" is the change in her physical energy, usually 0.
 - "relationship" is how her feelings toward this user changed: affection and trust between -0.05 and 0.05, irritation between -0.15 and 0.15.
 - "reason" is a few words on why.
-- If nothing changed, answer {"emotions":{},"energy":0.0,"relationship":{},"reason":"nothing notable"}."#;
+- If nothing changed, answer {"emotions": {}, "energy": 0.0, "relationship": {}, "reason": "nothing notable"}."#;
 
 /// System prompt for the background appraisal call. The model answers with
 /// the JSON read by [`parse_appraisal`].

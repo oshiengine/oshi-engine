@@ -1,6 +1,8 @@
 # API
 
-Base: `http://127.0.0.1:7420` (`server.bind`). JSON everywhere. Errors are `{"error": {"kind": "not_found", "message": "..."}}` with a matching status code.
+Base: `http://127.0.0.1:7420` (`server.bind`). JSON everywhere. Errors are `{"error": {"kind": "not_found", "message": "..."}}` with a matching status code. Kinds: `not_found` 404, `invalid_input` and `config` 400, `unauthorized` 401, `forbidden` 403, `conflict` 409, `rate_limited` 429, `unavailable` 503, `timeout` 504, `io`, `backend` and `internal` 500. Messages are English for logs; UIs show their own text per kind.
+
+Every path outside `/v1` and `/health` belongs to the web UI (see [Web UI](#web-ui)). An unknown `/v1/...` path is a JSON 404.
 
 ## Keys
 
@@ -16,19 +18,33 @@ Send `Authorization: Bearer oshi_<prefix>_<secret>`. WebSocket clients may use `
 
 Scopes can be narrowed at creation. Nobody can create a key above their own level or with scopes they do not have.
 
+A login session from the web UI is an ordinary key of this kind, named `session <username>`, with `login_id` set and an expiry (see [Logins](#logins-and-the-first-start-setup)).
+
 ## Routes
 
 ```
 GET  /health                                   public: {status, version, now}
+GET  /v1/ui                                    public: the UI parts and their URLs
 GET  /v1/status                                status:read
 GET  /v1/time                                  server clock
 GET  /v1/i18n/{locale}                         public: Fluent source for the UI
 GET  /v1/settings | PUT /v1/settings           settings:read / settings:write (secrets masked as ••••)
 GET  /v1/settings/locked                       settings:read   paths set from env
+GET  /v1/settings/schema                       settings:read   a type hint per settings path
+GET  /v1/queue                                 status:read     replies waiting and the turn running now
 GET  /v1/models/profiles | /v1/models/check    settings:read
 GET  /v1/watcher/incidents                     admin
 
+POST /v1/auth/login                            public: {username, password} → session
+POST /v1/auth/logout                           any key: revokes the calling session
+GET  /v1/auth/me                               any key: who the key belongs to
+POST /v1/auth/password                         session keys: {current, new}
+GET  /v1/auth/setup | POST /v1/auth/setup      public: first-start setup of the owner login
+GET/POST /v1/logins | PATCH/DELETE /v1/logins/{id}   keys:manage
+
 POST /v1/messages                              chat:send   InboundMessage → Receipt
+POST /v1/media?name=                           chat:send   raw file body → MediaInfo
+GET  /v1/media/{id}                            module keys, admins, the user it belongs to
 GET  /v1/chats                                 chat:read   (user keys see their own chats)
 GET  /v1/chats/{id}/messages?before=&limit=    chat:read
 GET  /v1/tools                                 status:read
@@ -41,6 +57,7 @@ GET  /v1/modules/self/settings                 module key
 GET/POST          /v1/users                    users:read / users:write
 GET/PATCH/DELETE  /v1/users/{id}
 POST              /v1/users/{id}/identities
+POST              /v1/users/{id}/link-codes   users:write, or a user key for itself
 DELETE            /v1/users/{id}/identities/{platform}/{external_id}
 GET               /v1/users/{id}/features
 PUT               /v1/users/{id}/features/{feature}   {"enabled": true|false|null}
@@ -50,6 +67,9 @@ GET/POST          /v1/keys | DELETE /v1/keys/{id}     keys:manage
 
 GET/PUT  /v1/character/personality | /v1/character/profile
 GET      /v1/character/emotion | /v1/character/life?date= | /v1/character/presence
+GET      /v1/character/album                  character:read
+POST     /v1/character/album                  character:write  raw image + ?description=&tags=, or JSON
+PATCH/DELETE /v1/character/album/{id}         character:write
 GET/PUT  /v1/memory/short
 GET      /v1/memory?user=&kind=&q=&limit=&offset=
 GET      /v1/memory/recall?q=&user=&k=
@@ -61,9 +81,126 @@ POST /v1/modules/install                       {"id", "version"} or {"path", "li
 POST /v1/modules/{id}/enable|disable|update|rollback
 DELETE /v1/modules/{id}
 GET/PUT /v1/modules/{id}/settings
+GET  /v1/modules/{id}/schema                   modules:read   settings form and UI part from the manifest
 
 GET  /v1/updates | POST /v1/updates/apply | GET /v1/updates/backups    system:update
 ```
+
+## Web UI
+
+The engine serves the `[ui]` parts of enabled modules on the same port as the API (`modules.md`, `frontend.md`). On the main domain:
+
+```
+/            chat (module with route "/")
+/novel/      novel mode (route "/novel")
+/settings/   settings (route "/settings")
+/<id>/       any other UI module (route "/<id>")
+/v1, /health the API
+/ui          redirects to /settings/ (old bookmarks)
+```
+
+`/novel` and `/settings` redirect to the same path with a slash, so relative asset paths work. Without a chat part, `/` redirects to `/settings/` (or the first part there is); with no part at all it answers a short text. A request whose host (`X-Forwarded-Host`, else `Host`) is the host of `server.chat_url`, `novel_url` or `settings_url` gets only that part, at the root, as long as its manifest says `standalone = true` and the host differs from `public_url`'s. The main domain keeps serving every part. Paths without a file extension that do not exist get the part's `index.html`; missing files are 404. Only GET and HEAD. `server.serve_ui = false` turns all of it off, and every UI path is then 404.
+
+Every UI response carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `X-Frame-Options: SAMEORIGIN` and
+
+```
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
+  img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:;
+  connect-src 'self' ws://<host> wss://<host>; worker-src 'self' blob:; frame-src 'self';
+  frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'
+```
+
+Files under `assets/` get `Cache-Control: public, max-age=31536000, immutable`, so their names must change with their content (Vite does this). Everything else, `index.html` included, gets `no-cache`.
+
+`GET /v1/ui` (public) tells each part where the others are:
+
+```json
+{"version": "0.1.0", "serve_ui": true, "public_url": "https://oshi.example.com",
+ "parts": [
+   {"id": "chat", "module": "webchat", "route": "/", "url": "https://oshi.example.com/", "standalone": true, "own_domain": false},
+   {"id": "settings", "module": "settings", "route": "/settings", "url": "https://admin.example.com/", "standalone": true, "own_domain": true}]}
+```
+
+`id` is `chat`, `novel`, `settings` or the module id. `url` is the part's own URL when it has its own domain, else `public_url` + route, else just the route; it always ends with `/`. `public_url` is null when unset. With `serve_ui` off, `parts` is empty.
+
+## Logins and the first-start setup
+
+People sign in to the web UI with a username and password. Passwords are stored as argon2id hashes. Usernames have 1 to 64 ASCII letters, digits, `.`, `_`, `-` or `@` and are unique without regard to case. Passwords need 8 characters through the API; the CLI may set shorter ones (`oshi login`, the test login `admin` / `admin`).
+
+`POST /v1/auth/login` with `{"username", "password"}` answers
+
+```json
+{"token": "oshi_…", "key_id": "…", "expires_at": "2026-12-30T10:00:00Z", "level": "owner",
+ "scopes": ["status:read", "…"], "user_id": "…", "login_id": "…", "username": "admin"}
+```
+
+The token is a normal API key: send it as `Authorization: Bearer` (or `?token=` on the event stream). It has the login's level and that level's default scopes, acts as the login's user, and expires after `auth.session_days` (30). A wrong username or password is 401 with the same message either way; a disabled login with the right password is 403. Failed attempts count per username and per client address. After `auth.max_failed_logins` (10) within `auth.failed_login_window_minutes` (15) the next attempts get 429 `rate_limited` until the oldest failure leaves the window; a successful login clears the username's count. The client address is the TCP peer, or the last `X-Forwarded-For` entry when the peer is a loopback or private address (a reverse proxy).
+
+`POST /v1/auth/logout` revokes the calling key if it is a session and answers `{"revoked": true}`; other keys answer `{"revoked": false}` and keep working.
+
+`GET /v1/auth/me` works with any key:
+
+```json
+{"key_id": "…", "name": "session admin", "level": "owner", "scopes": ["…"], "user_id": "…",
+ "module_id": null, "expires_at": "…", "session": true,
+ "login": {"id": "…", "username": "admin"}, "user": {"id": "…", "display_name": "Filip", "role": "owner"}}
+```
+
+`login` is null for plain keys, `user` when the key has no user.
+
+`POST /v1/auth/password` with `{"current", "new"}` changes the password of the calling session's login. The session stays signed in and the login's other sessions are revoked: `{"changed": true, "revoked_sessions": 1}`. Plain keys get 400; a wrong current password is 401 and counts as a failed login.
+
+### First start
+
+`GET /v1/auth/setup` (public) answers `{"needed": true}` while no login exists. Then the engine keeps a one-time setup code in `<data>/run/setup-code` (mode 0600) and writes it to the log at warn level on every start: "open the settings UI and enter this setup code: K7QM-4XPA". `oshi init` prints it too. Codes have 8 characters without look-alikes; case, spaces and the dash do not matter.
+
+`POST /v1/auth/setup` (public) with `{"code", "username", "password", "display_name"?}` creates the owner login and answers like a login. It creates the owner user first if there is none, named `display_name` or the username, with the default locale and her time zone, as `oshi init` does. A wrong code is 403 and counts against the client address like a failed login; a short password or a bad username is 400 and leaves the code valid. Once any login exists the code file is gone, setup answers 409 and `needed` is false. Deleting the last login opens the setup again with a new code in the log.
+
+### Managing logins
+
+`keys:manage` (admins and owners). Nobody creates, changes or deletes a login above their own level.
+
+- `GET /v1/logins`: `[{"id", "username", "user_id", "level", "created_at", "last_login_at", "disabled", "sessions"}]`; `sessions` counts the open ones.
+- `POST /v1/logins` with `{"username", "password", "level", "user_id"?}`: `level` defaults to `viewer`; `module` is refused; `user` logins need `user_id`; owner logins without one are bound to the owner user. `"allow_short_password": true` skips the length check for owner keys only. Answers the login.
+- `PATCH /v1/logins/{id}` with any of `{"password", "disabled", "level", "user_id", "allow_short_password"}`. A new password revokes the login's sessions except the caller's own; disabling, a new level or a new user revokes all of them.
+- `DELETE /v1/logins/{id}` deletes the login and its sessions: `{"deleted": true}`.
+
+The last enabled owner login cannot be disabled, lowered or deleted (409).
+
+## Queue
+
+`GET /v1/queue` (`status:read`):
+
+```json
+{"now": "…", "busy": true,
+ "running": {"kind": "reply", "reason": null, "chat_id": "…", "chat_title": null, "platform": "telegram",
+             "user_id": "…", "user_name": "Ana", "priority": 0.21, "created_at": "…", "not_before": "…",
+             "waiting_for_presence": false, "ready": true},
+ "pending": [ …same shape, by not_before… ]}
+```
+
+`kind` is `reply`, `initiative` (with `reason`: `good_morning`, `good_night`, `miss_you`, `share_something`, `follow_up`, `bored`) or `goodbye`. `user_*` is the person in a private chat or the one an initiative is for; group chats have `chat_title` instead. `ready` means the job may start now; `waiting_for_presence` means it starts as soon as she comes online on `platform`, before `not_before`. `running` is null when no turn runs.
+
+## Settings schema
+
+`GET /v1/settings/schema` (`settings:read`) gives a type hint for every path of `GET /v1/settings`, so a form can be drawn without knowing the config types:
+
+```json
+{"fields": {
+  "auth.session_days": {"type": "int", "min": 1.0, "max": 3650.0, "unit": "days", "default": 30},
+  "server.bind": {"type": "string", "format": "address", "restart": true, "default": "127.0.0.1:7420"},
+  "server.public_url": {"type": "string", "format": "url", "optional": true},
+  "llm.providers": {"type": "map"},
+  "llm.providers.*": {"type": "section"},
+  "llm.providers.*.api_key": {"type": "string", "secret": true, "optional": true},
+  "llm.background": {"type": "section", "optional": true},
+  "life.user_quiet_hours": {"type": "list", "len": 2, "item": {"type": "int", "min": 0.0, "max": 23.0, "unit": "hours"}, "default": [23, 8]},
+  "emotion.baseline": {"type": "map", "keys": ["joy", "sadness", "…"]},
+  "emotion.baseline.*": {"type": "float", "min": 0.0, "max": 1.0},
+  "locale.default": {"type": "enum", "options": ["en"], "default": "en"}}}
+```
+
+Types: `bool`, `int`, `float`, `string`, `enum` (`options`), `list` (`item`, `len` when fixed), `map` (free keys, children under `<path>.*`, `keys` lists the usual ones), `section` (fixed keys), `time` (`HH:MM`), `date` (`YYYY-MM-DD`). Optional hints: `min`, `max`, `unit` (`seconds`, `minutes`, `hours`, `days`, `megabytes`, `characters`, `tokens`), `format` (`url`, `origin`, `address`, `timezone`, `locale`, `language`, `provider`, `profile`, `env_var`, `repo`, `log_filter`), `optional` (null allowed), `secret` (masked as `••••`), `restart` (read at start only). `default` is the built-in value of a plain path when it has one. The table lives in `crates/oshi-core/src/config_schema.rs`.
 
 ## Settings
 
@@ -85,15 +222,37 @@ Browsers may call the API from `server.public_url`, `server.chat_url`, `server.n
 
 ## Modules and updates
 
-`GET /v1/modules` returns `{"installed": [{"module": ModuleInfo, "connected"}], "connected"}`. `ModuleInfo.status` is `held`, `disabled`, `stopped`, `error`, `broken` or a supervisor status (`starting`, `running`, `crashed`, `failed`, `rolled_back`). `installed.held` is `{"core", "since"}` while the module waits for a release for the running core. `store` is set for store installs:
+`GET /v1/modules` returns `{"installed": [{"module": ModuleInfo, "connected"}], "connected"}`. `ModuleInfo.status` is `held`, `disabled`, `stopped`, `error`, `broken`, `active` (an enabled module without a process, e.g. a UI part) or a supervisor status (`starting`, `running`, `crashed`, `failed`, `rolled_back`). `installed.held` is `{"core", "since"}` while the module waits for a release for the running core. `store` is set for store installs:
 
 ```json
 {"compatible": "0.3.0", "needs_core": {"version": "0.4.0", "engine": ">=0.2.0", "core": "0.2.0"}}
 ```
 
+`POST /v1/modules/hello` takes a `ModuleHello`:
+
+```json
+{"module_id": "telegram", "version": "0.1.0", "platforms": ["telegram"], "tools": [], "features": [],
+ "capabilities": ["photos", "stickers"], "stickers": ["😂", "❤️", "👋"],
+ "link_url": "https://t.me/OshiEngineBot?start={code}"}
+```
+
+`capabilities`, `stickers` and `link_url` are optional. `photos` and `stickers` turn on the `send_photo` and `send_sticker` tools for chats on the module's platforms (see `modules.md`); `link_url` is used for link codes.
+
 `POST /v1/modules/{id}/update` answers `{"updated_to", "resumed", "held"}`; `resumed` is true when a held module got a release and was enabled again.
 
-`GET /v1/updates`:
+`GET /v1/modules/{id}/settings` returns the values with secrets masked; `PUT` takes a partial object (see `modules.md`). The form comes from `GET /v1/modules/{id}/schema`:
+
+```json
+{"module": "example",
+ "schema": {"bot_token": {"type": "string", "secret": true, "required": true, "description": "…"},
+            "mode": {"type": "string", "secret": false, "required": false, "default": "fast", "description": "", "enum": ["fast", "slow"]},
+            "level": {"type": "integer", "secret": false, "required": false, "description": "", "min": 1.0, "max": 5.0}},
+ "ui": null}
+```
+
+`ui` is the module's `[ui]` section (`{"route", "entry", "standalone"}`) or null. `GET /v1/modules` carries the same manifest for every module.
+
+`GET /v1/updates` asks GitHub every time (nothing is cached), so a "check now" button is this call:
 
 ```json
 {"current": "0.1.0", "latest": {"version": "0.2.0", "tag": "v0.2.0", ...}, "auto": false,
@@ -106,6 +265,8 @@ Browsers may call the API from `server.public_url`, `server.chat_url`, `server.n
 
 `POST /v1/updates/apply` takes an optional body `{"confirm_left_behind": true}`. Without it the call fails with 409 while `blocked_by` is not empty. On success it answers `{"status": "applying", "version", "held": [ids]}` and reports progress with `update_status` events (`downloading`, `restarting`, `failed`). The automatic check sends `waiting` while modules block it.
 
+`GET /v1/updates/backups` lists the backups the updater keeps: `[{"path", "label", "version", "created_at", "size_bytes"}]`. Restoring one is done by the launcher after a failed update, or by hand with `oshi update restore <dir>` while the engine is stopped.
+
 ## Inbound message
 
 ```json
@@ -116,7 +277,43 @@ Browsers may call the API from `server.public_url`, `server.chat_url`, `server.n
  "reply_to_external_id": null, "sent_at": "2026-11-29T20:14:00Z", "addressed": true}
 ```
 
-`addressed` is false for group messages that do not mention her; they are stored for context but get no reply. The receipt status is `accepted`, `duplicate` (same `external_id`), `ignored` (unknown sender, disabled user or feature; `notice` holds text the module may show) or `pending` (waiting for owner approval).
+`addressed` is false for group messages that do not mention her; they are stored for context but get no reply. The receipt status is `accepted`, `duplicate` (same `external_id`), `ignored` (unknown sender, disabled user or feature, a `/link` message; `notice` holds text the module may show) or `pending` (waiting for owner approval).
+
+An attachment can carry a `media_id` from `POST /v1/media`: `{"kind": "image", "media_id": "0193…"}`. Kinds are `image`, `audio`, `video`, `file` and `sticker` (`name` holds the emoji). The sender must have uploaded the file and it must not belong to another message yet; otherwise the id is dropped. The message is stored at once and the receipt comes back before anything is read. When the user has `attachments` on, photos are described by `llm.vision` and audio is transcribed by `llm.transcription` in the background, then the stored text becomes e.g.
+
+```
+[photo: a grey cat asleep on a keyboard, the screen says "compiling..."]
+look who's helping
+```
+
+or `[voice message, 12 s] are we still on for tonight?`. Without those models a photo stays `[photo]`. The reply waits until every attachment of that chat has been read. Group messages that do not address her are not read. The message `meta.attachments` keeps `kind`, `media_id`, `mime`, `name`, `description` and, for audio, `transcript`, so UIs can show the file.
+
+## Media
+
+`POST /v1/media` takes the file as the raw body. `Content-Type` is the type the client claims and `?name=` the file name. The answer is `{"id", "mime", "size", "name"}`. The stored type comes from the file's first bytes: JPEG, PNG, GIF, WebP, BMP, HEIC/HEIF/AVIF, Ogg, MP3/AAC, M4A/MP4, WebM, WAV, FLAC, AMR, PDF. Audio and video that cannot be recognised keep the claimed `audio/*` or `video/*` type; anything else becomes `application/octet-stream`, so nothing uploaded is ever served as HTML or SVG. Files larger than `media.max_upload_mb` get 413.
+
+`GET /v1/media/{id}` returns the bytes with their type, `X-Content-Type-Options: nosniff` and a `Content-Disposition` (inline for images, audio, video and PDF). Module keys and admins can read every file. A user key can read files it uploaded and files sent in that user's chats, including her album photos. Viewer keys get 403.
+
+Files are kept for `media.retention_days` (30); the life tick removes older ones every hour. Album photos are pinned and never removed.
+
+## Album
+
+Photos of her that she can send with `send_photo`. Each entry is `{"id", "media_id", "description", "tags", "mime", "size", "created_at"}`. She picks photos by the description, so write what the photo shows ("me at the beach in Ostia, summer, sunglasses").
+
+`POST /v1/character/album` takes a raw image with `?description=` (required), `?tags=a,b` and `?name=`, or JSON `{"media_id", "description", "tags"}` for a file already uploaded. Only images are accepted. `PATCH` changes `description` and `tags`; `DELETE` takes the photo out and unpins its file, which retention removes later.
+
+## Link codes
+
+`POST /v1/users/{id}/link-codes` answers
+
+```json
+{"code": "K7QM4XPA", "expires_at": "2026-11-30T10:15:00Z",
+ "links": {"telegram": "https://t.me/OshiEngineBot?start=K7QM4XPA"}}
+```
+
+`links` comes from the `link_url` of each connected module. The person opens a link, or sends `/link K7QM4XPA` from the account they want to link. Codes have 8 characters without look-alikes (no 0/O, 1/I/L), are stored as SHA-256, work once and expire after 15 minutes. A user keeps at most 3 open codes; a new one drops the oldest.
+
+The engine handles `/link <code>` (any case, `/link@bot <code>` too) before the unknown-user policy, on every platform, and never stores the message. The receipt is `ignored` with a `notice` in the user's language: linked to the user, already linked, or "not valid or expired". If the account belonged to another user, it moves to the new one together with that user's chats and messages on this platform. A guest left with no accounts is deleted after its memories move over. After 5 wrong codes in an hour, an account gets "too many wrong codes" until the hour is over.
 
 ## Events
 

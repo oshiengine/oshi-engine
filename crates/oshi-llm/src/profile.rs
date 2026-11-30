@@ -90,6 +90,10 @@ const BUILTIN: &[(&str, &str)] = &[
         include_str!("../../../assets/prompts/models/mistral.toml"),
     ),
     (
+        "mistral-nemo",
+        include_str!("../../../assets/prompts/models/mistral-nemo.toml"),
+    ),
+    (
         "gemma",
         include_str!("../../../assets/prompts/models/gemma.toml"),
     ),

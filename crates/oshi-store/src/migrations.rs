@@ -137,6 +137,62 @@ CREATE TABLE emotion_log (
 );
 CREATE INDEX emotion_log_time ON emotion_log(at);
 "#,
+    // 2: media files, her photo album, account link codes
+    r#"
+CREATE TABLE media (
+    id TEXT PRIMARY KEY,
+    mime TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    name TEXT,
+    sha256 TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    module_id TEXT,
+    user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    chat_id TEXT REFERENCES chats(id) ON DELETE SET NULL,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX media_prune ON media(pinned, created_at);
+CREATE INDEX media_chat ON media(chat_id);
+
+CREATE TABLE media_uses (
+    media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    PRIMARY KEY (media_id, chat_id)
+);
+
+CREATE TABLE album (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    media_id TEXT NOT NULL UNIQUE REFERENCES media(id) ON DELETE CASCADE,
+    description TEXT NOT NULL,
+    tags TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE link_codes (
+    hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+CREATE INDEX link_codes_user ON link_codes(user_id, created_at);
+"#,
+    // 3: username and password logins for the web UI; their session keys
+    r#"
+CREATE TABLE logins (
+    id TEXT PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    password_hash TEXT NOT NULL,
+    user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+    level TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_login_at TEXT,
+    disabled INTEGER NOT NULL DEFAULT 0
+);
+
+ALTER TABLE api_keys ADD COLUMN login_id TEXT REFERENCES logins(id) ON DELETE CASCADE;
+CREATE INDEX api_keys_login ON api_keys(login_id);
+"#,
 ];
 
 pub(crate) fn apply(conn: &mut Connection) -> Result<()> {

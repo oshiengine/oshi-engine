@@ -235,6 +235,141 @@ pub async fn key(api: &Api, c: KeyCmd) -> anyhow::Result<()> {
 }
 
 #[derive(Subcommand)]
+pub enum LoginCmd {
+    /// Add a username and password for the web UI, e.g. the test login
+    /// `oshi login add admin --password admin --level owner`
+    Add {
+        username: String,
+        #[arg(long)]
+        password: String,
+        /// viewer, user, admin, owner
+        #[arg(long, default_value = "admin")]
+        level: String,
+        /// User the sessions act as (required for `user` logins)
+        #[arg(long)]
+        user: Option<String>,
+    },
+    List,
+    /// Set a new password; the login's sessions are signed out
+    Passwd {
+        /// Username or login id
+        login: String,
+        #[arg(long)]
+        password: String,
+    },
+    Enable {
+        login: String,
+    },
+    /// Turn a login off and sign out its sessions
+    Disable {
+        login: String,
+    },
+    Remove {
+        login: String,
+    },
+}
+
+/// Login id for a username or an id.
+async fn login_id(api: &Api, login: &str) -> anyhow::Result<String> {
+    let v: Value = api.get("/v1/logins").await?;
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .find(|l| s(l, "/id") == login || s(l, "/username").eq_ignore_ascii_case(login))
+        .map(|l| s(l, "/id"))
+        .ok_or_else(|| anyhow::anyhow!(oshi_i18n::ta("cli-login-unknown", &[("login", login)])))
+}
+
+fn warn_short(password: &str) {
+    let min = oshi_auth::login::MIN_PASSWORD_LEN;
+    if password.chars().count() < min {
+        eprintln!(
+            "{}",
+            oshi_i18n::ta("cli-login-short-password", &[("min", &min.to_string())])
+        );
+    }
+}
+
+pub async fn login(api: &Api, c: LoginCmd) -> anyhow::Result<()> {
+    match c {
+        LoginCmd::Add {
+            username,
+            password,
+            level,
+            user,
+        } => {
+            warn_short(&password);
+            let v: Value = api
+                .post(
+                    "/v1/logins",
+                    &json!({ "username": username, "password": password, "level": level,
+                        "user_id": user, "allow_short_password": true }),
+                )
+                .await?;
+            println!(
+                "{}",
+                oshi_i18n::ta(
+                    "cli-login-added",
+                    &[
+                        ("username", &s(&v, "/username")),
+                        ("level", &s(&v, "/level"))
+                    ]
+                )
+            );
+        }
+        LoginCmd::List => {
+            let v: Value = api.get("/v1/logins").await?;
+            for l in v.as_array().into_iter().flatten() {
+                let state = if l["disabled"].as_bool().unwrap_or(false) {
+                    "disabled"
+                } else {
+                    "active  "
+                };
+                println!(
+                    "{}  {state}  {:<7} {:<20} sessions {}  last {}",
+                    s(l, "/id"),
+                    s(l, "/level"),
+                    s(l, "/username"),
+                    s(l, "/sessions"),
+                    s(l, "/last_login_at")
+                );
+            }
+        }
+        LoginCmd::Passwd { login, password } => {
+            warn_short(&password);
+            let id = login_id(api, &login).await?;
+            let _: Value = api
+                .patch(
+                    &format!("/v1/logins/{id}"),
+                    &json!({ "password": password, "allow_short_password": true }),
+                )
+                .await?;
+            println!("{}", oshi_i18n::t("cli-login-updated"));
+        }
+        LoginCmd::Enable { login } => {
+            let id = login_id(api, &login).await?;
+            let _: Value = api
+                .patch(&format!("/v1/logins/{id}"), &json!({ "disabled": false }))
+                .await?;
+            println!("{}", oshi_i18n::t("cli-login-updated"));
+        }
+        LoginCmd::Disable { login } => {
+            let id = login_id(api, &login).await?;
+            let _: Value = api
+                .patch(&format!("/v1/logins/{id}"), &json!({ "disabled": true }))
+                .await?;
+            println!("{}", oshi_i18n::t("cli-login-updated"));
+        }
+        LoginCmd::Remove { login } => {
+            let id = login_id(api, &login).await?;
+            let _: Value = api.delete(&format!("/v1/logins/{id}")).await?;
+            println!("{}", oshi_i18n::t("cli-login-removed"));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Subcommand)]
 pub enum UserCmd {
     Add {
         name: String,
@@ -260,11 +395,13 @@ pub enum UserCmd {
     Disable {
         id: String,
     },
-    /// Link a platform account, e.g. `oshi user link <id> telegram 123456789`
+    /// Without a platform: print a one-time code and links the person opens
+    /// to link their account. With one: link directly, e.g.
+    /// `oshi user link <id> telegram 123456789`
     Link {
         id: String,
-        platform: String,
-        external_id: String,
+        platform: Option<String>,
+        external_id: Option<String>,
     },
     Unlink {
         id: String,
@@ -348,10 +485,48 @@ pub async fn user(api: &Api, c: UserCmd) -> anyhow::Result<()> {
                 .await?;
         }
         UserCmd::Link {
+            id, platform: None, ..
+        } => {
+            let u: Value = api.get(&format!("/v1/users/{id}")).await?;
+            let v: Value = api
+                .post(&format!("/v1/users/{id}/link-codes"), &json!({}))
+                .await?;
+            let code = s(&v, "/code");
+            let expires = chrono::DateTime::parse_from_rfc3339(&s(&v, "/expires_at"))
+                .map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string())
+                .unwrap_or_else(|_| s(&v, "/expires_at"));
+            println!(
+                "{}",
+                oshi_i18n::ta(
+                    "cli-link-code",
+                    &[
+                        ("name", &s(&u, "/user/display_name")),
+                        ("code", &code),
+                        ("expires", &expires)
+                    ]
+                )
+            );
+            if let Some(links) = v["links"].as_object() {
+                for (platform, url) in links {
+                    println!(
+                        "  {}",
+                        oshi_i18n::ta(
+                            "cli-link-open",
+                            &[("platform", platform), ("url", url.as_str().unwrap_or(""))]
+                        )
+                    );
+                }
+            }
+            println!("  {}", oshi_i18n::ta("cli-link-send", &[("code", &code)]));
+        }
+        UserCmd::Link {
             id,
-            platform,
+            platform: Some(platform),
             external_id,
         } => {
+            let Some(external_id) = external_id else {
+                bail!("{}", oshi_i18n::t("cli-link-missing-external"));
+            };
             let _: Value = api
                 .post(
                     &format!("/v1/users/{id}/identities"),
@@ -430,6 +605,105 @@ pub enum CharacterCmd {
     Profile,
     /// How she feels right now
     Mood,
+    /// Photos of her she can send
+    #[command(subcommand)]
+    Album(AlbumCmd),
+}
+
+#[derive(Subcommand)]
+pub enum AlbumCmd {
+    List,
+    /// Add a photo. She picks photos by their description.
+    Add {
+        file: PathBuf,
+        #[arg(long)]
+        description: String,
+        /// Comma separated, e.g. --tags beach,summer
+        #[arg(long)]
+        tags: Option<String>,
+    },
+    Remove {
+        id: i64,
+    },
+}
+
+fn image_type(path: &std::path::Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("png") => "image/png",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("heic") => "image/heic",
+        _ => "application/octet-stream",
+    }
+}
+
+async fn album(api: &Api, c: AlbumCmd) -> anyhow::Result<()> {
+    match c {
+        AlbumCmd::List => {
+            let v: Value = api.get("/v1/character/album").await?;
+            let list = v.as_array().cloned().unwrap_or_default();
+            if list.is_empty() {
+                println!("{}", oshi_i18n::t("cli-album-empty"));
+            }
+            for e in list {
+                let tags: Vec<String> = e["tags"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|t| t.as_str().map(str::to_string))
+                    .collect();
+                println!(
+                    "{:>4}  {}{}",
+                    s(&e, "/id"),
+                    s(&e, "/description"),
+                    if tags.is_empty() {
+                        String::new()
+                    } else {
+                        format!("  [{}]", tags.join(", "))
+                    }
+                );
+            }
+        }
+        AlbumCmd::Add {
+            file,
+            description,
+            tags,
+        } => {
+            let bytes = std::fs::read(&file).with_context(|| format!("read {}", file.display()))?;
+            let name = file
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let tags = tags.unwrap_or_default();
+            let v: Value = api
+                .post_bytes(
+                    "/v1/character/album",
+                    &[
+                        ("description", description.as_str()),
+                        ("tags", tags.as_str()),
+                        ("name", name.as_str()),
+                    ],
+                    bytes,
+                    image_type(&file),
+                )
+                .await?;
+            println!(
+                "{}",
+                oshi_i18n::ta("cli-album-added", &[("id", &s(&v, "/id"))])
+            );
+        }
+        AlbumCmd::Remove { id } => {
+            let _: Value = api.delete(&format!("/v1/character/album/{id}")).await?;
+            println!("{}", oshi_i18n::t("cli-album-removed"));
+        }
+    }
+    Ok(())
 }
 
 pub async fn character(_paths: &DataPaths, api: &Api, c: CharacterCmd) -> anyhow::Result<()> {
@@ -450,6 +724,7 @@ pub async fn character(_paths: &DataPaths, api: &Api, c: CharacterCmd) -> anyhow
             let v: Value = api.get("/v1/character/emotion").await?;
             println!("{}", s(&v, "/description"));
         }
+        CharacterCmd::Album(c) => album(api, c).await?,
     }
     Ok(())
 }
@@ -719,6 +994,10 @@ pub async fn module(api: &Api, c: ModuleCmd) -> anyhow::Result<()> {
                 let mut notes: Vec<String> = Vec::new();
                 if !held.is_empty() {
                     notes.push(oshi_i18n::ta("cli-module-held", &[("core", &held)]));
+                }
+                let route = s(m, "/module/manifest/ui/route");
+                if !route.is_empty() {
+                    notes.push(oshi_i18n::ta("cli-module-ui", &[("route", &route)]));
                 }
                 let current = s(m, "/module/installed/current");
                 let newest = s(m, "/module/store/compatible");

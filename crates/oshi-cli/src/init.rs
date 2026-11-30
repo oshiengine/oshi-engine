@@ -3,17 +3,19 @@
 use anyhow::{Context, bail};
 use clap::Args;
 use oshi_core::config::{EmbeddingRoute, EngineConfig, ModelRoute, ProviderConfig};
-use oshi_core::ids::UserId;
 use oshi_core::paths::{DataPaths, write_atomic};
 use oshi_core::platform::Platform;
 use oshi_core::scope::AccessLevel;
-use oshi_core::user::{Identity, User, UserRole};
-use oshi_store::{Db, users};
+use oshi_core::user::Identity;
+use oshi_store::{Db, logins, users};
 
 const PERSONALITY_TEMPLATE: &str = include_str!("../../../assets/character/personality.example.md");
 
 /// External id of the owner in terminal chats.
 pub const TERMINAL_OWNER: &str = "owner";
+
+/// The test login of the settings UI.
+pub const TEST_LOGIN: (&str, &str) = ("admin", "admin");
 
 #[derive(Args)]
 pub struct InitArgs {
@@ -44,6 +46,9 @@ pub struct InitArgs {
     /// Overwrite an existing config
     #[arg(long)]
     force: bool,
+    /// Create the test login admin / admin (owner) for the settings UI
+    #[arg(long)]
+    test_login: bool,
 }
 
 fn local_timezone() -> String {
@@ -113,23 +118,13 @@ pub fn run(paths: &DataPaths, a: InitArgs) -> anyhow::Result<()> {
     let now = chrono::Utc::now();
     let owner_name = a.owner;
     let token = db.call_blocking(|c| {
-        let owner = match users::owner(c)? {
-            Some(o) => o,
-            None => {
-                let u = User {
-                    id: UserId::new(),
-                    display_name: owner_name.clone(),
-                    role: UserRole::Owner,
-                    locale: cfg.locale.default.clone(),
-                    timezone: Some(cfg.character.timezone.clone()),
-                    enabled: true,
-                    created_at: now,
-                    features: Default::default(),
-                };
-                users::create(c, &u)?;
-                u
-            }
-        };
+        let owner = users::ensure_owner(
+            c,
+            &owner_name,
+            &cfg.locale.default,
+            Some(cfg.character.timezone.clone()),
+            now,
+        )?;
         users::link_identity(
             c,
             &Identity {
@@ -153,6 +148,23 @@ pub fn run(paths: &DataPaths, a: InitArgs) -> anyhow::Result<()> {
             std::fs::set_permissions(paths.config_file(), std::fs::Permissions::from_mode(0o600));
     }
 
+    // A web UI login: the test login, or a setup code for the first visit.
+    let (user, password) = TEST_LOGIN;
+    let test_login = if a.test_login {
+        let hash = oshi_auth::login::hash_password(password)?;
+        db.call_blocking(|c| {
+            if logins::by_username(c, user)?.is_some() {
+                return Ok(false);
+            }
+            oshi_auth::login::create(c, user, hash, AccessLevel::Owner, None, now)?;
+            Ok(true)
+        })?;
+        true
+    } else {
+        false
+    };
+    let setup_code = db.call_blocking(|c| oshi_auth::setup::ensure(c, &paths.setup_code()))?;
+
     println!("{}", oshi_i18n::ta("cli-init-done", &[("path", &root)]));
     println!(
         "{}",
@@ -162,11 +174,33 @@ pub fn run(paths: &DataPaths, a: InitArgs) -> anyhow::Result<()> {
         )
     );
     println!("  {token}");
+    if test_login {
+        println!(
+            "{}",
+            oshi_i18n::ta(
+                "cli-init-test-login",
+                &[("username", user), ("password", password)]
+            )
+        );
+    }
+    if let Some(code) = &setup_code {
+        println!(
+            "{}",
+            oshi_i18n::ta("cli-init-setup-code", &[("code", code)])
+        );
+    }
     println!(
         "{}",
         oshi_i18n::ta(
             "cli-init-next",
             &[("personality", &paths.personality().display().to_string())]
+        )
+    );
+    println!(
+        "{}",
+        oshi_i18n::ta(
+            "cli-init-settings-ui",
+            &[("url", &format!("http://{}/settings/", cfg.server.bind))]
         )
     );
     Ok(())

@@ -5,26 +5,24 @@
 mod auth;
 mod error;
 mod routes;
+mod ui;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
-use axum::extract::{Request, State};
-use axum::handler::Handler;
-use axum::http::{HeaderValue, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::http::{HeaderValue, header};
+use oshi_auth::limit::RateLimiter;
 use oshi_modules::ModuleManager;
 use oshi_runtime::Engine;
 use oshi_update::Updater;
-use tower::ServiceExt;
 use tower_http::cors::{AllowOrigin, CorsLayer};
-use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 
-pub use auth::{Auth, AuthCache};
+pub use auth::{Auth, AuthCache, ClientIp};
 pub use error::{ApiError, ApiResult};
+pub use routes::auth::prepare_setup;
 pub use routes::updates::apply_inner as apply_update;
 
 #[derive(Clone)]
@@ -37,6 +35,8 @@ pub struct ApiState {
     pub(crate) module_streams: Arc<Mutex<HashMap<String, usize>>>,
     /// Set by `POST /v1/updates/apply`; the CLI exits with the restart code.
     pub restart: Arc<tokio::sync::Notify>,
+    /// Failed logins and setup codes per username and client address.
+    pub limiter: Arc<RateLimiter>,
 }
 
 impl ApiState {
@@ -48,6 +48,7 @@ impl ApiState {
             auth_cache: Arc::new(AuthCache::default()),
             module_streams: Arc::new(Mutex::new(HashMap::new())),
             restart: Arc::new(tokio::sync::Notify::new()),
+            limiter: Arc::new(RateLimiter::new()),
         }
     }
 }
@@ -71,27 +72,11 @@ fn cors(engine: Engine) -> CorsLayer {
         .allow_methods(tower_http::cors::Any)
 }
 
-/// `<data>/ui` at `/ui` while `server.serve_ui` is on and a UI is installed.
-async fn ui(State(s): State<ApiState>, req: Request) -> Response {
-    let dir = s.engine.paths().ui_dir();
-    let index = dir.join("index.html");
-    if !s.engine.server_config().serve_ui || !index.exists() {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    match ServeDir::new(&dir)
-        .fallback(ServeFile::new(index))
-        .oneshot(req)
-        .await
-    {
-        Ok(r) => r.into_response(),
-        Err(never) => match never {},
-    }
-}
-
+/// The API, with the UI parts of enabled modules for every other path.
 pub fn router(state: ApiState) -> Router {
     routes::all()
+        .fallback(ui::serve)
         .with_state(state.clone())
-        .nest_service("/ui", ui.with_state(state.clone()))
         .layer(cors(state.engine.clone()))
         .layer(TraceLayer::new_for_http())
 }
@@ -106,7 +91,8 @@ pub async fn serve(
         .await
         .map_err(|e| oshi_core::Error::unavailable(format!("cannot listen on {bind}: {e}")))?;
     tracing::info!(%bind, "api listening");
-    axum::serve(listener, router(state))
+    let app = router(state).into_make_service_with_connect_info::<SocketAddr>();
+    axum::serve(listener, app)
         .with_graceful_shutdown(shutdown)
         .await
         .map_err(|e| oshi_core::Error::internal(format!("server: {e}")))

@@ -176,20 +176,24 @@ impl Supervisor {
         self.inner.cfg.read().map(|c| c.clone()).unwrap_or_default()
     }
 
-    /// Starts a module from `dir`, replacing a running instance.
+    /// Starts a module from `dir`, replacing a running instance. A module
+    /// without `[entry]` has no process: an old one is stopped, nothing starts.
     pub async fn start(&self, id: &str, dir: &Path, manifest: &Manifest) -> Result<()> {
         crate::manifest::check_id(id)?;
+        let Some(entry) = &manifest.entry else {
+            self.stop(id).await;
+            return Ok(());
+        };
         self.stop_quiet(id).await;
-        let program = resolve_command(dir, &manifest.entry.command)?;
+        let program = resolve_command(dir, &entry.command)?;
         let data = data_dir(&self.inner.paths, id);
         std::fs::create_dir_all(&data)?;
         std::fs::create_dir_all(self.inner.paths.logs_dir())?;
         let launch = Launch {
             id: id.to_string(),
             program,
-            args: manifest.entry.args.clone(),
-            env: manifest
-                .entry
+            args: entry.args.clone(),
+            env: entry
                 .env
                 .iter()
                 .map(|(k, v)| (k.clone(), v.clone()))

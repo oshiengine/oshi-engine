@@ -24,12 +24,10 @@ use serde_json::{Map, Value};
 
 use crate::compat::{self, CompatReport, CompatStatus, ModuleCompat, StoreStatus};
 use crate::installed::{
-    Hold, InstalledModule, ModuleInfo, STAGING_DIR, Source, StoreEntry, data_dir, installed_ids,
-    load_settings, load_state, module_root, save_settings, save_state, version_dirs,
+    Hold, InstalledModule, ModuleInfo, STAGING_DIR, Source, StoreEntry, UiPart, data_dir,
+    installed_ids, load_settings, load_state, module_root, save_settings, save_state, version_dirs,
 };
-use crate::manifest::{
-    Entry, MANIFEST_FILE, Manifest, ModuleKind, ModuleMeta, check_id, engine_matches,
-};
+use crate::manifest::{MANIFEST_FILE, Manifest, ModuleKind, ModuleMeta, check_id, engine_matches};
 use crate::registry::{Artifact, Index, Registry, Release, current_target};
 use crate::supervisor::Supervisor;
 
@@ -325,6 +323,8 @@ impl ModuleManager {
                     "held".into()
                 } else if !st.enabled {
                     "disabled".into()
+                } else if !manifest.has_process() {
+                    "active".into()
                 } else if let Some(s @ ("crashed" | "failed")) = last.as_deref() {
                     s.to_string()
                 } else if st.last_error.is_some() {
@@ -356,6 +356,61 @@ impl ModuleManager {
                 }
             }
         }
+    }
+
+    /// UI parts of enabled modules, by module id. When two modules claim
+    /// the same route, the first id wins.
+    pub fn ui_parts(&self) -> Vec<UiPart> {
+        let mut out: Vec<UiPart> = Vec::new();
+        for id in installed_ids(&self.paths) {
+            let Ok(Some(st)) = load_state(&self.paths, &id) else {
+                continue;
+            };
+            if !st.enabled || st.held.is_some() {
+                continue;
+            }
+            let dir = st.dir(&self.paths);
+            let Ok(man) = Manifest::load(&dir) else {
+                continue;
+            };
+            if man.validate(&self.engine).is_err() {
+                continue;
+            }
+            let Some(ui) = man.ui else {
+                continue;
+            };
+            if out.iter().any(|p| p.route == ui.route) {
+                continue;
+            }
+            let index = dir.join(ui.entry_path());
+            let root = index.parent().map(Path::to_path_buf).unwrap_or(dir);
+            out.push(UiPart {
+                part: ui.part(&id),
+                module: id,
+                route: ui.route,
+                standalone: ui.standalone,
+                root,
+                index,
+            });
+        }
+        out
+    }
+
+    /// The enabled module other than `except` that serves `route`.
+    fn route_owner(&self, route: &str, except: &str) -> Option<String> {
+        self.ui_parts()
+            .into_iter()
+            .find(|p| p.route == route && p.module != except)
+            .map(|p| p.module)
+    }
+
+    fn route_clash(&self, man: &Manifest) -> Option<String> {
+        let ui = man.ui.as_ref()?;
+        let other = self.route_owner(&ui.route, &man.module.id)?;
+        Some(format!(
+            "{} is already served by {other}; disable it to use {}",
+            ui.route, man.module.id
+        ))
     }
 
     /// Like [`ModuleManager::list`], with what the store offers each store
@@ -652,12 +707,16 @@ impl ModuleManager {
         let dir = st.dir(&self.paths);
         let man = Manifest::load(&dir)?;
         man.validate(&self.engine)?;
+        check_ui_files(&man, &dir)?;
         let missing = man.missing_required(&load_settings(&self.paths, id)?);
         if !missing.is_empty() {
             return Err(Error::invalid(format!(
                 "configure required settings: {}",
                 missing.join(", ")
             )));
+        }
+        if let Some(clash) = self.route_clash(&man) {
+            return Err(Error::conflict(clash));
         }
         let held = st.held.take();
         st.enabled = true;
@@ -956,6 +1015,9 @@ impl ModuleManager {
         man: &Manifest,
     ) -> std::result::Result<(), String> {
         sup.start(id, dir, man).await.map_err(|e| e.message)?;
+        if !man.has_process() {
+            return Ok(());
+        }
         let t = self.health_timeout();
         if sup.wait_healthy(id, t).await {
             Ok(())
@@ -976,6 +1038,10 @@ impl ModuleManager {
         let man = staged.manifest.clone();
         let version = man.module.version.clone();
         let link = source.is_link();
+        if let Err(e) = check_ui_files(&man, &staged.root) {
+            staged.discard();
+            return Err(e);
+        }
         let missing = man.missing_required(&load_settings(&self.paths, id)?);
         if let Some(old) = &existing
             && old.enabled
@@ -1022,15 +1088,17 @@ impl ModuleManager {
             if let Some(a) = &aside {
                 let _ = remove_path(a);
             }
+            // A second module for a route that is taken stays disabled.
+            let clash = self.route_clash(&man);
             let mut st = InstalledModule {
                 id: id.to_string(),
                 current: version,
                 previous: None,
-                enabled: missing.is_empty(),
+                enabled: missing.is_empty() && clash.is_none(),
                 source,
                 installed_at: now,
                 updated_at: now,
-                last_error: configure_msg,
+                last_error: configure_msg.or(clash),
                 held: None,
             };
             save_state(&self.paths, &st)?;
@@ -1142,6 +1210,19 @@ impl ModuleManager {
     }
 }
 
+/// A module with `[ui]` must ship its entry file.
+fn check_ui_files(man: &Manifest, dir: &Path) -> Result<()> {
+    if let Some(ui) = &man.ui
+        && !dir.join(ui.entry_path()).is_file()
+    {
+        return Err(Error::invalid(format!(
+            "{}: {} is missing; build the UI first",
+            man.module.id, ui.entry
+        )));
+    }
+    Ok(())
+}
+
 /// Finds the directory holding the manifest: the archive root, or its only
 /// top-level directory.
 fn manifest_root(dir: &Path) -> Result<PathBuf> {
@@ -1194,11 +1275,8 @@ fn placeholder(st: &InstalledModule) -> Manifest {
             scopes: Vec::new(),
             homepage: None,
         },
-        entry: Entry {
-            command: String::new(),
-            args: Vec::new(),
-            env: Default::default(),
-        },
+        entry: None,
+        ui: None,
         settings: Default::default(),
     }
 }

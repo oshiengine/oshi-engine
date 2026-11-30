@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Utc};
 use oshi_core::Result;
-use oshi_core::ids::{ApiKeyId, UserId};
+use oshi_core::ids::{ApiKeyId, LoginId, UserId};
 use oshi_core::scope::{AccessLevel, Scope};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,9 @@ pub struct ApiKeyRecord {
     pub scopes: Vec<Scope>,
     pub user_id: Option<UserId>,
     pub module_id: Option<String>,
+    /// Set for session keys handed out by a username and password login.
+    #[serde(default)]
+    pub login_id: Option<LoginId>,
     pub created_at: DateTime<Utc>,
     pub last_used_at: Option<DateTime<Utc>>,
     pub expires_at: Option<DateTime<Utc>>,
@@ -32,6 +35,7 @@ fn row_key(r: &Row<'_>) -> rusqlite::Result<ApiKeyRecord> {
     let level: String = r.get("level")?;
     let scopes: String = r.get("scopes")?;
     let uid: Option<String> = r.get("user_id")?;
+    let login: Option<String> = r.get("login_id")?;
     let created: String = r.get("created_at")?;
     Ok(ApiKeyRecord {
         id: parse_id(&id)?,
@@ -42,6 +46,7 @@ fn row_key(r: &Row<'_>) -> rusqlite::Result<ApiKeyRecord> {
         scopes: serde_json::from_str(&scopes).unwrap_or_default(),
         user_id: uid.map(|u| parse_id(&u)).transpose()?,
         module_id: r.get("module_id")?,
+        login_id: login.map(|l| parse_id(&l)).transpose()?,
         created_at: parse_ts(&created),
         last_used_at: opt_ts(r.get("last_used_at")?),
         expires_at: opt_ts(r.get("expires_at")?),
@@ -51,8 +56,8 @@ fn row_key(r: &Row<'_>) -> rusqlite::Result<ApiKeyRecord> {
 
 pub fn insert(c: &Connection, k: &ApiKeyRecord) -> Result<()> {
     c.execute(
-        "INSERT INTO api_keys (id, name, prefix, hash, level, scopes, user_id, module_id, created_at, expires_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        "INSERT INTO api_keys (id, name, prefix, hash, level, scopes, user_id, module_id, created_at, expires_at, login_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             k.id.to_string(),
             k.name,
@@ -63,7 +68,8 @@ pub fn insert(c: &Connection, k: &ApiKeyRecord) -> Result<()> {
             k.user_id.map(|u| u.to_string()),
             k.module_id,
             fmt_ts(&k.created_at),
-            k.expires_at.as_ref().map(fmt_ts)
+            k.expires_at.as_ref().map(fmt_ts),
+            k.login_id.map(|l| l.to_string())
         ],
     )
     .db()?;
@@ -127,4 +133,29 @@ pub fn revoke(c: &Connection, id: &ApiKeyId, now: DateTime<Utc>) -> Result<bool>
     )
     .db()?
         > 0)
+}
+
+/// Revokes the open sessions of a login, except `keep`. Returns how many.
+pub fn revoke_for_login(
+    c: &Connection,
+    login: &LoginId,
+    keep: Option<&ApiKeyId>,
+    now: DateTime<Utc>,
+) -> Result<usize> {
+    c.execute(
+        "UPDATE api_keys SET revoked_at = ?3
+         WHERE login_id = ?1 AND revoked_at IS NULL AND (?2 IS NULL OR id != ?2)",
+        params![login.to_string(), keep.map(|k| k.to_string()), fmt_ts(&now)],
+    )
+    .db()
+}
+
+/// Deletes the sessions of a login that are revoked or expired.
+pub fn prune_for_login(c: &Connection, login: &LoginId, now: DateTime<Utc>) -> Result<usize> {
+    c.execute(
+        "DELETE FROM api_keys WHERE login_id = ?1
+         AND (revoked_at IS NOT NULL OR (expires_at IS NOT NULL AND expires_at <= ?2))",
+        params![login.to_string(), fmt_ts(&now)],
+    )
+    .db()
 }

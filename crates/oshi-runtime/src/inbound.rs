@@ -1,19 +1,21 @@
 //! Inbound pipeline: a module (or a user client) hands over a platform
 //! message; the engine resolves the sender, stores the message and
-//! schedules a reply according to presence and preference.
+//! schedules a reply according to presence and preference. Photos and
+//! voice messages are read in a task first; the reply waits for them.
 
 use oshi_core::config::UnknownUserPolicy;
 use oshi_core::event::{Audience, EngineEvent};
 use oshi_core::feature;
-use oshi_core::ids::{MessageId, UserId};
+use oshi_core::ids::{ChatId, MessageId, UserId};
 use oshi_core::message::{InboundMessage, Origin, Receipt, ReceiptStatus, Role, StoredMessage};
-use oshi_core::platform::ChatKind;
+use oshi_core::platform::{ChatKind, Platform};
 use oshi_core::rng::stable_hash;
 use oshi_core::user::{Identity, User, UserRole};
 use oshi_core::{Error, Result};
 use oshi_store::{chats, users};
 
 use crate::Engine;
+use crate::media::{PendingAttachments, attachments_meta, render_content};
 use crate::scheduler::{Job, JobKind};
 
 /// Who handed the message to the engine.
@@ -42,6 +44,12 @@ impl Engine {
     pub async fn receive(&self, sender: Sender, msg: InboundMessage) -> Result<Receipt> {
         if msg.text.trim().is_empty() && msg.attachments.is_empty() {
             return Err(Error::invalid("empty message"));
+        }
+        // `/link <code>` from a platform account; never stored.
+        if !matches!(sender, Sender::User(_))
+            && let Some(code) = crate::link::parse_link_command(&msg.text)
+        {
+            return self.link_with_code(&msg, &code).await;
         }
         let now = self.now();
         let cfg = self.config();
@@ -174,14 +182,14 @@ impl Engine {
                 });
             }
         }
-        let mut content = msg.text.trim().to_string();
-        for a in &msg.attachments {
-            let what = a
-                .description
-                .clone()
-                .or_else(|| a.name.clone())
-                .unwrap_or_else(|| format!("{:?}", a.kind).to_lowercase());
-            content.push_str(&format!("\n[attachment: {what}]"));
+        let attachments = self.usable_attachments(&sender, &msg.attachments).await;
+        let content = render_content(&msg.text, &attachments, &[]);
+        let mut meta = serde_json::json!({
+            "sender": msg.sender.display_name.clone().or(msg.sender.username.clone()),
+            "reply_to": msg.reply_to_external_id,
+        });
+        if !attachments.is_empty() {
+            meta["attachments"] = attachments_meta(&attachments, &[]);
         }
         let stored = StoredMessage {
             id: MessageId::new(),
@@ -193,36 +201,73 @@ impl Engine {
             content,
             created_at: msg.sent_at.unwrap_or(now).min(now),
             external_id: msg.external_id.clone(),
-            meta: serde_json::json!({
-                "sender": msg.sender.display_name.clone().or(msg.sender.username.clone()),
-                "reply_to": msg.reply_to_external_id,
-            }),
+            meta: meta.clone(),
         };
         let row = stored.clone();
         self.inner
             .db
             .call(move |c| chats::insert_message(c, &row))
             .await?;
+        self.claim_media(&attachments, user.id, chat.id).await;
+        let accepted = Receipt {
+            status: ReceiptStatus::Accepted,
+            chat_id: Some(chat.id),
+            message_id: Some(stored.id),
+            user_id: Some(user.id),
+            notice: None,
+        };
 
         // 3. group chats: only answer when addressed
-        if chat.kind != ChatKind::Private && !msg.addressed {
-            return Ok(Receipt {
-                status: ReceiptStatus::Accepted,
-                chat_id: Some(chat.id),
-                message_id: Some(stored.id),
-                user_id: Some(user.id),
-                notice: None,
-            });
+        let addressed = chat.kind == ChatKind::Private || msg.addressed;
+        if !addressed {
+            return Ok(accepted);
         }
 
-        // 4. schedule a reply
+        // 4. photos and voice messages are read first; the reply waits
+        if self.feature_enabled(&user, feature::ATTACHMENTS) && self.needs_perception(&attachments)
+        {
+            self.begin_attachments(chat.id);
+            let engine = self.clone();
+            let job = PendingAttachments {
+                message_id: stored.id,
+                chat_id: chat.id,
+                user_id: user.id,
+                platform: msg.platform.clone(),
+                text: msg.text.clone(),
+                attachments,
+                meta,
+                reply: true,
+            };
+            tokio::spawn(async move { engine.finish_attachments(job).await });
+            return Ok(accepted);
+        }
+        if self.attachments_pending(&chat.id) {
+            // An earlier photo is still being looked at; its task schedules the reply.
+            return Ok(accepted);
+        }
+
+        // 5. schedule a reply
+        self.schedule_reply(chat.id, uid, &msg.platform, stored.id)
+            .await?;
+        Ok(accepted)
+    }
+
+    /// Queues a reply to a chat with a delay from her day and mood.
+    pub(crate) async fn schedule_reply(
+        &self,
+        chat_id: ChatId,
+        uid: UserId,
+        platform: &Platform,
+        message_id: MessageId,
+    ) -> Result<()> {
+        let now = self.now();
         let rel = self
             .inner
             .db
             .call(move |c| users::relationship(c, &uid))
             .await?;
-        let online = self.is_online(&msg.platform);
-        let roll = (stable_hash(&[stored.id.to_string().as_bytes()]) % 10_000) as f64 / 10_000.0;
+        let online = self.is_online(platform);
+        let roll = (stable_hash(&[message_id.to_string().as_bytes()]) % 10_000) as f64 / 10_000.0;
         let delay = self
             .life()
             .reply_delay(now, &rel, &self.emotion(), online, roll);
@@ -230,7 +275,7 @@ impl Engine {
             .inner
             .sessions
             .lock()
-            .map(|s| s.contains_key(&chat.id))
+            .map(|s| s.contains_key(&chat_id))
             .unwrap_or(false);
         let delay = if busy_in_session && online {
             // already talking: answer at chat speed
@@ -239,20 +284,14 @@ impl Engine {
             delay
         };
         self.inner.scheduler.push(Job {
-            chat_id: Some(chat.id),
-            platform: Some(msg.platform.clone()),
+            chat_id: Some(chat_id),
+            platform: Some(platform.clone()),
             kind: JobKind::Reply,
             priority: rel.preference(),
             created_at: now,
             not_before: now + delay,
             on_presence: !online,
         });
-        Ok(Receipt {
-            status: ReceiptStatus::Accepted,
-            chat_id: Some(chat.id),
-            message_id: Some(stored.id),
-            user_id: Some(user.id),
-            notice: None,
-        })
+        Ok(())
     }
 }

@@ -195,6 +195,22 @@ pub fn insert_message(c: &Connection, m: &StoredMessage) -> Result<()> {
     Ok(())
 }
 
+/// Rewrites the text and metadata of a stored message, e.g. once a photo
+/// has been described.
+pub fn update_message(
+    c: &Connection,
+    id: &MessageId,
+    content: &str,
+    meta: &serde_json::Value,
+) -> Result<bool> {
+    Ok(c.execute(
+        "UPDATE messages SET content = ?2, meta = ?3 WHERE id = ?1",
+        params![id.to_string(), content, meta.to_string()],
+    )
+    .db()?
+        > 0)
+}
+
 pub fn message(c: &Connection, id: &MessageId) -> Result<Option<StoredMessage>> {
     c.query_row(
         "SELECT * FROM messages WHERE id = ?1",

@@ -34,9 +34,27 @@ pub struct ChatMessage {
     /// For `Tool` messages: the call this result answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
+    /// Images sent with a user message, as URLs or `data:` URLs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<String>,
+}
+
+/// `data:<mime>;base64,...` for an image sent inline.
+pub fn data_url(mime: &str, bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    format!(
+        "data:{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    )
 }
 
 impl ChatMessage {
+    /// A user message with images attached.
+    pub fn user_with_images(content: impl Into<String>, images: Vec<String>) -> Self {
+        let mut m = Self::user(content);
+        m.images = images;
+        m
+    }
     pub fn system(content: impl Into<String>) -> Self {
         Self::new(ChatRole::System, content)
     }
@@ -53,6 +71,7 @@ impl ChatMessage {
             name: None,
             tool_calls: Vec::new(),
             tool_call_id: Some(call_id.into()),
+            images: Vec::new(),
         }
     }
     pub fn new(role: ChatRole, content: impl Into<String>) -> Self {
@@ -62,6 +81,7 @@ impl ChatMessage {
             name: None,
             tool_calls: Vec::new(),
             tool_call_id: None,
+            images: Vec::new(),
         }
     }
 }

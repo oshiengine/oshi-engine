@@ -95,6 +95,9 @@ async fn main() -> anyhow::Result<()> {
         features: Vec::new(),
         capabilities,
         stickers: state.stickers.keys().cloned().collect(),
+        // `/start <code>` from this link comes back as `/link <code>`.
+        link_url: (!state.username.is_empty())
+            .then(|| format!("https://t.me/{}?start={{code}}", state.username)),
     };
     let events = {
         let client = client.clone();

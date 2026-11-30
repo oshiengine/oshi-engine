@@ -20,7 +20,9 @@ pub struct EngineConfig {
     pub llm: LlmConfig,
     pub character: CharacterProfile,
     pub users: UsersConfig,
+    pub auth: AuthConfig,
     pub memory: MemoryConfig,
+    pub media: MediaConfig,
     pub emotion: EmotionConfig,
     pub life: LifeConfig,
     pub stance: StanceConfig,
@@ -95,7 +97,8 @@ pub struct ServerConfig {
     /// More browser origins allowed to call the API. `*` allows any. The
     /// UI domains above are always allowed.
     pub cors_origins: Vec<String>,
-    /// Serve the settings UI from `<data>/ui` at `/ui`, when present.
+    /// Serve the UI parts of enabled modules: chat at `/`, novel at
+    /// `/novel`, settings at `/settings`, or at the root of their own domain.
     pub serve_ui: bool,
 }
 
@@ -149,6 +152,33 @@ impl ServerConfig {
         Ok(())
     }
 
+    /// Own URL of a UI part (`chat`, `novel`, `settings`), when set.
+    pub fn part_url(&self, part: &str) -> Option<&str> {
+        let url = match part {
+            "chat" => &self.chat_url,
+            "novel" => &self.novel_url,
+            "settings" => &self.settings_url,
+            _ => return None,
+        };
+        url.as_deref().map(str::trim).filter(|u| !u.is_empty())
+    }
+
+    /// `public_url` without a trailing slash, when set.
+    pub fn public_base(&self) -> Option<&str> {
+        self.public_url
+            .as_deref()
+            .map(|u| u.trim().trim_end_matches('/'))
+            .filter(|u| !u.is_empty())
+    }
+
+    /// Host of a part's own domain. `None` when the part has no URL or its
+    /// URL is on the same host as `public_url`.
+    pub fn own_host(&self, part: &str) -> Option<String> {
+        let host = host_of(self.part_url(part)?)?;
+        let main = self.public_base().and_then(host_of);
+        (main.as_deref() != Some(host.as_str())).then_some(host)
+    }
+
     /// Browser origins allowed to call the API: the UI domains plus
     /// `cors_origins`, normalized. May contain `*`.
     pub fn allowed_origins(&self) -> Vec<String> {
@@ -187,6 +217,11 @@ pub fn origin_of(url: &str) -> Option<String> {
     let default_port = if scheme == "https" { ":443" } else { ":80" };
     let host = host.strip_suffix(default_port).unwrap_or(&host).to_string();
     Some(format!("{scheme}://{host}"))
+}
+
+/// `host[:port]` of an http(s) URL, lowercased, default port dropped.
+pub fn host_of(url: &str) -> Option<String> {
+    origin_of(url).and_then(|o| o.split_once("://").map(|(_, h)| h.to_string()))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -326,6 +361,47 @@ pub struct LlmConfig {
     pub background: Option<ModelRoute>,
     /// Embedding model for long memory. Without it recall falls back to keyword search.
     pub embedding: Option<EmbeddingRoute>,
+    /// Model that describes photos sent to her. Without it a photo shows as `[photo]`.
+    pub vision: Option<ModelRoute>,
+    /// Speech-to-text for voice messages (`/audio/transcriptions`).
+    pub transcription: Option<TranscriptionRoute>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TranscriptionRoute {
+    pub provider: String,
+    pub model: String,
+    /// Optional language hint (ISO 639-1, e.g. `it`). Detected when empty.
+    pub language: Option<String>,
+}
+
+impl Default for TranscriptionRoute {
+    fn default() -> Self {
+        Self {
+            provider: "local".into(),
+            model: "whisper-1".into(),
+            language: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MediaConfig {
+    /// Largest file accepted by `POST /v1/media`, in megabytes.
+    pub max_upload_mb: u64,
+    /// Days uploaded files are kept. Album photos are never removed; 0 keeps everything.
+    pub retention_days: u64,
+}
+
+impl Default for MediaConfig {
+    fn default() -> Self {
+        Self {
+            max_upload_mb: 25,
+            retention_days: 30,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -356,6 +432,28 @@ impl Default for UsersConfig {
             unknown_users: UnknownUserPolicy::Ignore,
             default_features: BTreeMap::new(),
             guest_features: vec!["chat".into()],
+        }
+    }
+}
+
+/// Username and password logins for the web UI.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AuthConfig {
+    /// Days a login session stays valid.
+    pub session_days: u32,
+    /// Failed logins allowed per username and per client address within
+    /// the window before further attempts are refused.
+    pub max_failed_logins: u32,
+    pub failed_login_window_minutes: u32,
+}
+
+impl Default for AuthConfig {
+    fn default() -> Self {
+        Self {
+            session_days: 30,
+            max_failed_logins: 10,
+            failed_login_window_minutes: 15,
         }
     }
 }

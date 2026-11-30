@@ -11,7 +11,7 @@ use futures::StreamExt;
 use oshi_core::event::{Audience, EngineEvent};
 use oshi_core::feature;
 use oshi_core::ids::{ChatId, MessageId, UserId};
-use oshi_core::message::{Origin, OutboundMessage, Role, StoredMessage};
+use oshi_core::message::{Attachment, Origin, OutboundMessage, Role, StoredMessage};
 use oshi_core::platform::{ChatKind, Platform};
 use oshi_core::text::{estimate_tokens, truncate_chars};
 use oshi_core::tool::{ToolCall, ToolOwner, ToolResult, ToolSpec};
@@ -94,6 +94,10 @@ async fn run_job(engine: &Engine, job: Job) -> Result<()> {
             let chat_id = job
                 .chat_id
                 .ok_or_else(|| Error::internal("reply job without chat"))?;
+            // A photo is still being looked at; that task queues the reply.
+            if engine.attachments_pending(&chat_id) {
+                return Ok(());
+            }
             run_turn(engine, chat_id, Situation::Reply).await
         }
         JobKind::Goodbye { reason, back } => {
@@ -348,6 +352,8 @@ struct TurnContext {
     tools: Vec<ToolSpec>,
     /// She replied during a planned offline period; she leaves right after.
     stolen_moment: bool,
+    /// Stickers and photos her tools picked for the reply.
+    outgoing: std::sync::Mutex<Vec<Attachment>>,
 }
 
 pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situation) -> Result<()> {
@@ -383,7 +389,7 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
         None => None,
     };
     let enabled = |f: &str| user.as_ref().is_some_and(|u| engine.feature_enabled(u, f));
-    let tools = engine.inner.tools.available(&enabled);
+    let tools = tools::for_chat(engine, &chat.platform, &enabled).await;
 
     // Answering while her schedule says offline: a quick look at the phone.
     let planned = engine
@@ -524,6 +530,24 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
                 .render("busy", &[("activity", &planned.activity_label)]);
             situation_block = format!("{situation_block}\n\n{busy}").trim().to_string();
         }
+        // Small models follow the end of the prompt best.
+        let language = prompt::chat_language(&context);
+        let closing = match (&situation, language) {
+            (Situation::Reply, lang) => {
+                let lang = lang.unwrap_or("the language of the newest message");
+                let p = &engine.inner.prompts;
+                p.render(
+                    "reply",
+                    &[("name", &cfg.character.name), ("language", lang)],
+                )
+            }
+            (_, Some(lang)) => engine
+                .inner
+                .prompts
+                .render("language", &[("language", lang)]),
+            (_, None) => String::new(),
+        };
+        situation_block = format!("{situation_block}\n\n{closing}").trim().to_string();
         let personality = engine.personality();
         let input = PromptInput {
             personality: &personality,
@@ -550,6 +574,7 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
             user: user.clone(),
             tools,
             stolen_moment,
+            outgoing: Default::default(),
         };
         generate_and_deliver(engine, &ctx, messages, &situation).await
     }
@@ -671,8 +696,14 @@ async fn generate_and_deliver(
             }
         }
         drop(stream);
-        if incident.is_none() && done.is_some() {
-            incident = monitor.check_final();
+        if incident.is_none()
+            && let Some(r) = &done
+        {
+            // A reply that only calls tools, or only sends a sticker, has no text.
+            let queued = ctx.outgoing.lock().map(|o| !o.is_empty()).unwrap_or(false);
+            incident = monitor.check_final().filter(|i| {
+                i.kind != IncidentKind::EmptyReply || (r.tool_calls.is_empty() && !queued)
+            });
         }
         let resp = done.unwrap_or_default();
 
@@ -739,6 +770,10 @@ async fn generate_and_deliver(
                             );
                         }
                         let mut out = execute_tool(engine, ctx, &call, &mut leave_reason).await;
+                        // Sending is an action: the same sticker may go out again later.
+                        if matches!(call.name.as_str(), tools::SEND_STICKER | tools::SEND_PHOTO) {
+                            guard.forget(&call);
+                        }
                         if let Some(n) = notice {
                             out.push_str("\n\n");
                             out.push_str(&n);
@@ -819,7 +854,8 @@ async fn generate_and_deliver(
                 _ => break text,
             }
         }
-        if text.trim().is_empty() {
+        let queued = ctx.outgoing.lock().map(|o| !o.is_empty()).unwrap_or(false);
+        if text.trim().is_empty() && !queued {
             let inc = Incident {
                 kind: IncidentKind::EmptyReply,
                 detail: format!("finish reason {:?}", resp.finish_reason),
@@ -848,11 +884,14 @@ async fn generate_and_deliver(
         s.tool_guard = guard;
     }
 
+    let (final_text, attachments) =
+        crate::media::outgoing_for(engine, &ctx.outgoing, &ctx.tools, &final_text).await;
     let sent = deliver(
         engine,
         &ctx.chat,
         ctx.user.as_ref().map(|u| u.id),
         &final_text,
+        attachments,
     )
     .await?;
     after_turn(engine, ctx, situation, &sent, leave_reason).await
@@ -1007,6 +1046,18 @@ async fn execute_tool(
             tools::SEND_MESSAGE => {
                 send_elsewhere(engine, ctx, &arg("platform"), &arg("text")).await
             }
+            tools::SEND_STICKER => {
+                crate::media::queue_sticker(&ctx.outgoing, &ctx.tools, &arg("emoji"))
+            }
+            tools::SEND_PHOTO => {
+                crate::media::queue_photo(
+                    engine,
+                    &ctx.outgoing,
+                    &ctx.tools,
+                    call.arguments.get("photo"),
+                )
+                .await
+            }
             tools::LEAVE => {
                 *leave = Some(arg("reason"));
                 "Okay. Say goodbye in your reply.".into()
@@ -1035,7 +1086,7 @@ async fn send_elsewhere(engine: &Engine, ctx: &TurnContext, platform: &str, text
         c.platform.as_str().eq_ignore_ascii_case(platform.trim()) && active.contains(&c.platform)
     });
     match target {
-        Some(chat) => match deliver(engine, chat, Some(uid), text).await {
+        Some(chat) => match deliver(engine, chat, Some(uid), text, Vec::new()).await {
             Ok(_) => format!("Sent on {}.", chat.platform),
             Err(_) => "It did not go through.".into(),
         },
@@ -1073,16 +1124,26 @@ fn bubbles(platform: &Platform, text: &str) -> Vec<String> {
     parts
 }
 
-/// Stores and sends a reply. Returns the stored messages.
+/// Stores and sends a reply. Attachments go with the last bubble, or alone
+/// when the text is empty. Returns the stored messages.
 pub(crate) async fn deliver(
     engine: &Engine,
     chat: &Chat,
     user: Option<UserId>,
     text: &str,
+    attachments: Vec<Attachment>,
 ) -> Result<Vec<StoredMessage>> {
     let energy = engine.emotion().energy;
     let mut out = Vec::new();
-    for (i, part) in bubbles(&chat.platform, text).into_iter().enumerate() {
+    let parts = bubbles(&chat.platform, text);
+    let last = parts.len().saturating_sub(1);
+    let mut attachments = Some(attachments);
+    for (i, part) in parts.into_iter().enumerate() {
+        let atts = if i == last {
+            attachments.take().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let now = engine.now() + Duration::milliseconds(i as i64);
         // About 5-8 characters per second on a phone, slower when tired.
         let cps = 5.0 + 3.0 * energy as f64;
@@ -1094,10 +1155,14 @@ pub(crate) async fn deliver(
             role: Role::Assistant,
             origin: Origin::Character,
             platform: chat.platform.clone(),
-            content: part.clone(),
+            content: crate::media::outgoing_content(&part, &atts),
             created_at: now,
             external_id: None,
-            meta: serde_json::json!({}),
+            meta: if atts.is_empty() {
+                serde_json::json!({})
+            } else {
+                serde_json::json!({ "attachments": crate::media::attachments_meta(&atts, &[]) })
+            },
         };
         let row = stored.clone();
         engine
@@ -1105,6 +1170,7 @@ pub(crate) async fn deliver(
             .db
             .call(move |c| chats::insert_message(c, &row))
             .await?;
+        engine.note_media_uses(&atts, chat.id).await;
         engine.inner.bus.publish(
             Audience::Platform(chat.platform.clone()),
             EngineEvent::MessageOutbound {
@@ -1114,7 +1180,7 @@ pub(crate) async fn deliver(
                     platform: chat.platform.clone(),
                     external_chat_id: chat.external_id.clone(),
                     text: part,
-                    attachments: Vec::new(),
+                    attachments: atts,
                     reply_to_external_id: None,
                     typing_ms,
                 },

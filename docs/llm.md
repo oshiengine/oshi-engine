@@ -4,7 +4,7 @@ Every model call goes through `oshi-llm`. Nothing else in the engine speaks HTTP
 
 ## Routes
 
-`LlmRouter::from_config` builds three handles from `[llm]`: `chat` (her voice), `background` (memory, appraisal, stance; falls back to `chat`) and an optional `embedding`. Routes that name the same provider share one client, so `max_concurrency` limits the whole engine. Anthropic and Google kinds are planned and fail with a config error today.
+`LlmRouter::from_config` builds handles from `[llm]`: `chat` (her voice), `background` (memory, appraisal, stance; falls back to `chat`) and the optional `embedding`, `vision` (describes photos) and `transcription` (voice messages). Routes that name the same provider share one client, so `max_concurrency` limits the whole engine. Anthropic and Google kinds are planned and fail with a config error today.
 
 `api_key_env` is looked up in the process environment and the env file (`from_config_env`). When `[llm]` is saved, the engine builds a new router with `LlmRouter::rebuild` and swaps it in; `Engine::llm()` hands out the current one. A provider whose settings did not change keeps its client and its concurrency limit. A router that fails to build rejects the save.
 
@@ -12,7 +12,8 @@ Every model call goes through `oshi-llm`. Nothing else in the engine speaks HTTP
 
 `OpenAiCompatible` works with llama.cpp, Ollama, vLLM, LM Studio, OpenRouter and OpenAI.
 
-- `POST /chat/completions` with and without streaming, `GET /models`, `POST /embeddings`.
+- `POST /chat/completions` with and without streaming, `GET /models`, `POST /embeddings`, `POST /audio/transcriptions` (multipart `file`, `model`, optional `language`; answers `{"text"}`; works with OpenAI, OpenRouter `openai/whisper-1`, whisper.cpp server and faster-whisper-server).
+- A `ChatMessage` with `images` is sent as content parts: `[{"type": "text"}, {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,..."}}]`.
 - Streaming parses SSE, hides `reasoning_content`, and assembles tool-call fragments by index. Dropping the stream cancels the request and frees the concurrency permit.
 - Retries (up to 2) on connect errors, 429 and 502/503/504, honouring `Retry-After` up to 10 s. Streams retry only before the first byte.
 - Errors: 401/403 unauthorized, 429/503 and connect failures unavailable, 504 and idle timeouts timeout, anything else backend. A context-length 400 is detected by `is_context_overflow`.
@@ -37,4 +38,6 @@ Every model call goes through `oshi-llm`. Nothing else in the engine speaks HTTP
 
 - `stream` and `complete` apply the profile, then post-process: thinking removed, tool-call markup pulled out of text when the server returned none.
 - `complete_json` is for background work: it skips the chat-style profile prompt, caps temperature at 0.5, parses leniently with `extract_json`, and retries once with a "valid JSON only" nudge (and without json_mode if the server rejects it).
+- `describe_image` sends one image with the `describe_image.md` prompt, skips the profile prompt and caps the temperature at 0.3. Images over 12 MB are not sent.
+- `TranscriptionHandle::transcribe` names the upload after its type (`voice.ogg`, `audio.m4a`), since speech servers pick the decoder by extension.
 - `EmbeddingHandle` batches by 32. Vectors longer than `dimensions` are cut and renormalised; shorter ones are a config error.

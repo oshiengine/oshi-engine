@@ -1,13 +1,18 @@
-//! API keys with access levels and scopes.
+//! API keys with access levels and scopes, and the username and password
+//! logins of the web UI ([`login`]).
 //!
 //! Token format: `oshi_<prefix>_<secret>`. The prefix (12 hex chars) is
 //! stored in clear for lookup; only the SHA-256 of the secret is stored.
 //! The secret has 192 bits of entropy, so a fast hash is enough.
 
+pub mod limit;
+pub mod login;
+pub mod setup;
+
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
-use oshi_core::ids::{ApiKeyId, UserId};
+use oshi_core::ids::{ApiKeyId, LoginId, UserId};
 use oshi_core::scope::{AccessLevel, Scope};
 use oshi_core::{Error, Result};
 use oshi_store::keys;
@@ -28,6 +33,9 @@ pub struct Principal {
     pub user_id: Option<UserId>,
     /// Set for module keys: the module this key belongs to.
     pub module_id: Option<String>,
+    /// Set for session keys: the login that signed in.
+    pub login_id: Option<LoginId>,
+    pub expires_at: Option<DateTime<Utc>>,
 }
 
 impl Principal {
@@ -56,6 +64,8 @@ impl Principal {
             scopes: Scope::ALL.into_iter().collect(),
             user_id: None,
             module_id: None,
+            login_id: None,
+            expires_at: None,
         }
     }
 }
@@ -102,7 +112,7 @@ fn hash_secret(secret: &str) -> String {
     hex::encode(Sha256::digest(secret.as_bytes()))
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
@@ -121,6 +131,15 @@ pub fn parse_token(token: &str) -> Option<(&str, &str)> {
 
 /// Creates a key without checking who asked. Use [`issue_by`] for API calls.
 pub fn issue(c: &Connection, req: NewKey, now: DateTime<Utc>) -> Result<IssuedKey> {
+    issue_with_login(c, req, None, now)
+}
+
+pub(crate) fn issue_with_login(
+    c: &Connection,
+    req: NewKey,
+    login_id: Option<LoginId>,
+    now: DateTime<Utc>,
+) -> Result<IssuedKey> {
     if req.name.trim().is_empty() {
         return Err(Error::invalid("key name is empty"));
     }
@@ -158,6 +177,7 @@ pub fn issue(c: &Connection, req: NewKey, now: DateTime<Utc>) -> Result<IssuedKe
         scopes,
         user_id: req.user_id,
         module_id: req.module_id,
+        login_id,
         created_at: now,
         last_used_at: None,
         expires_at: req.expires_at,
@@ -225,6 +245,8 @@ pub fn verify(c: &Connection, token: &str, now: DateTime<Utc>) -> Result<Princip
         scopes: rec.scopes.into_iter().collect(),
         user_id: rec.user_id,
         module_id: rec.module_id,
+        login_id: rec.login_id,
+        expires_at: rec.expires_at,
     })
 }
 

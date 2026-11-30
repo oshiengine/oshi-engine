@@ -172,6 +172,18 @@ pub async fn get_settings(
     to_json(s.modules.settings(&id, true)?)
 }
 
+/// `GET /v1/modules/{id}/schema`: the settings form of a module, from its
+/// manifest, and its UI part.
+pub async fn schema(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::ModulesRead)?;
+    let m = s.modules.get(&id)?.manifest;
+    to_json(json!({ "module": id, "schema": m.settings, "ui": m.ui }))
+}
+
 pub async fn put_settings(
     State(s): State<ApiState>,
     auth: Auth,

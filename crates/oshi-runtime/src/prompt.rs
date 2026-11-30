@@ -214,3 +214,24 @@ pub(crate) fn strip_echoed_tag(text: &str) -> String {
     }
     t.to_string()
 }
+
+/// English name of the language the other side writes in, from their last
+/// few messages. `None` when the text is too short to tell.
+pub(crate) fn chat_language(context: &[StoredMessage]) -> Option<&'static str> {
+    let text: Vec<&str> = context
+        .iter()
+        .rev()
+        .filter(|m| m.role == Role::User)
+        .take(6)
+        .map(|m| m.content.as_str())
+        .collect();
+    let text = text.join("\n");
+    if text.chars().filter(|c| c.is_alphabetic()).count() < 20 {
+        return None;
+    }
+    let info = whatlang::detect(&text)?;
+    (info.confidence() >= LANGUAGE_CONFIDENCE).then(|| info.lang().eng_name())
+}
+
+/// Below this whatlang often names the wrong language for chat text.
+const LANGUAGE_CONFIDENCE: f64 = 0.25;

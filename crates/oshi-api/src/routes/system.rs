@@ -4,7 +4,9 @@ use axum::http::header;
 use axum::response::IntoResponse;
 use oshi_core::Error;
 use oshi_core::config::EngineConfig;
+use oshi_core::config_schema::{FieldType, settings_schema};
 use oshi_core::scope::Scope;
+use oshi_runtime::scheduler::{Job, JobKind};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -138,4 +140,108 @@ pub async fn incidents(
     }
     let list = s.engine.incidents(q.limit.unwrap_or(50).min(200));
     Ok(Json(serde_json::to_value(list).map_err(Error::from)?))
+}
+
+/// `GET /v1/settings/schema`: a type hint for every settings path, with
+/// its default where it has one.
+pub async fn settings_schema_route(auth: Auth) -> ApiResult<Json<Value>> {
+    auth.require(Scope::SettingsRead)?;
+    let defaults = serde_json::to_value(EngineConfig::default()).map_err(Error::from)?;
+    let locales = oshi_i18n::global().locales();
+    let mut fields = serde_json::Map::new();
+    for (path, mut field) in settings_schema() {
+        if path == "locale.default" {
+            field.kind = FieldType::Enum;
+            field.options = Some(locales.clone());
+        }
+        let mut v = serde_json::to_value(&field).map_err(Error::from)?;
+        if !path.contains('*')
+            && !matches!(field.kind, FieldType::Section | FieldType::Map)
+            && let Some(d) = path
+                .split('.')
+                .try_fold(&defaults, |cur, k| cur.get(k))
+                .filter(|d| !d.is_null())
+        {
+            v["default"] = d.clone();
+        }
+        fields.insert(path, v);
+    }
+    Ok(Json(json!({ "fields": fields })))
+}
+
+fn job_kind(k: &JobKind) -> (&'static str, Option<&'static str>) {
+    match k {
+        JobKind::Reply => ("reply", None),
+        JobKind::Initiative { reason, .. } => ("initiative", Some(reason.as_str())),
+        JobKind::Goodbye { .. } => ("goodbye", None),
+    }
+}
+
+/// `GET /v1/queue`: the replies, spontaneous messages and goodbyes
+/// waiting, and the one running now.
+pub async fn queue(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
+    auth.require(Scope::StatusRead)?;
+    let now = s.engine.now();
+    let running = s.engine.running_job();
+    let mut pending = s.engine.pending_jobs();
+    pending.sort_by_key(|j| j.not_before);
+    let jobs: Vec<Job> = running.iter().chain(pending.iter()).cloned().collect();
+    let resolved = s
+        .engine
+        .db()
+        .call(move |c| {
+            let mut out = Vec::new();
+            for j in &jobs {
+                let chat = match j.chat_id {
+                    Some(id) => oshi_store::chats::get(c, &id)?,
+                    None => None,
+                };
+                let uid = match &j.kind {
+                    JobKind::Initiative { user_id, .. } => Some(*user_id),
+                    _ => chat.as_ref().and_then(|c| c.user_id),
+                };
+                let user = match uid {
+                    Some(id) => oshi_store::users::get(c, &id)?,
+                    None => None,
+                };
+                out.push((chat, uid, user.map(|u| u.display_name)));
+            }
+            Ok(out)
+        })
+        .await?;
+    let mut rows =
+        running
+            .iter()
+            .chain(pending.iter())
+            .zip(resolved)
+            .map(|(j, (chat, uid, name))| {
+                let (kind, reason) = job_kind(&j.kind);
+                let platform = j
+                    .platform
+                    .clone()
+                    .or_else(|| chat.as_ref().map(|c| c.platform.clone()));
+                let online = platform.as_ref().is_some_and(|p| s.engine.online_on(p));
+                json!({
+                    "kind": kind,
+                    "reason": reason,
+                    "chat_id": j.chat_id,
+                    "chat_title": chat.as_ref().and_then(|c| c.title.clone()),
+                    "platform": platform,
+                    "user_id": uid,
+                    "user_name": name,
+                    "priority": j.priority,
+                    "created_at": j.created_at,
+                    "not_before": j.not_before,
+                    "waiting_for_presence": j.on_presence && j.not_before > now && !online,
+                    "ready": j.not_before <= now || (j.on_presence && online),
+                })
+            });
+    let running_row = if running.is_some() { rows.next() } else { None };
+    let pending_rows: Vec<Value> = rows.collect();
+    Ok(Json(json!({
+        "now": now,
+        "busy": running_row.is_some(),
+        "running": running_row,
+        "pending": pending_rows,
+    })))
 }

@@ -58,3 +58,7 @@ Two layers, both required:
 2. Content. `oshi_memory::sanitize` strips thinking blocks, tool-call markup, chat-template tokens, lines like `[System ...]` or `System note:`, and redacts API keys and bot tokens. A memory item that mentions engine terms ("system prompt", "tool call", "stance ledger", ...) is rejected; in documents those lines are dropped.
 
 The memory prompts also tell the model never to record anything technical.
+
+## Photos and voice messages
+
+A photo or voice message reaches her as text. The vision model's description and the transcript are perception: they are stored in the user's message (`[photo: ...]`, `[voice message, 12 s] ...`), so they enter context and memory like anything the person said. Both pass through `sanitize::clean` first (markup and secrets removed, flattened to one line, cut at 600 and 4000 characters). The vision prompt (`describe_image.md`) asks for a short neutral description with any visible text copied out. Stickers and photos she sends are stored in her own message as `[sticker 😂]` and `[photo: <album description>]`. When she types such a marker herself, it is taken out of the text and turned into a real sticker or photo when the tool is available.

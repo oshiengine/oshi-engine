@@ -114,6 +114,26 @@ impl Api {
         self.send(reqwest::Method::PATCH, path, body).await
     }
 
+    /// Posts raw bytes, e.g. a file upload.
+    pub async fn post_bytes<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+        bytes: Vec<u8>,
+        content_type: &str,
+    ) -> anyhow::Result<T> {
+        let r = self
+            .http
+            .post(format!("{}{path}", self.base))
+            .bearer_auth(&self.token)
+            .query(query)
+            .header(reqwest::header::CONTENT_TYPE, content_type)
+            .body(bytes)
+            .send()
+            .await;
+        self.handle(r).await
+    }
+
     pub async fn delete<T: DeserializeOwned>(&self, path: &str) -> anyhow::Result<T> {
         let r = self
             .http

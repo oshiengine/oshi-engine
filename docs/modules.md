@@ -26,23 +26,36 @@ type = "string"
 secret = true
 required = true
 description = "Bot token from @BotFather."
+
+[settings.mode]                 # optional: allowed values and bounds
+type = "string"
+enum = ["fast", "slow"]
+default = "fast"
 ```
 
-Modules with a web UI part (chat, novel, settings) add a `[ui]` section. Planned, not read yet:
+Setting types are `string`, `integer`, `number`, `boolean`, `array` and `object`. `enum` lists the allowed values and `min` / `max` bound numbers; the settings form uses both, and values outside them are refused.
+
+### UI parts
+
+A module with a web UI part (chat, novel, settings) adds a `[ui]` section, and the engine serves its files (`api.md`, Web UI):
 
 ```toml
 [ui]
-route = "/novel"                # path on the main domain
-entry = "ui/index.html"         # built files inside the module
-standalone = true               # can be served on its own domain (OSHI_NOVEL_URL)
+route = "/novel"                # "/", "/novel", "/settings" or "/<module id>"
+entry = "ui/index.html"         # the part's index.html, relative, inside a subdirectory
+standalone = true               # may be served at the root of its own domain (OSHI_NOVEL_URL)
 ```
+
+The directory holding `entry` is the part's root: `ui/assets/app.js` is served at `/novel/assets/app.js`. Nothing else in the module directory is reachable. The route says which part it is: `/` is chat (`server.chat_url`), `/novel` is novel (`novel_url`), `/settings` is settings (`settings_url`); other UI modules use their own id and have no own domain. `v1`, `health`, `ui` and `assets` cannot be used as ids for a route. Install and enable refuse a module whose `entry` file is missing, so build the UI first. One route has one module: a second module for a taken route installs disabled and cannot be enabled until the first one is disabled.
+
+`[entry]` is optional. A module without it has no process: it counts as healthy right after install or enable, the supervisor never starts anything, and its status is `active` while enabled. The settings UI is such a module (`modules/settings`). A module may have both, e.g. novel mode with a backend process and a UI part.
 
 Settings are edited with `oshi module config <id> <key> <value>` or the UI form generated from this schema, and stored in `modules/<id>/settings.json` (0600). The module reads them from `GET /v1/modules/self/settings` and gets `module_settings_changed` when they change.
 
 ## Lifecycle
 
 1. The supervisor mints a fresh module-level API key (older keys of that module are revoked) and starts the command in its own process group, with a cleared environment: PATH, HOME, locale, TZ, RUST_LOG, proxy and certificate variables, the manifest `env`, then `OSHI_API_URL`, `OSHI_API_KEY`, `OSHI_MODULE_ID` and `OSHI_MODULE_DATA`. Output is appended to `logs/module-<id>.log`.
-2. The module opens `GET /v1/events` and calls `POST /v1/modules/hello` with its platforms, tools and features. A module counts as healthy after hello. When a process starts or stops, the engine forgets its earlier hello, so an old connection never makes a new version look healthy.
+2. The module opens `GET /v1/events` and calls `POST /v1/modules/hello` with its platforms, tools, features and what it can send (see below). A module counts as healthy after hello. When a process starts or stops, the engine forgets its earlier hello, so an old connection never makes a new version look healthy.
 3. If it exits, it is restarted with backoff that doubles up to five minutes and resets after ten minutes of uptime. After five crashes in ten minutes it is marked failed.
 4. Stopping sends TERM to the process group, waits five seconds, then kills it.
 
@@ -87,7 +100,7 @@ A core update can leave a module without a compatible release. The module is the
 
 The Docker image bundles first-party modules in a local store, and `OSHI_INSTALL_MODULES` picks which ones are installed on first start (`deployment.md`).
 
-An install or update downloads the tarball, verifies the checksum, extracts it next to the current version (absolute paths, `..`, escaping links and device files are rejected; setuid bits are stripped), validates the manifest (id, version, engine requirement), then starts the new version and waits for hello. If it does not become healthy within `modules.health_timeout_secs`, the new version is stopped and removed, the previous one is started again and `last_error` records why. The previous version is kept so `oshi module rollback <id>` works.
+An install or update downloads the tarball, verifies the checksum, extracts it next to the current version (absolute paths, `..`, escaping links and device files are rejected; setuid bits are stripped), validates the manifest (id, version, engine requirement, `[ui]` entry), then starts the new version and waits for hello. A module without `[entry]` skips the start and the wait. If it does not become healthy within `modules.health_timeout_secs`, the new version is stopped and removed, the previous one is started again and `last_error` records why. The previous version is kept so `oshi module rollback <id>` works.
 
 ## Writing one
 
@@ -97,15 +110,27 @@ Use `oshi-module-sdk`:
 let client = ModuleClient::from_env()?;
 let settings: MySettings = client.settings().await?;
 let hello = ModuleHello { module_id: client.module_id().into(), version: "0.1.0".into(),
-    platforms: vec!["myplatform".into()], tools: vec![], features: vec![] };
+    platforms: vec!["myplatform".into()], tools: vec![], features: vec![],
+    capabilities: vec!["photos".into()], stickers: vec![],
+    link_url: Some("https://example.com/link?code={code}".into()) };
 client.run(hello, |env| async move { /* handle env.event */ }).await;
 ```
 
+Hello fields besides platforms, tools and features:
+
+- `capabilities`: what the platform can deliver besides text. `photos` lets her send album photos, `stickers` lets her send stickers. The `send_photo` and `send_sticker` tools are offered only in chats on a platform whose module declares them.
+- `stickers`: the emoji she can pick from when `stickers` is set. The tool lists the first 50.
+- `link_url`: a link that opens the platform chat with a link code, with `{code}` where the code goes. The Telegram module sends `https://t.me/<bot>?start={code}` and turns `/start <code>` into `/link <code>`. `POST /v1/users/{id}/link-codes` fills it in for each connected module.
+
 - Forward platform messages with `client.send(&InboundMessage { .. })`. Set `external_id` so retries are deduplicated, and `addressed = false` for group messages that do not mention her.
-- Deliver `message_outbound` events in order per chat. Show the typing indicator for `typing_ms` first.
+- Photos, voice messages and audio: upload the bytes with `client.upload_media(bytes, mime, name)` first and put the returned id in `Attachment::media_id`. The engine checks the type itself, describes photos and transcribes audio. For voice messages, put the length in `description` (`"12 s"`). Only the module that uploaded a file can attach it, once.
+- Deliver `message_outbound` events in order per chat. Show the typing indicator for `typing_ms` first. An outbound message can carry attachments, always on the last bubble of a reply, and its `text` can be empty when she only sends a sticker or a photo: `{"kind": "image", "media_id": ...}` is an album photo (download it with `client.download_media(id)`), `{"kind": "sticker", "name": "😂"}` is a sticker picked by emoji.
+- Send the text of `/link <code>` as an ordinary message. The receipt's `notice` says whether it worked; show it to the person.
 - Show `presence` as an online status if the platform supports it.
 - Tools: declare them in hello; answer `tool_invoke` events with `client.tool_result(..)` within 30 seconds.
 - Features: declare per-user switches in hello (e.g. `("calendar", false)`); the engine filters tools by them.
 - Use the real service API. Do not ship mock backends.
 
 Modules are separate processes and can be written in any language that speaks HTTP and WebSocket; the SDK is a convenience.
+
+A UI-only module is a manifest and built files. `modules/settings` has `[ui]` and no `[entry]`; `npm run build` in `frontend/` writes the files to `modules/settings/ui/`, and the release packs both as `settings-<version>-any.tar.gz`. For development, `oshi module install ./modules/settings --link` serves the build in place, so a new `npm run build` shows up on the next reload.

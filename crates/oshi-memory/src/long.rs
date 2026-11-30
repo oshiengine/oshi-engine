@@ -66,6 +66,9 @@ pub struct LongMemory {
 
 /// Similarity above which a new memory counts as a duplicate.
 const DUPLICATE_SIM: f32 = 0.95;
+/// How far above the median candidate a memory must be to be recalled
+/// under `min_score`.
+const STANDOUT_MARGIN: f32 = 0.12;
 
 async fn load_space(db: &Db, space: Option<String>) -> Result<Vec<Entry>> {
     let Some(space) = space else {
@@ -158,18 +161,20 @@ impl LongMemory {
         }
     }
 
+    /// The `k` closest memories, plus the median similarity of every
+    /// candidate when there are at least three of them.
     fn nearest(
         &self,
         vec: &[f32],
         space: &str,
         user: Option<UserId>,
         k: usize,
-    ) -> Vec<(MemoryId, f32)> {
+    ) -> (Vec<(MemoryId, f32)>, Option<f32>) {
         let Ok(index) = self.index.read() else {
-            return Vec::new();
+            return (Vec::new(), None);
         };
         if index.space.as_deref() != Some(space) {
-            return Vec::new();
+            return (Vec::new(), None);
         }
         let mut scored: Vec<(MemoryId, f32)> = index
             .entries
@@ -178,8 +183,9 @@ impl LongMemory {
             .map(|e| (e.id, cosine(vec, &e.vec)))
             .collect();
         scored.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let median = (scored.len() >= 3).then(|| scored[scored.len() / 2].1);
         scored.truncate(k);
-        scored
+        (scored, median)
     }
 
     fn push(&self, space: &str, entry: Entry) {
@@ -207,7 +213,11 @@ impl LongMemory {
         };
         let embedded = self.embed(&content).await;
         if let Some((v, space)) = &embedded
-            && let Some((dup, sim)) = self.nearest(v, space, draft.user_id, 1).into_iter().next()
+            && let Some((dup, sim)) = self
+                .nearest(v, space, draft.user_id, 1)
+                .0
+                .into_iter()
+                .next()
             && sim >= DUPLICATE_SIM
         {
             tracing::debug!(%dup, sim, "duplicate memory skipped");
@@ -278,7 +288,7 @@ impl LongMemory {
         let k = k.max(1);
         let mut out: Vec<Recalled> = Vec::new();
         if let Some((qv, space)) = self.embed(query).await {
-            let hits = self.nearest(&qv, &space, user, k * 3);
+            let (hits, median) = self.nearest(&qv, &space, user, k * 3);
             let ids: Vec<MemoryId> = hits.iter().map(|h| h.0).collect();
             let rows = self
                 .db
@@ -298,7 +308,10 @@ impl LongMemory {
                     .find(|h| h.0 == m.id)
                     .map(|h| h.1)
                     .unwrap_or(0.0);
-                if sim < min_score {
+                // Embedders differ in range: a memory far closer than the
+                // typical one counts even under the absolute threshold.
+                let stands_out = median.is_some_and(|m| sim - m >= STANDOUT_MARGIN);
+                if sim < min_score && !stands_out {
                     continue;
                 }
                 let score = sim * (0.85 + 0.15 * m.importance);

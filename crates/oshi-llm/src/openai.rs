@@ -17,7 +17,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Map, Value, json};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use crate::provider::{ChatProvider, ChatStream, EmbeddingProvider};
+use crate::provider::{ChatProvider, ChatStream, EmbeddingProvider, TranscriptionProvider};
 use crate::types::{
     ChatMessage, ChatRequest, ChatResponse, ChatRole, FinishReason, RawToolCall, StreamEvent, Usage,
 };
@@ -135,6 +135,24 @@ impl OpenAiCompatible {
         body: Option<&Value>,
         stream: bool,
     ) -> Result<reqwest::Response> {
+        self.send_with(method, path, stream, |rb| {
+            Ok(match body {
+                Some(body) => rb.json(body),
+                None => rb,
+            })
+        })
+        .await
+    }
+
+    /// Like [`Self::send`]; `body` adds the payload to each attempt, so
+    /// bodies that cannot be cloned (multipart forms) are rebuilt.
+    async fn send_with(
+        &self,
+        method: Method,
+        path: &str,
+        stream: bool,
+        body: impl Fn(reqwest::RequestBuilder) -> Result<reqwest::RequestBuilder>,
+    ) -> Result<reqwest::Response> {
         let url = format!("{}/{}", self.base_url, path);
         let mut attempt = 0u32;
         loop {
@@ -145,9 +163,7 @@ impl OpenAiCompatible {
             if let Some(key) = &self.api_key {
                 rb = rb.bearer_auth(key);
             }
-            if let Some(body) = body {
-                rb = rb.json(body);
-            }
+            rb = body(rb)?;
             if stream {
                 rb = rb.header(ACCEPT, "text/event-stream");
             } else {
@@ -454,6 +470,14 @@ fn message_json(m: &ChatMessage) -> Value {
             if let Some(id) = &m.tool_call_id {
                 o.insert("tool_call_id".into(), Value::String(id.clone()));
             }
+        }
+        _ if !m.images.is_empty() => {
+            // Vision models take the text and the images as content parts.
+            let mut parts = vec![json!({ "type": "text", "text": m.content })];
+            for url in &m.images {
+                parts.push(json!({ "type": "image_url", "image_url": { "url": url } }));
+            }
+            o.insert("content".into(), Value::Array(parts));
         }
         _ => {
             o.insert("content".into(), Value::String(m.content.clone()));
@@ -834,16 +858,19 @@ impl ChatProvider for OpenAiCompatible {
 
     async fn complete(&self, req: ChatRequest) -> Result<ChatResponse> {
         let body = self.chat_body(&req, false);
+        tracing::trace!(provider = %self.name, %body, "chat request");
         let _permit = self.permit().await?;
         let resp = self
             .send(Method::POST, "chat/completions", Some(&body), false)
             .await?;
         let v = self.read_json(resp).await?;
+        tracing::trace!(provider = %self.name, response = %v, "chat response");
         parse_completion(&self.name, &v)
     }
 
     async fn stream(&self, req: ChatRequest) -> Result<ChatStream> {
         let mut body = self.chat_body(&req, true);
+        tracing::trace!(provider = %self.name, %body, "chat request");
         let permit = self.permit().await?;
         let resp = match self
             .send(Method::POST, "chat/completions", Some(&body), true)
@@ -967,5 +994,52 @@ impl EmbeddingProvider for OpenAiCompatible {
                 })
             })
             .collect()
+    }
+}
+
+#[async_trait]
+impl TranscriptionProvider for OpenAiCompatible {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    async fn transcribe(
+        &self,
+        model: &str,
+        audio: Vec<u8>,
+        mime: &str,
+        file_name: &str,
+        language: Option<&str>,
+    ) -> Result<String> {
+        if audio.is_empty() {
+            return Err(Error::invalid("empty audio file"));
+        }
+        let form = || -> Result<reqwest::multipart::Form> {
+            let part = reqwest::multipart::Part::bytes(audio.clone())
+                .file_name(file_name.to_string())
+                .mime_str(mime)
+                .map_err(|e| Error::invalid(format!("audio type `{mime}`: {e}")))?;
+            let mut form = reqwest::multipart::Form::new()
+                .part("file", part)
+                .text("model", model.to_string());
+            if let Some(lang) = language.map(str::trim).filter(|l| !l.is_empty()) {
+                form = form.text("language", lang.to_string());
+            }
+            Ok(form)
+        };
+        let _permit = self.permit().await?;
+        let resp = self
+            .send_with(Method::POST, "audio/transcriptions", false, |rb| {
+                Ok(rb.multipart(form()?))
+            })
+            .await?;
+        let v = self.read_json(resp).await?;
+        if let Some(e) = body_error(&self.name, &v) {
+            return Err(e);
+        }
+        v.get("text")
+            .and_then(Value::as_str)
+            .map(|t| t.trim().to_string())
+            .ok_or_else(|| Error::backend(format!("{}: transcription has no text", self.name)))
     }
 }

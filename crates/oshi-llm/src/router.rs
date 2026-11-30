@@ -7,10 +7,10 @@ use oshi_core::config::{LlmConfig, ModelRoute, ProviderConfig, ProviderKind};
 use oshi_core::env::EnvVars;
 use oshi_core::{Error, Result};
 
-use crate::handle::{EmbeddingHandle, ModelHandle};
+use crate::handle::{EmbeddingHandle, ModelHandle, TranscriptionHandle};
 use crate::openai::OpenAiCompatible;
 use crate::profile::ProfileSet;
-use crate::provider::ChatProvider;
+use crate::provider::{ChatProvider, TranscriptionProvider};
 
 /// A built provider client and what it was built from.
 #[derive(Clone)]
@@ -29,6 +29,10 @@ pub struct LlmRouter {
     pub background: ModelHandle,
     /// Long-memory embeddings, when configured.
     pub embedding: Option<EmbeddingHandle>,
+    /// Describes photos, when configured.
+    pub vision: Option<ModelHandle>,
+    /// Transcribes voice messages, when configured.
+    pub transcription: Option<TranscriptionHandle>,
     clients: BTreeMap<String, Client>,
 }
 
@@ -38,6 +42,8 @@ impl std::fmt::Debug for LlmRouter {
             .field("chat", &self.chat)
             .field("background", &self.background)
             .field("embedding", &self.embedding)
+            .field("vision", &self.vision)
+            .field("transcription", &self.transcription)
             .finish()
     }
 }
@@ -169,10 +175,31 @@ impl LlmRouter {
             }
             None => None,
         };
+        let vision = match &cfg.vision {
+            Some(route) => Some(handle_for(&mut providers, route, profiles, "llm.vision")?),
+            None => None,
+        };
+        let transcription = match &cfg.transcription {
+            Some(route) => {
+                if route.model.trim().is_empty() {
+                    return Err(Error::config("llm.transcription.model is empty"));
+                }
+                let provider = providers.get(&route.provider, "llm.transcription")?;
+                Some(TranscriptionHandle {
+                    provider: provider as Arc<dyn TranscriptionProvider>,
+                    provider_name: route.provider.clone(),
+                    model: route.model.trim().to_string(),
+                    language: route.language.clone().filter(|l| !l.trim().is_empty()),
+                })
+            }
+            None => None,
+        };
         Ok(Self {
             chat,
             background,
             embedding,
+            vision,
+            transcription,
             clients: providers.built,
         })
     }
@@ -181,7 +208,10 @@ impl LlmRouter {
     /// providers are probed with a one-word embedding instead.
     pub async fn check(&self) -> Vec<(String, Result<()>)> {
         let mut out: Vec<(String, Result<()>)> = Vec::new();
-        for h in [&self.chat, &self.background] {
+        for h in [&self.chat, &self.background]
+            .into_iter()
+            .chain(self.vision.as_ref())
+        {
             if out.iter().any(|(n, _)| *n == h.provider_name) {
                 continue;
             }

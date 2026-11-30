@@ -198,6 +198,10 @@ pub async fn daemon(paths: &DataPaths) -> anyhow::Result<u8> {
         oshi_i18n::ta("cli-serve-listening", &[("addr", &bind.to_string())])
     );
     modules.start_enabled().await;
+    // On a fresh instance the owner opens the settings UI with this code.
+    if let Err(e) = oshi_api::prepare_setup(&state).await {
+        tracing::warn!(error = %e, "could not create the setup code");
+    }
 
     // Live `modules` and `updates` settings, and the update checks.
     tokio::spawn(follow_config(

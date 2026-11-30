@@ -216,6 +216,20 @@ pub async fn link_identity(
     to_json(ident)
 }
 
+/// A one-time code that links a platform account to this user. User keys
+/// may ask for their own user.
+pub async fn create_link_code(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(id): Path<UserId>,
+) -> ApiResult<Json<Value>> {
+    let own = auth.0.level == AccessLevel::User && auth.0.user_id == Some(id);
+    if !own {
+        auth.require(Scope::UsersWrite)?;
+    }
+    to_json(s.engine.create_link_code(id).await?)
+}
+
 pub async fn unlink_identity(
     State(s): State<ApiState>,
     auth: Auth,
