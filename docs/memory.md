@@ -18,7 +18,7 @@ Rows in the `memories` table with an embedding (`oshi_memory::LongMemory`). Each
 - `emotion`: her full `EmotionState` at that moment, taken from `emotion_log`
 - `importance`, `tags`, platform, chat, recall counters
 
-Recall is brute-force cosine over an in-process index rebuilt from SQLite at start. Scores blend similarity with importance. Without an embedding model, recall falls back to word overlap. Memories stored while the embedder was down are embedded later (`Backfill` job). A new memory with similarity ≥ 0.95 to an existing one is dropped as a duplicate.
+Recall is brute-force cosine over an in-process index rebuilt from SQLite at start. Scores blend similarity with importance. Embedders differ in range (`text-embedding-3-small` puts a right answer near 0.3 to 0.4, nomic near 0.6), so a memory also counts when it is at least 0.12 above the median similarity of all candidates, even under `recall_min_score`. Without an embedding model, recall falls back to word overlap. Memories stored while the embedder was down are embedded later (`Backfill` job). A new memory with similarity ≥ 0.95 to an existing one is dropped as a duplicate.
 
 `embedding_model` holds the vector space of each row: the model name, plus `@<dimensions>` when vectors are cut. The index only holds rows of the current space. When `llm.embedding` changes in the settings, the engine swaps the embedder, rebuilds the index from the rows already in the new space and queues `Backfill`, which re-embeds the other rows 64 at a time until none are left. Until then those rows are missing from vector recall.
 
@@ -44,7 +44,7 @@ The watcher limits compactions per chat (`min_compaction_interval_secs`, `max_co
 
 `background::consolidate_range` takes the memorable messages since the last consolidation and:
 
-1. extracts memories (`memory_extract.md`), checks the batch for floods of near-duplicates, stores each item with the emotion she had at that time;
+1. extracts memories (`memory_extract.md`), checks the batch for floods of near-duplicates, keeps the 6 most important, stores each item with the emotion she had at that time. The prompt gets the user profile and the 15 newest memories as "already known", and a calendar of the week so "saturday" becomes a date. A plan for later is stored at the time she heard it, with its date in the sentence. A memory that names the user stays theirs even when the model marks it as not about them;
 2. updates the user profile;
 3. rewrites the short memory with a summary and the new items.
 
@@ -55,7 +55,7 @@ It runs every 20 messages, after a compaction, and when a session ends. If a use
 Two layers, both required:
 
 1. Structural. Engine text (watcher notes, goodbye cues, tool output, system prompts) is never stored as a chat message, or is stored with `Origin::Engine` / `Role::System`. Transcripts for memory prompts are built only from `StoredMessage::is_memorable()` messages.
-2. Content. `oshi_memory::sanitize` strips thinking blocks, tool-call markup, chat-template tokens, lines like `[System ...]` or `System note:`, and redacts API keys and bot tokens. A memory item that mentions engine terms ("system prompt", "tool call", "stance ledger", ...) is rejected; in documents those lines are dropped.
+2. Content. `oshi_memory::sanitize` strips thinking blocks, tool-call markup, chat-template tokens, lines like `[System ...]` or `System note:`, and redacts API keys and bot tokens. A memory item that mentions engine terms ("system prompt", "tool call", "stance ledger", ...) is rejected; in documents those lines are dropped, along with bold markers, heading marks and exact repeats of an earlier line.
 
 The memory prompts also tell the model never to record anything technical.
 

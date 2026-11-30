@@ -7,6 +7,7 @@ Choices made while working through the roadmap without the owner at hand. Each e
 - Releases: one tag per milestone, `v0.1.0` to `v0.8.0`, plain tags (not prereleases), so the stable channel sees them. The workspace version is bumped in the same commit series before the tag.
 - Live tests and prompt tuning use OpenRouter (the key the owner provided). No local GPU is available on the build machine, so Ollama is not used for the 7B+ runs.
 - `DECISIONS.md` lives at the repository root so it is reviewed with the code. It is not public documentation; the wiki is.
+- Milestones were worked on in parallel, so a release tag holds everything committed up to that point, including early parts of the next milestone. Each release is tagged only once its own milestone is complete.
 
 ## Release pipeline and store
 
@@ -26,6 +27,16 @@ Choices made while working through the roadmap without the owner at hand. Each e
 - The bare-metal daemon checks the env file every 3 seconds and restarts when it changes.
 - Changing the embedding model never mixes vector spaces: each memory row records the model it was embedded with, the index holds only the current one, and a backfill re-embeds the rest 64 at a time. Until it finishes those rows are missing from vector recall.
 - Variables from the bare-metal `.env` are not passed to module processes. Modules keep the cleared environment and read their settings from the engine.
+
+## Prompt tuning on 7B+ models (0.1)
+
+- Tuned on Llama 3.1 8B, Mistral Nemo, Gemma 3 12B, Qwen3 14B, Mistral Small 3.2 24B and Llama 3.3 70B over OpenRouter, with `openai/text-embedding-3-small` for embeddings.
+- The reply prompt ends with a line naming the language of the chat, detected with `whatlang`. Prompt wording alone did not keep 8B models out of the persona's home language. A detection only counts when it is confident or matches the user's language setting.
+- Recall counts a memory either above `recall_min_score` or 0.12 above the median candidate, because the right absolute threshold depends on the embedding model. No default was lowered.
+- Mistral Nemo gets its own profile with text tools, because its native tool calls break on OpenRouter. Mistral Small keeps native tools.
+- Qwen3 on OpenRouter gets `reasoning: {enabled: false}`; its thinking used up the reply budget.
+- Background notes run at temperature 0.5 at most, JSON calls get at least 1024 output tokens, and one consolidation stores at most 6 memories.
+- The multi-day test steps the life simulation through a small public hook (`Engine::tick_life_once`) instead of real sleeps, so runs repeat exactly.
 
 ## Telegram media, stickers and linking (0.2)
 
@@ -53,6 +64,8 @@ Choices made while working through the roadmap without the owner at hand. Each e
 - The API requires passwords of 8 characters or more. Owner keys from the CLI may bypass this with a warning, so the test login `admin`/`admin` (`oshi init --test-login`) works.
 - A new password signs out the login's other sessions. Disabling a login, changing its level or its user signs out all of them. The last enabled owner login cannot be disabled, lowered or deleted.
 - Deleting the last login reopens setup with a new code.
+- `docs/frontend.md` said "no animations or transitions", while the owner's design rules ask for animations that show what happened after an action. The rule is now: no decorative animation, short transitions (150 to 250 ms) that show what changed, switched off by `prefers-reduced-motion`.
+- Deleting something in the UI shows an undo in place for a few seconds before the request is sent.
 
 ## Core updates and module compatibility (0.1)
 

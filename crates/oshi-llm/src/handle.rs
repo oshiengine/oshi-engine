@@ -22,8 +22,9 @@ const EMBED_BATCH: usize = 32;
 /// Background JSON calls never run hotter than this.
 const JSON_MAX_TEMPERATURE: f32 = 0.5;
 const JSON_RETRY_TEMPERATURE: f32 = 0.2;
-/// Background notes; much colder and small models start looping.
-const PLAIN_MAX_TEMPERATURE: f32 = 0.7;
+/// Background notes. Warmer and 8B models invent facts; repeated lines
+/// from colder runs are dropped by the memory sanitizer.
+const PLAIN_MAX_TEMPERATURE: f32 = 0.5;
 /// Output floor for background JSON, so a small chat reply budget on a
 /// shared route does not cut the JSON short.
 const JSON_MIN_OUTPUT_TOKENS: u32 = 1024;
@@ -141,7 +142,8 @@ impl ModelHandle {
                 }
             };
             let existing = std::mem::take(&mut messages[idx].content);
-            messages[idx].content = join_nonempty(&[prefix, existing.trim(), tools_text.trim()]);
+            // Tools before the engine text, so its closing lines stay last.
+            messages[idx].content = join_nonempty(&[prefix, tools_text.trim(), existing.trim()]);
         }
 
         if !p.system_role {

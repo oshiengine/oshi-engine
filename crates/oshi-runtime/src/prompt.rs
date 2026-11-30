@@ -203,35 +203,99 @@ pub(crate) fn build(input: PromptInput<'_>, core: String) -> Vec<ChatMessage> {
     messages
 }
 
-/// Removes a leading `[platform · time]` tag the model may imitate.
+/// Removes the `[platform · time]` or bare `[platform]` tag a model may
+/// imitate at the start of a line.
 pub(crate) fn strip_echoed_tag(text: &str) -> String {
-    let t = text.trim_start();
-    if let Some(rest) = t.strip_prefix('[')
-        && let Some(end) = rest.find(']')
-        && rest[..end].contains('·')
-    {
-        return rest[end + 1..].trim_start().to_string();
-    }
-    t.to_string()
+    let strip = |line: &str| -> String {
+        let t = line.trim_start();
+        if let Some(rest) = t.strip_prefix('[')
+            && let Some(end) = rest.find(']')
+        {
+            let tag = &rest[..end];
+            let platform_like = !tag.is_empty()
+                && tag.len() <= 24
+                && tag
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
+            if tag.contains('·') || platform_like {
+                return rest[end + 1..].trim_start().to_string();
+            }
+        }
+        line.to_string()
+    };
+    text.trim_start()
+        .lines()
+        .map(strip)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// English name of the language the other side writes in, from their last
-/// few messages. `None` when the text is too short to tell.
-pub(crate) fn chat_language(context: &[StoredMessage]) -> Option<&'static str> {
-    let text: Vec<&str> = context
+/// few messages. A guess that whatlang is unsure about only counts when it
+/// matches `locale`, the person's language setting. `None` when unsure.
+pub(crate) fn chat_language(
+    context: &[StoredMessage],
+    locale: Option<&str>,
+) -> Option<&'static str> {
+    let hint = locale.and_then(locale_language);
+    let theirs: Vec<&str> = context
         .iter()
         .rev()
-        .filter(|m| m.role == Role::User)
-        .take(6)
+        .filter(|m| m.role == Role::User && m.is_memorable())
         .map(|m| m.content.as_str())
         .collect();
-    let text = text.join("\n");
-    if text.chars().filter(|c| c.is_alphabetic()).count() < 20 {
-        return None;
+    // Short chat lines often fail; a wider window usually settles it.
+    let detector = whatlang::Detector::with_denylist(RARE_LANGUAGES.to_vec());
+    for n in [6, 20] {
+        let text = theirs[..n.min(theirs.len())].join("\n");
+        if text.chars().filter(|c| c.is_alphabetic()).count() < 20 {
+            continue;
+        }
+        if let Some(info) = detector.detect(&text) {
+            let name = info.lang().eng_name();
+            if info.is_reliable() || (hint == Some(name) && info.confidence() >= HINTED_CONFIDENCE)
+            {
+                return Some(name);
+            }
+        }
     }
-    let info = whatlang::detect(&text)?;
-    (info.confidence() >= LANGUAGE_CONFIDENCE).then(|| info.lang().eng_name())
+    None
 }
 
-/// Below this whatlang often names the wrong language for chat text.
-const LANGUAGE_CONFIDENCE: f64 = 0.25;
+/// Enough for a guess that agrees with the person's language setting.
+const HINTED_CONFIDENCE: f64 = 0.2;
+/// Nobody chats in these, but informal English gets mistaken for them.
+const RARE_LANGUAGES: &[whatlang::Lang] = &[whatlang::Lang::Lat, whatlang::Lang::Epo];
+
+/// whatlang's English name for the language of a BCP 47 tag like `pt-BR`.
+fn locale_language(tag: &str) -> Option<&'static str> {
+    let primary = tag.split(['-', '_']).next()?.to_ascii_lowercase();
+    let code = match primary.as_str() {
+        "en" => "eng",
+        "it" => "ita",
+        "es" => "spa",
+        "fr" => "fra",
+        "de" => "deu",
+        "pt" => "por",
+        "nl" => "nld",
+        "pl" => "pol",
+        "ru" => "rus",
+        "uk" => "ukr",
+        "cs" => "ces",
+        "sv" => "swe",
+        "da" => "dan",
+        "nb" | "no" => "nob",
+        "fi" => "fin",
+        "hu" => "hun",
+        "ro" => "ron",
+        "el" => "ell",
+        "tr" => "tur",
+        "ar" => "ara",
+        "he" => "heb",
+        "ja" => "jpn",
+        "zh" => "cmn",
+        "ko" => "kor",
+        _ => return None,
+    };
+    whatlang::Lang::from_code(code).map(|l| l.eng_name())
+}

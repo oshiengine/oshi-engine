@@ -14,11 +14,13 @@ There are three kinds of prompt text.
 | `busy.md` | she answers during a planned offline period |
 | `goodbye.md` | she has to go offline |
 | `initiative.md` | she writes first |
+| `reply.md` | last line of a reply prompt: answer the newest message, in the chat's language |
+| `language.md` | last line of goodbye and initiative prompts when the chat's language is known |
 | `flush.md` | the watcher discarded the working context |
 | `compaction.md` | summary of the older part of a session (JSON) |
-| `memory_extract.md` | memories from a transcript (JSON) |
-| `short_memory.md` | rewrite of the short memory |
-| `user_profile.md` | update of a user profile |
+| `memory_extract.md` | memories from a transcript (JSON); `{{calendar}}` lists the dates of the week around it |
+| `short_memory.md` | rewrite of the short memory; `{{today}}` is the local date |
+| `user_profile.md` | update of a user profile; also gets `{{calendar}}` |
 | `describe_image.md` | description of a photo sent to her, for `llm.vision` |
 
 The appraisal and stance extraction instructions live in `oshi-emotion` and `oshi-stance`. A `stance_extract.md` file in `prompts/engine/` overrides the stance one.
@@ -39,8 +41,10 @@ One system message, in this order (`oshi-runtime/src/prompt.rs`); empty sections
 10. Elsewhere: the last messages with the same person on other apps in the last two hours
 11. Your positions: related stances, plus the pushback reminder
 12. Tool use: correction reminders from the watcher
-13. Now: activation, returning, busy, goodbye, initiative or flush cue
+13. Now: activation, returning, busy, goodbye, initiative or flush cue, then `reply.md` or `language.md`
+
+The closing line names the language. `prompt::chat_language` guesses it with whatlang from the person's last messages (6, then 20, then the chat log). Unsure guesses only count when they match the user's `locale`; otherwise the line says "the language of the newest message". Small models follow the end of the prompt much better than the top, and without it 8B models drift into the persona's home language.
 
 Then the conversation. User messages are tagged `[telegram · Sun 20:14]`; in groups the sender name follows the tag. Consecutive messages from the same side are merged into one turn. A leading tag that the model imitates is stripped from the reply.
 
-Models whose template has no system role get the system text folded into the first user message. Models without native tools get the tool list as text and their calls are parsed from `<tool_call>` markup.
+Models whose template has no system role get the system text folded into the first user message. Models without native tools get the tool list as text, before the engine text so the closing line stays last. Each tool gets a filled-in example call. Their calls are parsed from `<tool_call>` markup or from a tag named after the tool (`<recall_memory {...}>`), and each tool result ends with a line telling the model to answer the chat now.

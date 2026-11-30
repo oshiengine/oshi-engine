@@ -196,6 +196,7 @@ pub async fn rewrite_short_memory(
     current: &str,
     events: &str,
     max_chars: usize,
+    today: &str,
 ) -> Result<String> {
     let max = max_chars.to_string();
     let current = if current.trim().is_empty() {
@@ -210,6 +211,7 @@ pub async fn rewrite_short_memory(
             ("max_chars", &max),
             ("current", current),
             ("events", events),
+            ("today", today),
         ],
     );
     complete_text(llm, system, "Write the updated note now.".into(), max_chars).await

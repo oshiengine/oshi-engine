@@ -40,7 +40,7 @@ Every milestone follows these rules:
 - [x] `.env.example` with every setting, most lines commented out
 - [ ] Release pipeline: tagged builds for Linux x86_64 and aarch64, checksums, store index repository
 - [x] End-to-end run against a real local model (Ollama, qwen2.5 3B) in the harness
-- [ ] Prompt and default tuning on 7B+ models; a long multi-day run with a manual clock
+- [x] Prompt and default tuning on 7B+ models; a long multi-day run with a manual clock
 
 ## 0.2 Telegram
 

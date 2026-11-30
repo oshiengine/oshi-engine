@@ -21,7 +21,7 @@ Every model call goes through `oshi-llm`. Nothing else in the engine speaks HTTP
 
 ## Model profiles
 
-`assets/prompts/models/*.toml`: default, qwen, llama, mistral, gemma, deepseek, gpt, claude, gemini. The profile comes from `llm.chat.profile`, or the longest `matches` substring of the model name. Files in `<data>/prompts/models/` are merged into the built-in profile with the same id, so they only need the keys they change.
+`assets/prompts/models/*.toml`: default, qwen, llama, mistral, mistral-nemo, gemma, deepseek, gpt, claude, gemini. The profile comes from `llm.chat.profile`, or the longest `matches` substring of the model name. Files in `<data>/prompts/models/` are merged into the built-in profile with the same id, so they only need the keys they change.
 
 | Key | Effect |
 |---|---|
@@ -36,8 +36,9 @@ Every model call goes through `oshi-llm`. Nothing else in the engine speaks HTTP
 
 ## ModelHandle
 
-- `stream` and `complete` apply the profile, then post-process: thinking removed, tool-call markup pulled out of text when the server returned none.
-- `complete_json` is for background work: it skips the chat-style profile prompt, caps temperature at 0.5, parses leniently with `extract_json`, and retries once with a "valid JSON only" nudge (and without json_mode if the server rejects it).
+- `stream` and `complete` apply the profile, then post-process: thinking removed, tool-call markup pulled out of text when the server returned none, and a tool tag cut off at the end (`[TOOL_C`) dropped.
+- `complete_json` is for background work: it skips the chat-style profile prompt, caps temperature at 0.5, allows at least 1024 output tokens, parses leniently with `extract_json`, and retries once with a "valid JSON only" nudge (and without json_mode if the server rejects it).
+- `complete_plain` writes the short memory and user profiles: no profile prompt, no tools, temperature capped at 0.5. The memory code raises the output budget to fit the note (`with_min_output_tokens`), so a small chat `max_output_tokens` does not cut notes short.
 - `describe_image` sends one image with the `describe_image.md` prompt, skips the profile prompt and caps the temperature at 0.3. Images over 12 MB are not sent.
 - `TranscriptionHandle::transcribe` names the upload after its type (`voice.ogg`, `audio.m4a`), since speech servers pick the decoder by extension.
 - `EmbeddingHandle` batches by 32. Vectors longer than `dimensions` are cut and renormalised; shorter ones are a config error.

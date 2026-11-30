@@ -25,7 +25,7 @@ Inside each block, online sessions are sampled as a Poisson process whose rate f
 The life tick compares the planned presence with the current one:
 
 - going online publishes a `presence` event and starts jobs that were waiting for her;
-- going offline never interrupts a running reply. If she is in a conversation on that platform, a `Goodbye` job runs first: the model gets the `goodbye.md` cue with the reason ("work starts", "going to sleep") and when she will be back. She goes offline after `life.goodbye_grace_seconds`.
+- going offline never interrupts a running reply. If she is in a conversation on that platform, a `Goodbye` job runs first: the model gets the `goodbye.md` cue with the reason ("work starts", "going to sleep") and when she will be back. The reason is looked up at the end of the online window she just left, so long ticks still get the real one. She goes offline after `life.goodbye_grace_seconds`.
 
 She can also leave on her own with the `leave_conversation` tool. If she answers during a planned offline period (a quick look at the phone at work), the `busy.md` cue asks her to keep it short and she leaves right after.
 
@@ -43,3 +43,7 @@ Each tick, for every user with the `initiative` feature, `LifeSim::initiative` c
 ```
 
 It is zero during the user's quiet hours (`life.user_quiet_hours`, in the user's time zone), after `max_initiatives_per_day`, and within `min_initiative_gap_minutes` of the last message or initiative. She sends when a roll is below `1 − e^(−λ·tick)`. The reason (good morning, good night, miss you, bored, follow-up, share something) picks the hint in `initiative.md`. She writes on her preferred platform among the ones where she has a chat with that user, and can switch with `send_message`.
+
+## Stepping the clock by hand
+
+The ticker runs every `life.tick_seconds` of real time. Simulations on a `ManualClock` set it high (a day) and drive the tick themselves: move the clock, call `Engine::tick_life_once(step)`, then wait until `Engine::is_idle()` (no turn running or ready, background worker empty). `tick_life_once` returns a `TickReport` with the goodbye and initiative jobs it scheduled and the number of chat sessions it closed. `Engine::pending_jobs()` lists the jobs still waiting, so a test can jump the clock straight to the next due reply. `live_week` in the harness works this way.

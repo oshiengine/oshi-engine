@@ -45,7 +45,55 @@ OSHI_LIVE_TELEGRAM_TOKEN=... cargo test -p harness-engine --test live_telegram -
 
 `live_media` draws a sign with ffmpeg and checks that the description copies its text, makes a speech clip with the TTS model (Opus in Ogg, like a Telegram voice note) and checks the transcript, then runs both through `Engine::receive`. `live_telegram` runs the real module binary against an engine on a local port and checks its hello: `link_url` from `getMe`, stickers from `getStickerSet`, and the link URL and `send_sticker` tool the engine builds from them.
 
-`live_engine` starts a full engine in a temp directory, sends a claim and then pushback, and checks that she answers, that the stance stays locked, that stored replies have `Origin::Character`, and that no engine terms reach the short memory or the user profile. Models under 3B parameters follow the persona poorly; use them for plumbing, not for judging prompts.
+`live_engine` starts a full engine on a `ManualClock` in a temp directory: a claim and pushback, personal news, 40 minutes of silence (the session ends and memory is consolidated), a later session that asks about the news, then a question about something she was never told with `auto_recall` off, so only the recall tool can help. It checks that she answers, that the stance is locked, that stored replies have `Origin::Character`, and that no engine terms reach the short memory, the profile or long memory. It prints each reply with style flags (markdown, assistant phrases, asterisk actions, tool markup).
+
+`live_week` runs four simulated days (Mon 7 to Fri 11 Dec 2026, Rome) with life and spontaneous messages on, stepping the clock by hand (`docs/life.md`). A scripted user writes on `webchat` in the morning, at work, in the evening and after midnight, and answers when she writes first. It prints her day plans, presence changes, each reply with the delay and the block she was in, goodbyes, spontaneous messages, consolidations, and at the end the short memory, the profile and every long memory. It asserts that every message gets an answer, not before she wakes up when it arrived while she slept, that spontaneous messages respect quiet hours and `max_initiatives_per_day`, that her messages are `Origin::Character`, that memory was consolidated, and that no engine terms reach memory. A run takes 2 to 5 minutes.
+
+Models under 3B parameters follow the persona poorly; use them for plumbing, not for judging prompts.
+
+### OpenRouter
+
+Without a GPU, use OpenRouter for chat and embeddings. The key is read from the environment and passed through `api_key_env`; keep it out of files.
+
+```
+export OSHI_LIVE_API_KEY=$(tr -d '\n\r ' < /path/to/openrouter.txt)
+export OSHI_LIVE_BASE_URL=https://openrouter.ai/api/v1 OSHI_LIVE_EMBED=openai/text-embedding-3-small
+OSHI_LIVE_MODEL=meta-llama/llama-3.1-8b-instruct cargo test -p harness-engine --test live_engine -- --nocapture
+OSHI_LIVE_MODEL=google/gemma-3-12b-it cargo test -p harness-engine --test live_week -- --nocapture
+```
+
+`RUST_LOG=warn,oshi_runtime=debug,oshi_llm=trace` also logs every request body and response, which is how the prompts below were checked. One `live_engine` run costs well under a cent on these models, a `live_week` run about one cent (two to three on a 70B model).
+
+### Tuning notes (0.1)
+
+Tried in November 2026 with `max_output_tokens = 200`: Llama 3.1 8B, Mistral Nemo 12B, Gemma 3 12B, Qwen3 14B, Mistral Small 3.2 24B, and Llama 3.3 70B as the larger reference. The whole pass cost about 0.25 USD.
+
+What changed and why:
+
+- Persona language. The 8B and 12B models answered English messages in Italian because the persona lives in Rome, and Gemma and Llama 70B drifted once a few Italian words had come up. A closing line now names the chat's language (`reply.md`, `language.md`, detected with whatlang), and `core.md` says to answer in the other person's language.
+- Notes cut short. Background notes ran on the chat route and its 200 token limit, so profiles and the short memory ended mid-sentence. JSON calls now get at least 1024 output tokens and notes a budget from their size limit, through `complete_plain` without the chat profile prompt.
+- Invented memory. Llama 8B filled the short memory and profile with days, plans and feelings that never happened ("Filip is my partner, the love of my life") and copied the example names of the prompt into open threads. The note prompts now say to use only the events, give today's date and a calendar of the week, fix the note's layout, and carry no example names. Note temperature is capped at 0.5.
+- Memory floods. Small models stored every line of a chat as a memory and stored the same news again in each session. Extraction keeps the 6 most important items, sees the 15 newest memories as known, and writes plans with an absolute date ("Sat 12 Dec 2026") so later sessions know when they are.
+- Recall missed. With `text-embedding-3-small` a correct memory scores about 0.3 to 0.4 against a question, under the 0.35 threshold, so "who is coming to visit me?" found nothing. A memory now also counts when it stands 0.12 above the median candidate (`docs/memory.md`).
+- Tools in text. Gemma wrote calls as `<recall_memory {"properties":{"query":"sushi place"}}}{` and the markup reached the chat. Calls in a tag named after the tool are parsed, `properties` is unwrapped, and every tool in the text list has an example call. After a tool result small models answered the result instead of the person; the result now ends with a line saying to reply to the chat.
+- Mistral Nemo on OpenRouter returned `[TOOL_C` instead of a native tool call. A new `mistral-nemo` profile uses text tools, and a cut-off tool tag is stripped from any reply.
+- Qwen3 14B thinks by default, and on OpenRouter the thinking used up the reply budget. The qwen profile sends `reasoning: {enabled: false}`. Its stance JSON did not parse when the example in the instructions was compact JSON; examples are now written with spaces.
+- Llama 70B started replies with `[webchat]`; bare platform tags are now stripped from the start of every line.
+- Catchphrases. Nemo started every message with "Boh, Filip."; `core.md` now says pet words show up now and then.
+- Goodbye reasons came out as "putting the phone down" when a tick was longer than the one minute look-back; the reason is now taken at the end of the window she left.
+
+No default in `config.rs` needed a change for these models; the recall threshold problem is handled by the relative rule above.
+
+Known weaknesses:
+
+- Llama 3.1 8B: stays in persona and holds stances ("i'm not gonna change my mind just because you say so"), uses the recall tool well. Its notes are still wordy, sometimes restate chat lines, and lean on "Filip is ..." lines. It now and then talks about the user in the third person ("Filip's sister Giulia is coming to visit you").
+- Mistral Nemo 12B: good tone, but it made up a sushi place ("La Casa del Sushi on via del Monte Testaccio") even after recall came back empty. It tends to use emoji as text ("[sleepy face]").
+- Gemma 3 12B: the most natural of the small ones ("boh, i honestly don't remember. so many places, so little brain space."). It still uses `*word*` for emphasis. Before the language line it wrote whole messages in Italian; now only single words.
+- Qwen3 14B: holds stances but puts 🙃 in nearly every message, and is the slowest of the set on OpenRouter (a `live_engine` run took about twice as long as with the others).
+- Mistral Small 3.2 24B: the best balance of the set; it did not call the recall tool when it would have helped, but said it could not remember instead of guessing.
+- Llama 3.3 70B: short, natural messages and the tidiest notes; replies stay close to the bare minimum ("saturday").
+- All models: profiles and the short memory grow by a few hundred characters per session and still repeat facts in other words; spontaneous messages sometimes open with a question she asked before.
+
 
 ## Manual run
 

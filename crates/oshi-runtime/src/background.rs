@@ -486,6 +486,7 @@ async fn consolidate_range(
         &current,
         &events,
         engine.inner.short.max_chars(),
+        &until.with_timezone(&tz).format("%a %-d %b %Y").to_string(),
     )
     .await
     {

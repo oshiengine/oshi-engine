@@ -531,7 +531,18 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
             situation_block = format!("{situation_block}\n\n{busy}").trim().to_string();
         }
         // Small models follow the end of the prompt best.
-        let language = prompt::chat_language(&context);
+        let locale = user.as_ref().map(|u| u.locale.as_str());
+        let mut language = prompt::chat_language(&context, locale);
+        if language.is_none() {
+            // A fresh session may show only her own messages.
+            let older = engine
+                .inner
+                .db
+                .call(move |c| chats::recent(c, &chat_id, 40))
+                .await
+                .unwrap_or_default();
+            language = prompt::chat_language(&older, locale);
+        }
         let closing = match (&situation, language) {
             (Situation::Reply, lang) => {
                 let lang = lang.unwrap_or("the language of the newest message");
