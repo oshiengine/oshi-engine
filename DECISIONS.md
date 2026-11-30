@@ -165,12 +165,15 @@ Left as they are:
 - R11 (throttling calendar adds), R14 (message rate per user, WebSocket and session caps), R15 (caching the module list for UI requests) and R17 (short-lived WebSocket tickets) are small next to the fixed ones and would need new settings or protocol changes.
 - R19 (signed artifacts): needs a signing key the owner keeps; for now the sha256 comes over HTTPS from GitHub.
 
+v0.8.2 only ships the browser module as 0.7.1. Its fix from after 0.8.0 (pages are fetched directly, never through a proxy, so the address check sees the real server) was in v0.8.1's build, but the store keeps the first artifact of each module version, so 0.7.0 users never got it.
+
 ## For the owner to do by hand
 
 - Make the Docker image public: github.com/orgs/oshiengine/packages, oshi-engine, Package settings, Change visibility, Public. GitHub has no API for package visibility, so the release workflow pushes it private. Until then `docker pull ghcr.io/oshiengine/oshi-engine` and the compose files only work for accounts with access.
 - Open the pull request that adds `dokploy/oshi-engine/` to `Dokploy/templates`, if you want the template in the Dokploy store.
 - Existing Dokploy services made from the template keep their old `OSHI_INSTALL_MODULES`; add `webchat-themes,webchat-stickers,webchat-attachments` there to get stickers, photos and themes in the web chat.
 - Try a personal Google Calendar secret iCal address once; only Google's public holiday feed was tested.
+- The workflows use `actions/checkout@v4` and `actions/setup-node@v4`, which GitHub warns run on Node 20. Nothing fails yet; move to the next major versions when convenient and watch one release run.
 
 ## Docker and Dokploy (0.6)
 
