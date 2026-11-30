@@ -38,7 +38,7 @@ Every milestone follows these rules:
 - [x] Live settings everywhere: LLM providers and models, watcher, stance, modules, updates and logging apply on save without a restart (only `server.bind` is read at start)
 - [x] Env file: `OSHI_<SECTION>__<KEY>` for every setting, `OSHI_ENV_FILE` on bare metal, env values win over `oshi.toml` and show as locked in the UI
 - [x] `.env.example` with every setting, most lines commented out
-- [ ] Release pipeline: tagged builds for Linux x86_64 and aarch64, checksums, store index repository
+- [x] Release pipeline: tagged builds for Linux x86_64 and aarch64, checksums, store index repository
 - [x] End-to-end run against a real local model (Ollama, qwen2.5 3B) in the harness
 - [x] Prompt and default tuning on 7B+ models; a long multi-day run with a manual clock
 
