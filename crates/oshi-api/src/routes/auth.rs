@@ -112,17 +112,39 @@ pub(crate) fn record_failure(s: &ApiState, keys: &[&str], l: &Limits) {
     }
 }
 
+/// Each argon2 run takes about 19 MiB, so only a few run at once; the
+/// rest wait their turn, up to [`HASH_WAIT`].
+fn hash_slots() -> &'static tokio::sync::Semaphore {
+    static SLOTS: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+    SLOTS.get_or_init(|| {
+        let cpus = std::thread::available_parallelism().map_or(2, |n| n.get());
+        tokio::sync::Semaphore::new(cpus.clamp(2, 8))
+    })
+}
+
+const HASH_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Runs `f` (an argon2 call) off the async threads, in a free slot.
+async fn in_slot<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> ApiResult<T> {
+    let busy = || ApiError(Error::unavailable("too many sign-ins at once, try again"));
+    let permit = tokio::time::timeout(HASH_WAIT, hash_slots().acquire())
+        .await
+        .map_err(|_| busy())?
+        .map_err(|_| busy())?;
+    let out = tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| Error::internal(format!("hash task: {e}")))?;
+    drop(permit);
+    Ok(out)
+}
+
 /// Runs argon2 off the async threads.
 pub(crate) async fn hash(password: String) -> ApiResult<String> {
-    Ok(
-        tokio::task::spawn_blocking(move || login::hash_password(&password))
-            .await
-            .map_err(|e| Error::internal(format!("hash task: {e}")))??,
-    )
+    Ok(in_slot(move || login::hash_password(&password)).await??)
 }
 
 async fn verify(rec: Option<LoginRecord>, password: String) -> ApiResult<bool> {
-    Ok(tokio::task::spawn_blocking(move || match &rec {
+    in_slot(move || match &rec {
         Some(r) => login::verify_password(&r.password_hash, &password),
         None => {
             login::verify_dummy(&password);
@@ -130,7 +152,6 @@ async fn verify(rec: Option<LoginRecord>, password: String) -> ApiResult<bool> {
         }
     })
     .await
-    .map_err(|e| Error::internal(format!("verify task: {e}")))?)
 }
 
 #[derive(Deserialize)]
@@ -148,9 +169,11 @@ pub async fn login(
     let l = limits(&s);
     let (uk, ik) = (user_key(&b.username), ip_key(&ip));
     check_limits(&s, &[&uk, &ik], &l)?;
+    // Counted as failed until the password checks out, so parallel
+    // attempts cannot all slip under the limit.
+    record_failure(&s, &[&uk, &ik], &l);
     let wrong = || ApiError(Error::unauthorized("wrong username or password"));
     if b.password.len() > MAX_PASSWORD_LEN {
-        record_failure(&s, &[&uk, &ik], &l);
         return Err(wrong());
     }
     let name = b.username.trim().to_string();
@@ -160,16 +183,16 @@ pub async fn login(
         .call(move |c| logins::by_username(c, &name))
         .await?;
     if !verify(rec.clone(), b.password).await? {
-        record_failure(&s, &[&uk, &ik], &l);
         return Err(wrong());
     }
     let Some(rec) = rec else {
         return Err(wrong());
     };
+    s.limiter.clear(&uk);
+    s.limiter.undo(&ik);
     if rec.disabled {
         return Err(ApiError(Error::forbidden("this login is disabled")));
     }
-    s.limiter.clear(&uk);
     let now = s.engine.now();
     let days = l.session_days;
     let r = rec.clone();

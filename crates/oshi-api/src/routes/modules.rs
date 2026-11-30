@@ -40,6 +40,7 @@ pub async fn self_settings(State(s): State<ApiState>, auth: Auth) -> ApiResult<J
         .0
         .module_id
         .clone()
+        .filter(|_| auth.0.level == AccessLevel::Module)
         .ok_or_else(|| Error::forbidden("not a module key"))?;
     to_json(s.modules.settings(&id, false)?)
 }
@@ -96,6 +97,11 @@ pub async fn install(
     Json(b): Json<InstallBody>,
 ) -> ApiResult<Json<Value>> {
     auth.require(Scope::ModulesManage)?;
+    if b.path.is_some() && auth.0.level < AccessLevel::Owner {
+        return Err(ApiError(Error::forbidden(
+            "only the owner can install from a path on the server",
+        )));
+    }
     let installed = match (b.path, b.id) {
         (Some(p), _) => s.modules.install_path(&p, b.link).await?,
         (None, Some(id)) => s.modules.install(&id, b.version).await?,

@@ -52,8 +52,21 @@ pub async fn signup(
         return Err(ApiError(Error::invalid("password is too long")));
     }
     login::check_password(&b.password, MIN_PASSWORD_LEN)?;
-    let hashed = hash(b.password).await?;
     let now = s.engine.now();
+    // Invite and mode first: hashing is the expensive part.
+    let (mode, unknown, code) = (cfg.auth.signup, cfg.users.unknown_users, b.invite.clone());
+    let pre = s
+        .engine
+        .db()
+        .call(move |c| invite::precheck(c, mode, unknown, code.as_deref(), now))
+        .await;
+    if let Err(e) = pre {
+        if e.kind == oshi_core::ErrorKind::Forbidden {
+            record_failure(&s, &[&ik], &l);
+        }
+        return Err(ApiError(e));
+    }
+    let hashed = hash(b.password).await?;
     let (mode, unknown, locale, days) = (
         cfg.auth.signup,
         cfg.users.unknown_users,

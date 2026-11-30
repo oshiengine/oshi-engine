@@ -23,7 +23,12 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Same checks as ci.yml (fmt, clippy, UI builds); nothing ships if they fail.
+  checks:
+    uses: ./.github/workflows/ci.yml
+
   build:
+    needs: checks
     strategy:
       fail-fast: true
       matrix:

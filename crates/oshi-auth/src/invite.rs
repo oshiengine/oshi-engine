@@ -70,6 +70,42 @@ pub struct SignedUp {
     pub pending: bool,
 }
 
+/// Whether sign-up can go ahead with `code`: the same checks as
+/// [`signup`], without using the invite. Run before the password is hashed.
+pub fn precheck(
+    c: &Connection,
+    mode: SignupMode,
+    unknown: UnknownUserPolicy,
+    code: Option<&str>,
+    now: DateTime<Utc>,
+) -> Result<()> {
+    open_invite(c, mode, unknown, code, now).map(|_| ())
+}
+
+fn open_invite(
+    c: &Connection,
+    mode: SignupMode,
+    unknown: UnknownUserPolicy,
+    code: Option<&str>,
+    now: DateTime<Utc>,
+) -> Result<Option<invites::Invite>> {
+    let invite = match (mode, code.map(str::trim).filter(|c| !c.is_empty())) {
+        (SignupMode::Off, _) => return Err(Error::forbidden("sign-up is closed")),
+        (_, Some(code)) => Some(
+            invites::open_by_hash(c, &hash_code(code), now)?
+                .ok_or_else(|| Error::forbidden("that invite code is not valid or has expired"))?,
+        ),
+        (SignupMode::Invite, None) => {
+            return Err(Error::forbidden("sign-up needs an invite code"));
+        }
+        (SignupMode::Open, None) => None,
+    };
+    if invite.is_none() && unknown == UnknownUserPolicy::Ignore {
+        return Err(Error::forbidden("sign-up is closed"));
+    }
+    Ok(invite)
+}
+
 /// Creates a `user` level login under `mode`. With an invite for a user
 /// the login acts as that user; otherwise a new user is made, a member
 /// with an invite, or what `unknown` says with open sign-up.
@@ -85,20 +121,7 @@ pub fn signup(
     locale: &str,
     now: DateTime<Utc>,
 ) -> Result<SignedUp> {
-    let invite = match (mode, code.map(str::trim).filter(|c| !c.is_empty())) {
-        (SignupMode::Off, _) => return Err(Error::forbidden("sign-up is closed")),
-        (_, Some(code)) => Some(
-            invites::open_by_hash(c, &hash_code(code), now)?
-                .ok_or_else(|| Error::forbidden("that invite code is not valid or has expired"))?,
-        ),
-        (SignupMode::Invite, None) => {
-            return Err(Error::forbidden("sign-up needs an invite code"));
-        }
-        (SignupMode::Open, None) => None,
-    };
-    if invite.is_none() && unknown == UnknownUserPolicy::Ignore {
-        return Err(Error::forbidden("sign-up is closed"));
-    }
+    let invite = open_invite(c, mode, unknown, code, now)?;
     let (user, pending) = match invite.as_ref().and_then(|i| i.user_id) {
         Some(id) => (
             users::get(c, &id)?.ok_or_else(|| Error::not_found("invited user"))?,
@@ -111,13 +134,13 @@ pub fn signup(
             } else {
                 UserRole::Guest
             };
-            let name = display_name.trim();
+            let name = oshi_core::text::clean_name(display_name);
             let u = User {
                 id: UserId::new(),
                 display_name: if name.is_empty() {
                     username.trim().to_string()
                 } else {
-                    name.chars().take(60).collect()
+                    name
                 },
                 role,
                 locale: locale.to_string(),

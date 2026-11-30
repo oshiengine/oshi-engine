@@ -19,6 +19,20 @@ fn s(v: &Value, ptr: &str) -> String {
     }
 }
 
+/// "online" or "offline" for a presence entry.
+fn online(p: &Value) -> String {
+    if p["online"].as_bool().unwrap_or(false) {
+        oshi_i18n::t("cli-presence-online")
+    } else {
+        oshi_i18n::t("cli-presence-offline")
+    }
+}
+
+/// A doctor row label, padded so the results line up.
+fn row(key: &str) -> String {
+    format!("{:<10} ", oshi_i18n::t(key))
+}
+
 fn print_json(v: &Value) {
     println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
 }
@@ -34,7 +48,10 @@ pub(crate) fn edit_text(initial: &str) -> anyhow::Result<String> {
         .status()
         .with_context(|| format!("run editor `{editor}`"))?;
     if !status.success() {
-        bail!("editor exited with {status}");
+        bail!(oshi_i18n::ta(
+            "cli-editor-failed",
+            &[("status", &status.to_string())]
+        ));
     }
     let text = std::fs::read_to_string(&path)?;
     let _ = std::fs::remove_file(&path);
@@ -44,27 +61,41 @@ pub(crate) fn edit_text(initial: &str) -> anyhow::Result<String> {
 pub async fn status(api: &Api) -> anyhow::Result<()> {
     let v: Value = api.get("/v1/status").await?;
     println!("{}  v{}", s(&v, "/character"), s(&v, "/version"));
-    println!("  doing    {}", s(&v, "/doing"));
-    println!("  mood     {}", s(&v, "/mood"));
     println!(
-        "  model    {}  (embeddings: {})",
-        s(&v, "/chat_model"),
-        s(&v, "/embeddings")
+        "  {:<8} {}",
+        oshi_i18n::t("cli-status-doing"),
+        s(&v, "/doing")
     );
     println!(
-        "  memories {}  sessions {}  queued {}",
-        s(&v, "/memories"),
-        s(&v, "/open_sessions"),
-        s(&v, "/pending_jobs")
+        "  {:<8} {}",
+        oshi_i18n::t("cli-status-mood"),
+        s(&v, "/mood")
+    );
+    println!(
+        "  {:<8} {}  ({})",
+        oshi_i18n::t("cli-status-model"),
+        s(&v, "/chat_model"),
+        oshi_i18n::ta("cli-status-embeddings", &[("model", &s(&v, "/embeddings"))])
+    );
+    println!(
+        "  {}",
+        oshi_i18n::ta(
+            "cli-status-counts",
+            &[
+                ("memories", &s(&v, "/memories")),
+                ("sessions", &s(&v, "/open_sessions")),
+                ("queued", &s(&v, "/pending_jobs"))
+            ]
+        )
     );
     if let Some(list) = v["presence"].as_array() {
         for p in list {
-            let on = if p["online"].as_bool().unwrap_or(false) {
-                "online "
-            } else {
-                "offline"
-            };
-            println!("  {:<10} {on}  until {}", s(p, "/platform"), s(p, "/until"));
+            println!(
+                "  {:<10} {:<7}  {}",
+                s(p, "/platform"),
+                online(p),
+                oshi_i18n::ta("cli-presence-until", &[("time", &s(p, "/until"))])
+            );
         }
     }
     if let Some(m) = v["modules"].as_array() {
@@ -73,7 +104,8 @@ pub async fn status(api: &Api) -> anyhow::Result<()> {
             .filter_map(|x| x.as_str().map(str::to_string))
             .collect();
         println!(
-            "  modules  {}",
+            "  {:<8} {}",
+            oshi_i18n::t("cli-status-modules"),
             if names.is_empty() {
                 "-".into()
             } else {
@@ -91,7 +123,7 @@ pub async fn doctor(
 ) -> anyhow::Result<()> {
     let ok = oshi_i18n::t("cli-doctor-ok");
     let fail = oshi_i18n::t("cli-doctor-fail");
-    print!("config     ");
+    print!("{}", row("cli-doctor-label-config"));
     let layers = match oshi_core::env::LayeredConfig::load(paths) {
         Ok(l) => {
             println!("{ok}  {}", paths.config_file().display());
@@ -108,8 +140,9 @@ pub async fn doctor(
         .env_file()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| oshi_i18n::t("cli-doctor-env-no-file"));
+    let env = row("cli-doctor-label-env");
     println!(
-        "env        {ok}  {}",
+        "{env}{ok}  {}",
         oshi_i18n::ta(
             "cli-doctor-env",
             &[
@@ -120,48 +153,91 @@ pub async fn doctor(
     );
     for w in layers.env().warnings() {
         println!(
-            "env        -  {}",
+            "{env}-  {}",
             oshi_i18n::ta("cli-env-unknown", &[("var", &w.var)])
         );
     }
     let cfg = layers.effective().clone();
-    print!("database   ");
+    print!("{}", row("cli-doctor-label-database"));
     match oshi_store::Db::open(&paths.database()) {
-        Ok(db) => println!("{ok}  schema v{}", db.schema_version().unwrap_or(0)),
+        Ok(db) => println!(
+            "{ok}  {}",
+            oshi_i18n::ta(
+                "cli-doctor-schema",
+                &[("version", &db.schema_version().unwrap_or(0).to_string())]
+            )
+        ),
         Err(e) => println!("{fail}  {e}"),
     }
-    print!("personality ");
+    print!("{}", row("cli-doctor-label-personality"));
     match std::fs::read_to_string(paths.personality()) {
-        Ok(t) if !t.trim().is_empty() => println!("{ok}  {} words", t.split_whitespace().count()),
-        _ => println!("{fail}  empty: {}", paths.personality().display()),
+        Ok(t) if !t.trim().is_empty() => println!(
+            "{ok}  {}",
+            oshi_i18n::ta(
+                "cli-doctor-words",
+                &[("count", &t.split_whitespace().count().to_string())]
+            )
+        ),
+        _ => println!(
+            "{fail}  {}",
+            oshi_i18n::ta(
+                "cli-doctor-personality-empty",
+                &[("path", &paths.personality().display().to_string())]
+            )
+        ),
     }
+    let model = row("cli-doctor-label-model");
     let profiles = oshi_llm::ProfileSet::load(Some(&paths.model_profiles_dir()))?;
     match oshi_llm::LlmRouter::from_config_env(&cfg.llm, &profiles, layers.env().vars()) {
         Ok(router) => {
             println!(
-                "model      {} via {} (profile {})",
-                router.chat.model, router.chat.provider_name, router.chat.profile.id
+                "{model}{}",
+                oshi_i18n::ta(
+                    "cli-doctor-model",
+                    &[
+                        ("model", &router.chat.model),
+                        ("provider", &router.chat.provider_name),
+                        ("profile", &router.chat.profile.id)
+                    ]
+                )
             );
+            let provider = row("cli-doctor-label-provider");
             for (name, r) in router.check().await {
                 match r {
-                    Ok(()) => println!("provider   {ok}  {name}"),
-                    Err(e) => println!("provider   {fail}  {name}: {e}"),
+                    Ok(()) => println!("{provider}{ok}  {name}"),
+                    Err(e) => println!("{provider}{fail}  {name}: {e}"),
                 }
             }
+            let embedding = row("cli-doctor-label-embedding");
             match &router.embedding {
                 Some(e) => match e.embed_one("hello").await {
-                    Ok(v) => println!("embedding  {ok}  {} ({} dims)", e.model, v.len()),
-                    Err(err) => println!("embedding  {fail}  {}: {err}", e.model),
+                    Ok(v) => println!(
+                        "{embedding}{ok}  {}",
+                        oshi_i18n::ta(
+                            "cli-doctor-embedding",
+                            &[("model", &e.model), ("dims", &v.len().to_string())]
+                        )
+                    ),
+                    Err(err) => println!("{embedding}{fail}  {}: {err}", e.model),
                 },
-                None => println!("embedding  -  none configured, recall uses keywords"),
+                None => println!(
+                    "{embedding}-  {}",
+                    oshi_i18n::t("cli-doctor-embedding-none")
+                ),
             }
         }
-        Err(e) => println!("model      {fail}  {e}"),
+        Err(e) => println!("{model}{fail}  {e}"),
     }
-    print!("engine     ");
+    print!("{}", row("cli-doctor-label-engine"));
     match Api::new(paths, url, key) {
         Ok(api) => match api.get::<Value>("/health").await {
-            Ok(v) => println!("{ok}  running v{} at {}", s(&v, "/version"), api.base),
+            Ok(v) => println!(
+                "{ok}  {}",
+                oshi_i18n::ta(
+                    "cli-doctor-engine-running",
+                    &[("version", &s(&v, "/version")), ("url", &api.base)]
+                )
+            ),
             Err(e) => println!("-  {e}"),
         },
         Err(e) => println!("-  {e}"),
@@ -213,12 +289,12 @@ pub async fn key(api: &Api, c: KeyCmd) -> anyhow::Result<()> {
             let v: Value = api.get("/v1/keys").await?;
             for k in v.as_array().into_iter().flatten() {
                 let state = if k["revoked_at"].is_null() {
-                    "active "
+                    oshi_i18n::t("cli-key-state-active")
                 } else {
-                    "revoked"
+                    oshi_i18n::t("cli-key-state-revoked")
                 };
                 println!(
-                    "{}  {state}  {:<7} {:<20} oshi_{}_…",
+                    "{}  {state:<7}  {:<7} {:<20} oshi_{}_…",
                     s(k, "/id"),
                     s(k, "/level"),
                     s(k, "/name"),
@@ -321,17 +397,22 @@ pub async fn login(api: &Api, c: LoginCmd) -> anyhow::Result<()> {
             let v: Value = api.get("/v1/logins").await?;
             for l in v.as_array().into_iter().flatten() {
                 let state = if l["disabled"].as_bool().unwrap_or(false) {
-                    "disabled"
+                    oshi_i18n::t("cli-login-state-disabled")
                 } else {
-                    "active  "
+                    oshi_i18n::t("cli-login-state-active")
                 };
                 println!(
-                    "{}  {state}  {:<7} {:<20} sessions {}  last {}",
+                    "{}  {state:<8}  {:<7} {:<20} {}",
                     s(l, "/id"),
                     s(l, "/level"),
                     s(l, "/username"),
-                    s(l, "/sessions"),
-                    s(l, "/last_login_at")
+                    oshi_i18n::ta(
+                        "cli-login-sessions",
+                        &[
+                            ("sessions", &s(l, "/sessions")),
+                            ("last", &s(l, "/last_login_at"))
+                        ]
+                    )
                 );
             }
         }
@@ -450,9 +531,9 @@ pub async fn user(api: &Api, c: UserCmd) -> anyhow::Result<()> {
                     .map(|i| format!("{}:{}", s(i, "/platform"), s(i, "/external_id")))
                     .collect();
                 let on = if e["user"]["enabled"].as_bool().unwrap_or(false) {
-                    ""
+                    String::new()
                 } else {
-                    " (disabled)"
+                    format!(" {}", oshi_i18n::t("cli-user-disabled"))
                 };
                 println!(
                     "{}  {:<8} {}{on}  {}",
@@ -561,7 +642,7 @@ pub async fn user(api: &Api, c: UserCmd) -> anyhow::Result<()> {
                 "on" | "true" | "yes" => json!(true),
                 "off" | "false" | "no" => json!(false),
                 "default" | "reset" => Value::Null,
-                other => bail!("state must be on, off or default, not `{other}`"),
+                other => bail!(oshi_i18n::ta("cli-feature-bad-state", &[("state", other)])),
             };
             let v: Value = api
                 .put(
@@ -840,9 +921,10 @@ pub async fn memory(_paths: &DataPaths, api: &Api, c: MemoryCmd) -> anyhow::Resu
             for e in v.as_array().into_iter().flatten() {
                 let lock = match e["remaining_secs"].as_i64() {
                     Some(sec) if sec > 0 => {
-                        format!("locked {}h{:02}m", sec / 3600, (sec % 3600) / 60)
+                        let time = format!("{}h{:02}m", sec / 3600, (sec % 3600) / 60);
+                        oshi_i18n::ta("cli-stance-locked", &[("time", &time)])
                     }
-                    _ => "open".into(),
+                    _ => oshi_i18n::t("cli-stance-open"),
                 };
                 println!(
                     "{:>2}/10  {:<16} {:<14} {}",
@@ -910,16 +992,12 @@ pub async fn life(api: &Api, c: LifeCmd) -> anyhow::Result<()> {
         LifeCmd::Presence => {
             let v: Value = api.get("/v1/character/presence").await?;
             for p in v.as_array().into_iter().flatten() {
-                let on = if p["online"].as_bool().unwrap_or(false) {
-                    "online "
-                } else {
-                    "offline"
-                };
                 println!(
-                    "{:<10} {on}  {}  until {}",
+                    "{:<10} {:<7}  {}  {}",
                     s(p, "/platform"),
+                    online(p),
                     s(p, "/activity_label"),
-                    s(p, "/until")
+                    oshi_i18n::ta("cli-presence-until", &[("time", &s(p, "/until"))])
                 );
             }
         }
@@ -979,19 +1057,19 @@ pub async fn module(api: &Api, c: ModuleCmd) -> anyhow::Result<()> {
             for m in v["installed"].as_array().into_iter().flatten() {
                 let held = s(m, "/module/installed/held/core");
                 let on = if !held.is_empty() {
-                    "held    "
+                    oshi_i18n::t("cli-module-state-held")
                 } else if m["module"]["installed"]["enabled"]
                     .as_bool()
                     .unwrap_or(false)
                 {
-                    "enabled "
+                    oshi_i18n::t("cli-module-state-enabled")
                 } else {
-                    "disabled"
+                    oshi_i18n::t("cli-module-state-disabled")
                 };
                 let live = if m["connected"].as_bool().unwrap_or(false) {
-                    "connected"
+                    oshi_i18n::t("cli-module-connected")
                 } else {
-                    ""
+                    String::new()
                 };
                 let mut notes: Vec<String> = Vec::new();
                 if !held.is_empty() {
@@ -1024,7 +1102,7 @@ pub async fn module(api: &Api, c: ModuleCmd) -> anyhow::Result<()> {
                     ));
                 }
                 println!(
-                    "{:<14} {:<9} {on} {live:<9}  {}",
+                    "{:<14} {:<9} {on:<8} {live:<9}  {}",
                     s(m, "/module/installed/id"),
                     current,
                     notes.join("; ")
@@ -1042,7 +1120,10 @@ pub async fn module(api: &Api, c: ModuleCmd) -> anyhow::Result<()> {
                 let mark = if installed.is_empty() {
                     String::new()
                 } else {
-                    format!("[installed {installed}]")
+                    format!(
+                        "[{}]",
+                        oshi_i18n::ta("cli-module-installed-mark", &[("version", &installed)])
+                    )
                 };
                 println!(
                     "{:<14} {}  {mark}",
@@ -1100,7 +1181,7 @@ pub async fn module(api: &Api, c: ModuleCmd) -> anyhow::Result<()> {
                         .map(|m| s(m, "/module/installed/id"))
                         .collect()
                 }
-                (None, false) => bail!("give a module id or --all"),
+                (None, false) => bail!(oshi_i18n::t("cli-module-update-which")),
             };
             for i in ids {
                 let v: Value = api
@@ -1113,7 +1194,7 @@ pub async fn module(api: &Api, c: ModuleCmd) -> anyhow::Result<()> {
                 } else if !held.is_empty() {
                     oshi_i18n::ta("cli-module-held", &[("core", &held)])
                 } else if to.is_empty() {
-                    "up to date".into()
+                    oshi_i18n::t("cli-module-up-to-date")
                 } else {
                     to
                 };
@@ -1283,7 +1364,13 @@ pub async fn update(paths: &DataPaths, api: &Api, c: UpdateCmd) -> anyhow::Resul
                 oshi_core::ENGINE_VERSION.parse()?,
             );
             updater.restore(&dir, &std::env::current_exe()?)?;
-            println!("restored {}", dir.display());
+            println!(
+                "{}",
+                oshi_i18n::ta(
+                    "cli-update-restored",
+                    &[("path", &dir.display().to_string())]
+                )
+            );
         }
     }
     Ok(())
@@ -1300,17 +1387,22 @@ pub enum ConfigCmd {
 pub fn config(paths: &DataPaths, c: ConfigCmd) -> anyhow::Result<()> {
     match c {
         ConfigCmd::Paths => {
-            println!("data         {}", paths.root.display());
-            println!("config       {}", paths.config_file().display());
-            println!("database     {}", paths.database().display());
-            println!("personality  {}", paths.personality().display());
-            println!("short memory {}", paths.short_memory().display());
-            println!("profiles     {}", paths.user_profiles_dir().display());
-            println!("stances      {}", paths.stances_file().display());
-            println!("prompts      {}", paths.prompts_dir().display());
-            println!("modules      {}", paths.modules_dir().display());
-            println!("backups      {}", paths.backups_dir().display());
-            println!("logs         {}", paths.logs_dir().display());
+            let rows = [
+                ("cli-path-data", paths.root.clone()),
+                ("cli-path-config", paths.config_file()),
+                ("cli-path-database", paths.database()),
+                ("cli-path-personality", paths.personality()),
+                ("cli-path-short-memory", paths.short_memory()),
+                ("cli-path-profiles", paths.user_profiles_dir()),
+                ("cli-path-stances", paths.stances_file()),
+                ("cli-path-prompts", paths.prompts_dir()),
+                ("cli-path-modules", paths.modules_dir()),
+                ("cli-path-backups", paths.backups_dir()),
+                ("cli-path-logs", paths.logs_dir()),
+            ];
+            for (key, path) in rows {
+                println!("{:<12} {}", oshi_i18n::t(key), path.display());
+            }
         }
         ConfigCmd::Show => {
             let layers = oshi_core::env::LayeredConfig::load(paths)?;

@@ -2,10 +2,11 @@
 //!
 //! The owner (or the user, from a client bound to them) asks for a code.
 //! The person sends `/link <code>` from the platform account, usually by
-//! opening the module's `link_url`. Codes are 8 characters from an
-//! alphabet without look-alikes, stored as SHA-256, valid for 15 minutes
-//! and usable once. Five wrong codes per account and hour lock it out for
-//! the rest of that hour.
+//! opening the module's `link_url`, then answers yes to a question that
+//! names the user. Codes are 8 characters from an alphabet without
+//! look-alikes, stored as SHA-256, valid for 15 minutes and usable once.
+//! Five wrong codes per account and hour lock it out for the rest of that
+//! hour.
 
 use std::collections::BTreeMap;
 
@@ -153,26 +154,90 @@ impl Engine {
         }
     }
 
-    /// Handles `/link <code>`. The message itself is never stored.
+    /// Handles `/link <code>`: checks the code and asks the account to
+    /// confirm with a yes. The message itself is never stored.
     pub(crate) async fn link_with_code(&self, msg: &InboundMessage, code: &str) -> Result<Receipt> {
         let now = self.now();
         let i18n = oshi_i18n::global();
-        let default_locale = self.config().locale.default;
-        let key = (msg.platform.clone(), msg.sender.id.clone());
-        let ignored = |notice: String, user: Option<UserId>| Receipt {
-            status: ReceiptStatus::Ignored,
-            chat_id: None,
-            message_id: None,
-            user_id: user,
-            notice: Some(notice),
-        };
+        let locale = self.config().locale.default;
+        let key: Account = (msg.platform.clone(), msg.sender.id.clone());
         if self.link_locked_out(&key, now) {
-            return Ok(ignored(
-                i18n.t(Some(&default_locale), "engine-link-too-many"),
-                None,
-            ));
+            return Ok(answer(i18n.t(Some(&locale), "engine-link-too-many"), None));
         }
         let hash = hash_code(code);
+        let (platform, ext, h) = (msg.platform.clone(), msg.sender.id.clone(), hash.clone());
+        let check = self
+            .inner
+            .db
+            .call(move |c| {
+                let Some(target) = media::peek_link_code(c, &h, now)? else {
+                    return Ok(Check::Invalid);
+                };
+                let Some(target) = users::get(c, &target)? else {
+                    return Ok(Check::Invalid);
+                };
+                match users::find_by_identity(c, &platform, &ext)? {
+                    Some(p) if p.id == target.id => Ok(Check::Already(target)),
+                    Some(p) if !movable(c, &p)? => Ok(Check::Taken),
+                    _ => Ok(Check::Ask(target)),
+                }
+            })
+            .await?;
+        let notice = match check {
+            Check::Invalid => {
+                self.note_link_failure(key, now);
+                return Ok(answer(i18n.t(Some(&locale), "engine-link-invalid"), None));
+            }
+            Check::Taken => i18n.t(Some(&locale), "engine-link-taken"),
+            Check::Already(u) => {
+                let text = i18n.t_args(
+                    Some(&u.locale),
+                    "engine-link-already",
+                    &[("name", &u.display_name)],
+                );
+                return Ok(answer(text, Some(u.id)));
+            }
+            Check::Ask(u) => {
+                if let Ok(mut m) = self.inner.media.link_pending.lock() {
+                    m.retain(|_, (_, until)| *until > now);
+                    m.insert(key, (hash, now + Duration::minutes(LINK_ANSWER_MINUTES)));
+                }
+                i18n.t_args(
+                    Some(&locale),
+                    "engine-link-confirm",
+                    &[("name", &u.display_name)],
+                )
+            }
+        };
+        Ok(answer(notice, None))
+    }
+
+    /// The reply to a link question, when this account was asked one.
+    /// Yes links the account; anything else cancels.
+    pub(crate) async fn link_answer(&self, msg: &InboundMessage) -> Option<Result<Receipt>> {
+        let now = self.now();
+        let key: Account = (msg.platform.clone(), msg.sender.id.clone());
+        let hash = {
+            let mut m = self.inner.media.link_pending.lock().ok()?;
+            let (hash, until) = m.remove(&key)?;
+            (until > now).then_some(hash)?
+        };
+        let i18n = oshi_i18n::global();
+        let locale = self.config().locale.default;
+        if !is_yes(&msg.text, &i18n.t(Some(&locale), "engine-link-yes")) {
+            return Some(Ok(answer(
+                i18n.t(Some(&locale), "engine-link-cancelled"),
+                None,
+            )));
+        }
+        Some(self.link_now(msg, hash).await)
+    }
+
+    async fn link_now(&self, msg: &InboundMessage, hash: String) -> Result<Receipt> {
+        let now = self.now();
+        let i18n = oshi_i18n::global();
+        let default_locale = self.config().locale.default;
+        let key: Account = (msg.platform.clone(), msg.sender.id.clone());
         let ident = Identity {
             platform: msg.platform.clone(),
             external_id: msg.sender.id.clone(),
@@ -180,36 +245,43 @@ impl Engine {
             display_name: msg.sender.display_name.clone(),
             username: msg.sender.username.clone(),
         };
-        let linked = self
+        let done = self
             .inner
             .db
             .call(move |c| {
                 let tx = c.transaction().db()?;
                 let Some(target) = media::take_link_code(&tx, &hash, now)? else {
                     tx.commit().db()?;
-                    return Ok(None);
+                    return Ok(Done::Invalid);
                 };
                 let Some(target) = users::get(&tx, &target)? else {
                     tx.commit().db()?;
-                    return Ok(None);
+                    return Ok(Done::Invalid);
                 };
                 let prev = users::find_by_identity(&tx, &ident.platform, &ident.external_id)?;
-                if prev.as_ref().is_some_and(|p| p.id == target.id) {
-                    tx.commit().db()?;
-                    return Ok(Some(Linked {
-                        target,
-                        previous: None,
-                        removed: false,
-                        already: true,
-                    }));
+                if let Some(p) = &prev {
+                    if p.id == target.id {
+                        tx.commit().db()?;
+                        return Ok(Done::Linked(Linked {
+                            target,
+                            previous: None,
+                            removed: false,
+                            already: true,
+                        }));
+                    }
+                    // Checked again: the account may have changed hands
+                    // since the question.
+                    if !movable(&tx, p)? {
+                        tx.commit().db()?;
+                        return Ok(Done::Taken);
+                    }
                 }
                 let mut ident = ident;
                 ident.user_id = target.id;
                 users::link_identity(&tx, &ident)?;
                 let mut removed = false;
                 if let Some(p) = &prev {
-                    let orphan_guest =
-                        p.role == UserRole::Guest && users::identities(&tx, &p.id)?.is_empty();
+                    let orphan_guest = users::identities(&tx, &p.id)?.is_empty();
                     users::move_platform(&tx, &p.id, &target.id, &ident.platform, orphan_guest)?;
                     if orphan_guest {
                         users::delete(&tx, &p.id)?;
@@ -217,7 +289,7 @@ impl Engine {
                     }
                 }
                 tx.commit().db()?;
-                Ok(Some(Linked {
+                Ok(Done::Linked(Linked {
                     target,
                     previous: prev.map(|p| p.id),
                     removed,
@@ -225,12 +297,21 @@ impl Engine {
                 }))
             })
             .await?;
-        let Some(linked) = linked else {
-            self.note_link_failure(key, now);
-            return Ok(ignored(
-                i18n.t(Some(&default_locale), "engine-link-invalid"),
-                None,
-            ));
+        let linked = match done {
+            Done::Linked(l) => l,
+            Done::Taken => {
+                return Ok(answer(
+                    i18n.t(Some(&default_locale), "engine-link-taken"),
+                    None,
+                ));
+            }
+            Done::Invalid => {
+                self.note_link_failure(key, now);
+                return Ok(answer(
+                    i18n.t(Some(&default_locale), "engine-link-invalid"),
+                    None,
+                ));
+            }
         };
         if let Ok(mut m) = self.inner.media.link_failures.lock() {
             m.remove(&key);
@@ -238,7 +319,7 @@ impl Engine {
         let name = linked.target.display_name.clone();
         let locale = linked.target.locale.clone();
         if linked.already {
-            return Ok(ignored(
+            return Ok(answer(
                 i18n.t_args(Some(&locale), "engine-link-already", &[("name", &name)]),
                 Some(linked.target.id),
             ));
@@ -264,9 +345,53 @@ impl Engine {
             moved_from = ?linked.previous,
             "platform account linked with a code"
         );
-        Ok(ignored(
+        Ok(answer(
             i18n.t_args(Some(&locale), "engine-link-done", &[("name", &name)]),
             Some(linked.target.id),
         ))
+    }
+}
+
+/// Minutes an account has to answer the link question.
+const LINK_ANSWER_MINUTES: i64 = 10;
+
+enum Check {
+    Invalid,
+    Taken,
+    Already(User),
+    Ask(User),
+}
+
+enum Done {
+    Invalid,
+    Taken,
+    Linked(Linked),
+}
+
+/// A code may only take over an account that belongs to a guest without a
+/// login. Accounts of members, admins, the owner and anyone who signs in
+/// stay put; an admin can move them in the settings.
+fn movable(c: &oshi_store::Connection, user: &User) -> Result<bool> {
+    Ok(user.role == UserRole::Guest && !oshi_store::logins::has_login(c, &user.id)?)
+}
+
+fn is_yes(text: &str, word: &str) -> bool {
+    let t = text
+        .trim()
+        .trim_start_matches('/')
+        .trim_end_matches(['.', '!'])
+        .to_lowercase();
+    t == "yes" || t == "y" || t == word.trim().to_lowercase()
+}
+
+/// A notice that answers what the sender just did.
+fn answer(notice: String, user: Option<UserId>) -> Receipt {
+    Receipt {
+        status: ReceiptStatus::Ignored,
+        chat_id: None,
+        message_id: None,
+        user_id: user,
+        notice: Some(notice),
+        answer: true,
     }
 }

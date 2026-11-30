@@ -103,9 +103,9 @@ pub async fn scene(api: &Api, c: SceneCmd) -> anyhow::Result<()> {
                     oshi_i18n::t("cli-scene-private")
                 };
                 let bg = if sc["background"].is_string() {
-                    ""
+                    String::new()
                 } else {
-                    "  (no background)"
+                    format!("  {}", oshi_i18n::t("cli-scene-no-background"))
                 };
                 println!(
                     "{:<20} {:<24} {:<8} {public}{bg}",
@@ -236,14 +236,20 @@ pub async fn live2d(api: &Api, c: Live2dCmd) -> anyhow::Result<()> {
                     " "
                 };
                 println!("{mark} {:<24} {}", s(&m, "id"), s(&m, "name"));
-                println!("    motions: {}", groups.join(", "));
+                println!(
+                    "    {}",
+                    oshi_i18n::ta("cli-live2d-motions", &[("list", &groups.join(", "))])
+                );
                 let ex: Vec<String> = m["expressions"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .filter_map(|e| e.as_str().map(str::to_string))
                     .collect();
-                println!("    expressions: {}", ex.join(", "));
+                println!(
+                    "    {}",
+                    oshi_i18n::ta("cli-live2d-expressions", &[("list", &ex.join(", "))])
+                );
             }
         }
         Live2dCmd::Add { file, name } => {

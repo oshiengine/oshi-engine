@@ -135,13 +135,17 @@ pub async fn download(
         return Err(ApiError(Error::forbidden("this key cannot read that file")));
     }
     let bytes = s.engine.media_bytes(&id).await?;
-    let inline = ["image/", "audio/", "video/", "application/pdf"]
-        .iter()
-        .any(|p| rec.mime.starts_with(p));
+    // Rows stored before 0.8.1 may hold any type the client sent.
+    let mime = if oshi_runtime::servable_mime(&rec.mime) {
+        rec.mime.as_str()
+    } else {
+        "application/octet-stream"
+    };
+    let inline = mime != "application/octet-stream";
     let disposition = format!(
         "{}; filename=\"{}\"",
         if inline { "inline" } else { "attachment" },
-        disposition_name(rec.name.as_deref(), &rec.id, &rec.mime)
+        disposition_name(rec.name.as_deref(), &rec.id, mime)
     );
     let mut resp = bytes.into_response();
     let h = resp.headers_mut();
@@ -149,12 +153,9 @@ pub async fn download(
         HeaderValue::from_str(v)
             .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream"))
     };
-    h.insert(header::CONTENT_TYPE, value(&rec.mime));
+    h.insert(header::CONTENT_TYPE, value(mime));
     h.insert(header::CONTENT_DISPOSITION, value(&disposition));
-    h.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
+    crate::file_headers(h);
     h.insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, max-age=86400"),

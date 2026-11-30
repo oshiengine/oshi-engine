@@ -6,7 +6,7 @@ Every path outside `/v1` and `/health` belongs to the web UI (see [Web UI](#web-
 
 ## Keys
 
-Send `Authorization: Bearer oshi_<prefix>_<secret>`. WebSocket clients may use `?token=` instead. Only the SHA-256 of the secret is stored; the token is shown once.
+Send `Authorization: Bearer oshi_<prefix>_<secret>`. WebSocket clients may use `?token=` on `/v1/events`; no other route reads a key from the URL. Only the SHA-256 of the secret is stored; the token is shown once.
 
 | Level | Default scopes | Notes |
 |---|---|---|
@@ -18,6 +18,10 @@ Send `Authorization: Bearer oshi_<prefix>_<secret>`. WebSocket clients may use `
 
 Scopes can be narrowed at creation. Nobody can create a key above their own level or with scopes they do not have.
 
+A `user` key whose user is turned off, or waits for approval, gets 403 everywhere except `/v1/auth/me`, `/v1/auth/logout`, `/v1/events`, `POST /v1/messages` (which answers `pending` or `ignored`), and reading its own chats, the clock, her profile and presence. Turning a user off or on, or deleting it, takes effect on the next request.
+
+Some things decide what code runs on the server, so only an `owner` key may do them, even though admins have the scope: changing `updates.*`, `modules.registry_url` or `live2d.core_url` in `PUT /v1/settings`, installing a module from a `path`, installing Cubism Core, and adding, moving or removing accounts of the owner user (and link codes for it).
+
 A login session from the web UI is an ordinary key of this kind, named `session <username>`, with `login_id` set and an expiry (see [Logins](#logins-and-the-first-start-setup)).
 
 ## Routes
@@ -25,13 +29,13 @@ A login session from the web UI is an ordinary key of this kind, named `session 
 ```
 GET  /health                                   public: {status, version, now}
 GET  /v1/ui                                    public: the UI parts and their URLs
-GET  /v1/status                                status:read
+GET  /v1/status                                status:read, not user keys
 GET  /v1/time                                  server clock
 GET  /v1/i18n/{locale}                         public: Fluent source for the UI
 GET  /v1/settings | PUT /v1/settings           settings:read / settings:write (secrets masked as ••••)
 GET  /v1/settings/locked                       settings:read   paths set from env
 GET  /v1/settings/schema                       settings:read   a type hint per settings path
-GET  /v1/queue                                 status:read     replies waiting and the turn running now
+GET  /v1/queue                                 status:read, not user keys: replies waiting and the turn running now
 GET  /v1/models/profiles | /v1/models/check    settings:read
 GET  /v1/watcher/incidents                     admin
 
@@ -56,13 +60,13 @@ POST /v1/tools/results                         tools:provide  ToolResult
 GET  /v1/events                                events:subscribe (WebSocket)
 
 POST /v1/modules/hello                         module key for itself, or admin
-GET  /v1/modules/self/settings                 module key
+GET  /v1/modules/self/settings                 module-level key only
 
 GET/POST          /v1/users                    users:read / users:write
 GET/PATCH/DELETE  /v1/users/{id}
-POST              /v1/users/{id}/identities
-POST              /v1/users/{id}/link-codes   users:write, or a user key for itself
-DELETE            /v1/users/{id}/identities/{platform}/{external_id}
+POST              /v1/users/{id}/identities                          users:write (owner's accounts: owner only)
+POST              /v1/users/{id}/link-codes   users:write, or a user key for itself (owner's: owner only)
+DELETE            /v1/users/{id}/identities/{platform}/{external_id}   only an account of {id}
 GET               /v1/users/{id}/features
 PUT               /v1/users/{id}/features/{feature}   {"enabled": true|false|null}
 GET/PATCH         /v1/users/{id}/relationship         {"priority_bias": -1..1}
@@ -70,7 +74,7 @@ GET/PUT           /v1/users/{id}/profile              memory:read / memory:write
 GET/POST          /v1/keys | DELETE /v1/keys/{id}     keys:manage
 
 GET/PUT  /v1/character/personality | /v1/character/profile
-GET      /v1/character/emotion | /v1/character/life?date= | /v1/character/presence
+GET      /v1/character/emotion | /v1/character/life?date= (not user keys) | /v1/character/presence
 GET      /v1/character/album                  character:read
 POST     /v1/character/album                  character:write  raw image + ?description=&tags=, or JSON
 PATCH/DELETE /v1/character/album/{id}         character:write
@@ -96,8 +100,9 @@ PATCH/DELETE /v1/live2d/models/{id}            admin
 GET      /v1/live2d/active                     character:read   the active model with signed URLs
 GET      /v1/live2d/files/{token}/{*path}      public, signed: files of the active model
 GET      /v1/live2d/core                       character:read   Cubism Core status
-POST     /v1/live2d/core/fetch                 admin: {"accept_license": true}
-PUT/DELETE /v1/live2d/core                     admin: raw live2dcubismcore.min.js body
+POST     /v1/live2d/core/fetch                 owner: {"accept_license": true}
+PUT      /v1/live2d/core                       owner: raw live2dcubismcore.min.js body
+DELETE   /v1/live2d/core                       admin
 GET      /v1/live2d/core.js                    public: Cubism Core for the browser
 
 GET  /v1/modules | /v1/store?q=                modules:read
@@ -160,7 +165,7 @@ People sign in to the web UI with a username and password. Passwords are stored 
  "scopes": ["status:read", "…"], "user_id": "…", "login_id": "…", "username": "admin"}
 ```
 
-The token is a normal API key: send it as `Authorization: Bearer` (or `?token=` on the event stream). It has the login's level and that level's default scopes, acts as the login's user, and expires after `auth.session_days` (30). A wrong username or password is 401 with the same message either way; a disabled login with the right password is 403. Failed attempts count per username and per client address. After `auth.max_failed_logins` (10) within `auth.failed_login_window_minutes` (15) the next attempts get 429 `rate_limited` until the oldest failure leaves the window; a successful login clears the username's count. The client address is the TCP peer, or the last `X-Forwarded-For` entry when the peer is a loopback or private address (a reverse proxy).
+The token is a normal API key: send it as `Authorization: Bearer` (or `?token=` on the event stream). It has the login's level and that level's default scopes, acts as the login's user, and expires after `auth.session_days` (30). A wrong username or password is 401 with the same message either way; a disabled login with the right password is 403. Failed attempts count per username and per client address. After `auth.max_failed_logins` (10) within `auth.failed_login_window_minutes` (15) the next attempts get 429 `rate_limited` until the oldest failure leaves the window; a successful login clears the username's count. An attempt counts as failed from the moment it starts until the password checks out, so parallel attempts cannot all get past the limit. Password hashing runs a few at a time (one per CPU, 2 to 8); a request that waits more than 15 s for a turn gets 503. The client address is the TCP peer, or the last `X-Forwarded-For` entry when the peer is a loopback or private address (a reverse proxy).
 
 `POST /v1/auth/logout` revokes the calling key if it is a session and answers `{"revoked": true}`; other keys answer `{"revoked": false}` and keep working.
 
@@ -187,7 +192,7 @@ The token is a normal API key: send it as `Authorization: Bearer` (or `?token=` 
 
 `auth.signup` decides who can create their own login: `off`, `invite` (the default) or `open`. `GET /v1/auth/signup` (public) answers `{"mode", "min_password"}`.
 
-`POST /v1/auth/signup` (public) with `{"username", "password", "display_name"?, "invite"?}` creates a `user` level login and answers like a login, plus `pending` and `display_name`. With an invite code the login acts as the user the invite names, or a new member when it names none. With `open` and no code, a new guest is made and `users.unknown_users` applies: `ignore` refuses the sign-up, `pending` creates the user disabled until an admin approves it (she does not answer before), `guest` lets them chat at once. Wrong invite codes count like failed logins (429 after too many).
+`POST /v1/auth/signup` (public) with `{"username", "password", "display_name"?, "invite"?}` creates a `user` level login and answers like a login, plus `pending` and `display_name`. With an invite code the login acts as the user the invite names, or a new member when it names none. With `open` and no code, a new guest is made and `users.unknown_users` applies: `ignore` refuses the sign-up, `pending` creates the user disabled until an admin approves it (she does not answer before), `guest` lets them chat at once. Wrong invite codes count like failed logins (429 after too many). Mode and invite code are checked before the password is hashed.
 
 `POST /v1/auth/invites` (users:write) with `{"user_id"?, "note"?}` answers the invite with its `code` (`XXXX-XXXX`, shown once) and `url`, the web chat address with `#signup/<code>`. An invite for an existing user is how someone she knows from Telegram gets a web login that shares the same chats and memories. Codes work once and for `auth.invite_days`. `GET /v1/auth/invites` lists them without codes, `DELETE` withdraws one.
 
@@ -315,7 +320,7 @@ Browsers may call the API from `server.public_url`, `server.chat_url`, `server.n
  "reply_to_external_id": null, "sent_at": "2026-11-29T20:14:00Z", "addressed": true}
 ```
 
-`addressed` is false for group messages that do not mention her; they are stored for context but get no reply. On a platform served by a UI part (`novel`, later `webchat`), a user key, or an admin key bound to a user, posts as its own user: the engine ignores `sender` and, for `novel`, also `chat` (every user has one novel chat), so both can be left out. Modules must send `chat.id` and `sender.id`. For `novel` the receipt is `accepted` with a `notice` such as "Mika is not here. Your words wait until you meet." when she is elsewhere or asleep; see [novel.md](novel.md). The receipt status is `accepted`, `duplicate` (same `external_id`), `ignored` (unknown sender, disabled user or feature, a `/link` message; `notice` holds text the module may show) or `pending` (waiting for owner approval).
+`addressed` is false for group messages that do not mention her; they are stored for context but get no reply. On a platform served by a UI part (`novel`, later `webchat`), a user key, or an admin key bound to a user, posts as its own user: the engine ignores `sender` and, for `novel`, also `chat` (every user has one novel chat), so both can be left out. A user key always lands in its own private chat, whatever `chat` says, its `sent_at` is ignored, and it gets 403 on a platform a connected module serves (it cannot write into someone's Telegram chat). Modules must send `chat.id` and `sender.id`. Text longer than 8000 characters gets 400. For `novel` the receipt is `accepted` with a `notice` such as "Mika is not here. Your words wait until you meet." when she is elsewhere or asleep; see [novel.md](novel.md). The receipt status is `accepted`, `duplicate` (same `external_id`), `ignored` (unknown sender, disabled user or feature, a `/link` message or the answer to its question; `notice` holds text the module may show) or `pending` (waiting for owner approval). When `answer` is true the notice answers what the sender just did and should be shown every time.
 
 An attachment can carry a `media_id` from `POST /v1/media`: `{"kind": "image", "media_id": "0193…"}`. Kinds are `image`, `audio`, `video`, `file` and `sticker` (`name` holds the emoji). The sender must have uploaded the file and it must not belong to another message yet; otherwise the id is dropped. The message is stored at once and the receipt comes back before anything is read. When the user has `attachments` on, photos are described by `llm.vision` and audio is transcribed by `llm.transcription` in the background, then the stored text becomes e.g.
 
@@ -328,9 +333,9 @@ or `[voice message, 12 s] are we still on for tonight?`. Without those models a 
 
 ## Media
 
-`POST /v1/media` takes the file as the raw body. `Content-Type` is the type the client claims and `?name=` the file name. The answer is `{"id", "mime", "size", "name"}`. The stored type comes from the file's first bytes: JPEG, PNG, GIF, WebP, BMP, HEIC/HEIF/AVIF, Ogg, MP3/AAC, M4A/MP4, WebM, WAV, FLAC, AMR, PDF. Audio and video that cannot be recognised keep the claimed `audio/*` or `video/*` type; anything else becomes `application/octet-stream`, so nothing uploaded is ever served as HTML or SVG. Files larger than `media.max_upload_mb` get 413. A file uploaded by a user key, or by an admin key that belongs to a user (the owner signed in to the web chat), is that user's and can be attached to their message.
+`POST /v1/media` takes the file as the raw body. `Content-Type` is the type the client claims and `?name=` the file name. The answer is `{"id", "mime", "size", "name"}`. The stored type comes from the file's first bytes: JPEG, PNG, GIF, WebP, BMP, HEIC/HEIF/AVIF, Ogg, MP3/AAC, M4A/MP4, WebM, WAV, FLAC, AMR, PDF. Audio and video that cannot be recognised keep the claimed type only when it is a plain `audio/<name>` or `video/<name>` (lowercase letters, digits, `.+-`, no parameters or commas); anything else becomes `application/octet-stream`, so nothing uploaded is ever served as HTML or SVG. Files larger than `media.max_upload_mb` get 413. A file uploaded by a user key, or by an admin key that belongs to a user (the owner signed in to the web chat), is that user's and can be attached to their message. A user key can upload only while its user has `attachments` on and a chat client takes files (an extension turns on photos or voice), and at most 100 files and ten times `media.max_upload_mb` a day (429 after that).
 
-`GET /v1/media/{id}` returns the bytes with their type, `X-Content-Type-Options: nosniff` and a `Content-Disposition` (inline for images, audio, video and PDF). Module keys and admins can read every file. A user key can read files it uploaded and files sent in that user's chats, including her album photos. Viewer keys get 403.
+`GET /v1/media/{id}` returns the bytes with their type, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox` and a `Content-Disposition` (inline for images, audio, video and PDF). A stored type outside that list is sent as `application/octet-stream`. Scene backgrounds, Live2D files and extension files get the same headers. Module keys and admins can read every file. A user key can read files it uploaded and files sent in that user's chats, including her album photos. Viewer keys get 403.
 
 Files are kept for `media.retention_days` (30); the life tick removes older ones every hour. Album photos are pinned and never removed.
 
@@ -351,7 +356,7 @@ Photos of her that she can send with `send_photo`. Each entry is `{"id", "media_
 
 `links` comes from the `link_url` of each connected module. The person opens a link, or sends `/link K7QM4XPA` from the account they want to link. Codes have 8 characters without look-alikes (no 0/O, 1/I/L), are stored as SHA-256, work once and expire after 15 minutes. A user keeps at most 3 open codes; a new one drops the oldest.
 
-The engine handles `/link <code>` (any case, `/link@bot <code>` too) before the unknown-user policy, on every platform, and never stores the message. The receipt is `ignored` with a `notice` in the user's language: linked to the user, already linked, or "not valid or expired". If the account belonged to another user, it moves to the new one together with that user's chats and messages on this platform. A guest left with no accounts is deleted after its memories move over. After 5 wrong codes in an hour, an account gets "too many wrong codes" until the hour is over.
+The engine handles `/link <code>` (any case, `/link@bot <code>` too) before the unknown-user policy, on every platform, and never stores the message. A valid code does not link yet: the receipt is `ignored`, with `answer: true` and a `notice` that names the user and asks for a yes ("Link this account to Ana? Your chats here will move to Ana, who can then read them."). The next message from that account, within 10 minutes, is the answer and is not stored either: `yes` (or `y`) links, anything else cancels. Other notices say already linked, "not valid or expired", or that the account belongs to someone. A code moves an account only when it is new or belongs to a guest without a login; an account of a member, admin, the owner or anyone who signs in stays put, and only an admin can move it with `POST /v1/users/{id}/identities`. A moved account takes that guest's chats and messages on this platform along, and a guest left with no accounts is deleted after its memories move over. After 5 wrong codes in an hour, an account gets "too many wrong codes" until the hour is over.
 
 ## Events
 

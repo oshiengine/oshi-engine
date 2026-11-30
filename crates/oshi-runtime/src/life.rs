@@ -105,8 +105,11 @@ pub(crate) async fn ticker(engine: Engine) {
             _ = shutdown.changed() => break,
         }
         ticks += 1;
-        if let Err(e) = tick(&engine, secs, ticks).await {
-            tracing::warn!(error = %e, "life tick failed");
+        let e = engine.clone();
+        match tokio::spawn(async move { tick(&e, secs, ticks).await }).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => tracing::warn!(error = %e, "life tick failed"),
+            Err(e) => tracing::error!(error = %e, "life tick panicked"),
         }
     }
 }

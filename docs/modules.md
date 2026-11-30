@@ -73,7 +73,7 @@ emoji = "😂"                    # she picks stickers by emoji
 file = "assets/laugh.svg"       # svg, png, webp or gif
 ```
 
-Theme and sticker files must be inside `files`, and install refuses an extension whose listed files are missing. Only the `files` directory is served, at `/v1/ui/<part module>/ext/<extension id>/<path>`, without a key. `GET /v1/ui/<part module>/extensions` lists the enabled extensions with URLs; the part loads them at start.
+Theme and sticker files must be inside `files`, and install refuses an extension whose listed files are missing. Only the `files` directory is served, at `/v1/ui/<part module>/ext/<extension id>/<path>`, without a key, and only styles, images and fonts (`css`, `svg`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, `woff`, `woff2`, `ttf`, `otf`), with `Content-Security-Policy: sandbox`. `GET /v1/ui/<part module>/extensions` lists the enabled extensions with URLs; the part loads them at start.
 
 Extensions also decide what the platform can do. Stickers make `send_sticker` available to her there, with their emoji; `image` lets people send photos and lets her send album photos (`send_photo`); `audio` lets people send voice messages and audio files. Without an extension the web chat is text only, and files of other kinds are dropped from messages. The first-party extensions are `webchat-themes`, `webchat-stickers` and `webchat-attachments`.
 
@@ -152,7 +152,7 @@ Hello fields besides platforms, tools and features:
 - Forward platform messages with `client.send(&InboundMessage { .. })`. Set `external_id` so retries are deduplicated, and `addressed = false` for group messages that do not mention her.
 - Photos, voice messages and audio: upload the bytes with `client.upload_media(bytes, mime, name)` first and put the returned id in `Attachment::media_id`. The engine checks the type itself, describes photos and transcribes audio. For voice messages, put the length in `description` (`"12 s"`). Only the module that uploaded a file can attach it, once.
 - Deliver `message_outbound` events in order per chat. Show the typing indicator for `typing_ms` first. An outbound message can carry attachments, always on the last bubble of a reply, and its `text` can be empty when she only sends a sticker or a photo: `{"kind": "image", "media_id": ...}` is an album photo (download it with `client.download_media(id)`), `{"kind": "sticker", "name": "😂"}` is a sticker picked by emoji.
-- Send the text of `/link <code>` as an ordinary message. The receipt's `notice` says whether it worked; show it to the person.
+- Send the text of `/link <code>` as an ordinary message. The receipt's `notice` asks the person to confirm with a yes, which they send as their next message; show it to them. Show every notice whose receipt has `answer: true`, since it answers what the person just did.
 - Show `presence` as an online status if the platform supports it.
 - Tools: declare them in hello; answer `tool_invoke` events with `client.tool_result(..)` within 30 seconds.
 - Features: declare per-user switches in hello (e.g. `("calendar", false)`); the engine filters tools by them.

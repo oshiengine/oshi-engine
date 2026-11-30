@@ -148,8 +148,24 @@ impl DataPaths {
         ] {
             std::fs::create_dir_all(d)?;
         }
+        // Keys, settings and chats live here: only the engine's user may
+        // look inside. Best effort, the directory may belong to someone else.
+        let _ = make_private(&self.root, true);
         Ok(())
     }
+}
+
+/// Sets `path` to 0700 (directories) or 0600 (files). Does nothing off Unix.
+pub fn make_private(path: &Path, dir: bool) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if dir { 0o700 } else { 0o600 };
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+    }
+    #[cfg(not(unix))]
+    let _ = (path, dir);
+    Ok(())
 }
 
 /// Writes a file atomically: temp file in the same directory, fsync, rename.
@@ -164,7 +180,14 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
         .unwrap_or_else(|| "file".into());
     let tmp = dir.join(format!(".{name}.tmp-{}", std::process::id()));
     {
-        let mut f = std::fs::File::create(&tmp)?;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&tmp)?;
         f.write_all(contents)?;
         f.sync_all()?;
     }

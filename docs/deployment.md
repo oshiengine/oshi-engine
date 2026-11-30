@@ -4,7 +4,7 @@
 
 One image, `ghcr.io/oshiengine/oshi-engine:<tag>`, for every variant, built for amd64 and arm64 by the release workflow. Tags: the exact version (`0.6.0`), `major.minor` (`0.6`), `beta` for every release, and `stable` and `latest` for releases that are not prereleases.
 
-- Entrypoint `oshi serve` (the launcher, under `tini`), data in the `/data` volume (`OSHI_HOME=/data`), API and UI on port 7420 (`OSHI_BIND=0.0.0.0:7420`). It runs as user `oshi` (uid 1000).
+- Entrypoint `oshi serve` (the launcher, under `tini`), data in the `/data` volume (`OSHI_HOME=/data`), API and UI on port 7420 (`OSHI_BIND=0.0.0.0:7420`). It runs as user `oshi` (uid 1000). The engine keeps its data directory at mode 0700, so only its own user can look inside, and writes the database and `oshi.toml` as 0600, on bare metal too.
 - The image carries a local store under `/opt/oshi/store`: an `index.json` plus the tarballs of every first-party module of that release. On first start, the modules named in `OSHI_INSTALL_MODULES` (comma separated, or `all`) are installed from it into `/data/modules`, so a fresh deployment works offline. Each module is installed once per volume: one you remove later does not come back. Updates come from the online store.
 - `OSHI_AUTO_INIT=1` (set in the image) turns an empty `/data` into an instance on first start, like `oshi init`: a small `oshi.toml`, the personality template, the default scenes, the owner user and an owner key in `/data/cli.key`. Everything else comes from the env file and the defaults. The settings UI then shows a one-time setup screen to create the owner login. It asks for a setup code, which the engine writes to the container log on every start until the first login exists:
 

@@ -144,10 +144,33 @@ Choices made while working through the roadmap without the owner at hand. Each e
 - The personality template's instructions were sent to the model as her personality. Template guidance is now in `<!-- -->` notes, which are never sent, and headings with nothing under them are dropped. The unedited template sends nothing.
 - `oshi module config <id> <key> <value>` took `<key>` as the global `--key` API key and failed with 401. Fixed.
 
+## Final code review (0.8.1)
+
+A read-only review after 0.8.0 found 21 issues (R1 to R21). Fixed in 0.8.1:
+
+- R1: an uploaded file with a type like `audio/x,text/html` was served as a page on the engine's origin, which could steal a signed-in owner's key. Claimed types are kept only when they are a plain `audio/<name>` or `video/<name>`; older rows are checked again on download; every stored file goes out with `Content-Security-Policy: sandbox`; `?token=` works only on `/v1/events`.
+- R2: a user key could post into anyone's chat on any platform. User keys now always land in their own private chat, get 403 on platforms a module serves, and cannot set `sent_at`.
+- R3: a link code could pull the owner's Telegram account, with its history, into a stranger's user. Codes now ask "Link this account to <name>?" and link only on a yes, and they only move accounts that are new or belong to a guest without a login. Others need an admin. `Receipt.answer` tells modules to always show these notices; Telegram 0.2.1 does.
+- R4: many parallel logins could each run argon2 (19 MiB) and exhaust memory. Hashing runs a few at a time, waits at most 15 s (then 503), attempts count as failed until the password checks out, and sign-up checks the invite before hashing.
+- R5, R6: `/v1/status`, `/v1/queue` and `/v1/character/life` refuse user keys. Keys of a turned-off or pending user only reach who-am-I, logout, events, posting (which answers pending) and reading their own chats. People upload only with `attachments` on, while a chat client takes files, and at most 100 files and ten times `media.max_upload_mb` a day. These are fixed limits, not settings.
+- R8: admins could change what code the server runs. `updates.*`, `modules.registry_url`, `live2d.core_url`, installs from a path, Cubism Core and the owner's linked accounts are owner only. `GET /v1/modules/self/settings` needs a real module key. Removing an account checks that it belongs to the user in the URL.
+- R9: the data directory is set to 0700 on every start and the database, its WAL and the files the engine saves are 0600, so the calendar passwords note above holds on bare metal too. Log files keep the default mode; the 0700 directory already hides them.
+- Smaller ones: calendar fetches use web and CalDAV ports only (80, 443, 5232, 8008, 8080, 8443); names are put on one line and stripped of markup before they reach a prompt; provider header values are masked; messages over 8000 characters are refused; indexes for duplicate checks and last contact (migration 6); a panic in a reply, tick or background job no longer stops the worker; `EmotionState` no longer reads the clock; the Cubism Core download is capped while it streams; signed URL tokens and queries are kept out of request logs; extension files are limited to styles, images and fonts.
+- R18: CLI output moved to `locales/en`. R19: the release workflow runs the CI checks before it builds.
+
+Left as they are:
+
+- R7: the browser module's headless Chrome resolves names itself, so DNS rebinding could reach a private address while rendering. The fetch path is guarded, and rendering is off unless `render_url` is set, which `docker-compose-full.yml` does. A filtering proxy in the module is the real fix and is a feature of its own; until then the Chrome container in the full stack should not share a network with private services.
+- R10: per-username login limits let someone keep a known username locked out. The owner can still use `cli.key`. A trusted-proxy setting and IPv6 /64 buckets wait until someone runs behind several proxies.
+- R11 (throttling calendar adds), R14 (message rate per user, WebSocket and session caps), R15 (caching the module list for UI requests) and R17 (short-lived WebSocket tickets) are small next to the fixed ones and would need new settings or protocol changes.
+- R19 (signed artifacts): needs a signing key the owner keeps; for now the sha256 comes over HTTPS from GitHub.
+
 ## For the owner to do by hand
 
 - Make the Docker image public: github.com/orgs/oshiengine/packages, oshi-engine, Package settings, Change visibility, Public. GitHub has no API for package visibility, so the release workflow pushes it private. Until then `docker pull ghcr.io/oshiengine/oshi-engine` and the compose files only work for accounts with access.
 - Open the pull request that adds `dokploy/oshi-engine/` to `Dokploy/templates`, if you want the template in the Dokploy store.
+- Existing Dokploy services made from the template keep their old `OSHI_INSTALL_MODULES`; add `webchat-themes,webchat-stickers,webchat-attachments` there to get stickers, photos and themes in the web chat.
+- Try a personal Google Calendar secret iCal address once; only Google's public holiday feed was tested.
 
 ## Docker and Dokploy (0.6)
 

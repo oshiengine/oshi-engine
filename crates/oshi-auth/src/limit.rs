@@ -57,6 +57,19 @@ impl RateLimiter {
         }
     }
 
+    /// Takes back the latest failure of `key`: an attempt counted in
+    /// advance that turned out right.
+    pub fn undo(&self, key: &str) {
+        if let Ok(mut map) = self.fails.lock()
+            && let Some(list) = map.get_mut(key)
+        {
+            list.pop_back();
+            if list.is_empty() {
+                map.remove(key);
+            }
+        }
+    }
+
     /// Forgets the failures of `key`, e.g. after a successful login.
     pub fn clear(&self, key: &str) {
         if let Ok(mut map) = self.fails.lock() {

@@ -7,7 +7,7 @@ use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use oshi_core::scope::Scope;
+use oshi_core::scope::{AccessLevel, Scope};
 use oshi_core::{Error, feature};
 use oshi_runtime::signing::FileKind;
 use serde::Deserialize;
@@ -23,6 +23,18 @@ fn require_admin(auth: &Auth) -> Result<(), ApiError> {
     auth.require(Scope::CharacterWrite)?;
     if !auth.0.is_admin() {
         return Err(ApiError(Error::forbidden("only admins manage Live2D")));
+    }
+    Ok(())
+}
+
+/// Cubism Core runs as a script on the novel page, so only the owner
+/// chooses it.
+fn require_owner(auth: &Auth) -> Result<(), ApiError> {
+    require_admin(auth)?;
+    if auth.0.level < AccessLevel::Owner {
+        return Err(ApiError(Error::forbidden(
+            "only the owner installs Cubism Core",
+        )));
     }
     Ok(())
 }
@@ -174,10 +186,7 @@ pub async fn file(
     let mut resp = bytes.into_response();
     let h = resp.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
-    h.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
+    crate::file_headers(h);
     h.insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, max-age=43200"),
@@ -202,7 +211,7 @@ pub async fn core_fetch(
     auth: Auth,
     Json(b): Json<FetchBody>,
 ) -> ApiResult<Json<Value>> {
-    require_admin(&auth)?;
+    require_owner(&auth)?;
     if !b.accept_license {
         return Err(ApiError(Error::invalid(format!(
             "Cubism Core is proprietary; accept its license ({}) with accept_license: true",
@@ -219,7 +228,7 @@ pub async fn core_put(
     headers: HeaderMap,
     body: Body,
 ) -> ApiResult<Response> {
-    require_admin(&auth)?;
+    require_owner(&auth)?;
     let max = 8 << 20;
     let Some(bytes) = read_body(&headers, body, max).await else {
         return Ok(too_large("Cubism Core", max));

@@ -341,6 +341,35 @@ pub fn take_link_code(c: &Connection, hash: &str, now: DateTime<Utc>) -> Result<
     Ok(Some(user.parse()?))
 }
 
+/// Files and bytes `user` uploaded since `since`.
+pub fn uploads_since(c: &Connection, user: &UserId, since: DateTime<Utc>) -> Result<(u64, u64)> {
+    c.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM media
+         WHERE user_id = ?1 AND owner = 'user' AND created_at > ?2",
+        params![user.to_string(), fmt_ts(&since)],
+        |r| {
+            Ok((
+                r.get::<_, i64>(0)?.max(0) as u64,
+                r.get::<_, i64>(1)?.max(0) as u64,
+            ))
+        },
+    )
+    .db()
+}
+
+/// The user a valid code links to, leaving the code in place.
+pub fn peek_link_code(c: &Connection, hash: &str, now: DateTime<Utc>) -> Result<Option<UserId>> {
+    let user: Option<String> = c
+        .query_row(
+            "SELECT user_id FROM link_codes WHERE hash = ?1 AND expires_at > ?2",
+            params![hash, fmt_ts(&now)],
+            |r| r.get(0),
+        )
+        .optional()
+        .db()?;
+    user.map(|u| u.parse()).transpose()
+}
+
 /// Codes of a user that are still valid.
 pub fn active_link_codes(c: &Connection, user: &UserId, now: DateTime<Utc>) -> Result<usize> {
     let n: i64 = c

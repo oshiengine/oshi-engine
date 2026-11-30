@@ -133,10 +133,7 @@ pub fn auto(paths: &DataPaths) -> anyhow::Result<bool> {
     } else {
         Some(local_timezone())
     };
-    let mut text = String::from(
-        "# Created on first start. Settings saved in the UI are written here;\n\
-         # values set in the environment win over this file.\n",
-    );
+    let mut text = format!("# {}\n", oshi_i18n::t("cli-init-auto-header"));
     if let Some(tz) = &tz {
         text.push_str(&format!("\n[character]\ntimezone = \"{tz}\"\n"));
     }

@@ -41,14 +41,23 @@ pub async fn run(api: &Api) -> anyhow::Result<()> {
                 {
                     let wait = message.typing_ms.min(2500);
                     tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
-                    println!("\r{printer_name}: {}", message.text);
+                    println!(
+                        "\r{}",
+                        oshi_i18n::ta(
+                            "cli-chat-says",
+                            &[("name", &printer_name), ("text", &message.text)]
+                        )
+                    );
                 }
                 EngineEvent::Typing {
                     platform,
                     active: true,
                     ..
                 } if platform.as_str() == Platform::TERMINAL => {
-                    eprint!("\r{printer_name} is typing…");
+                    eprint!(
+                        "\r{}",
+                        oshi_i18n::ta("cli-chat-typing", &[("name", &printer_name)])
+                    );
                 }
                 _ => {}
             }

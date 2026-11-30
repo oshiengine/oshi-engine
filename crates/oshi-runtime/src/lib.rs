@@ -57,7 +57,7 @@ use tokio::sync::{mpsc, watch};
 pub use inbound::Sender;
 pub use life::TickReport;
 pub use link::{LINK_CODE_MINUTES, LinkCode};
-pub use media::{PlatformCaps, sniff_mime};
+pub use media::{PlatformCaps, plain_av_mime, servable_mime, sniff_mime};
 pub use oshi_core::message::{Receipt, ReceiptStatus};
 pub use oshi_core::module::{ModuleHello, ModuleTool};
 
@@ -604,7 +604,7 @@ impl Engine {
             .emotion
             .read()
             .map(|e| e.clone())
-            .unwrap_or_default()
+            .unwrap_or_else(|_| EmotionState::neutral(self.now()))
     }
 
     /// Replaces how she feels. When her strongest emotion changes, admins

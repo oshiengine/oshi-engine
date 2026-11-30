@@ -131,10 +131,7 @@ pub async fn background(
         HeaderValue::from_str(&mime)
             .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream")),
     );
-    h.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
+    crate::file_headers(h);
     h.insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, max-age=43200"),

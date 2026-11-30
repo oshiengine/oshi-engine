@@ -8,6 +8,10 @@ engine-link-done = Done: this account is now linked to { $name }.
 engine-link-already = This account is already linked to { $name }.
 engine-link-invalid = That code is not valid or has expired.
 engine-link-too-many = Too many wrong codes. Try again in an hour.
+engine-link-confirm = Link this account to { $name }? Your chats here will move to { $name }, who can then read them. Reply yes to link, anything else to cancel.
+engine-link-yes = yes
+engine-link-cancelled = Not linked.
+engine-link-taken = This account already belongs to someone. Only an admin can move it, in the settings.
 engine-error-generic = Something went wrong on the server. Try again in a moment.
 
 # Novel mode: what someone sees after speaking when she cannot hear them

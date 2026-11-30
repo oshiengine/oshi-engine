@@ -49,8 +49,12 @@ pub(crate) async fn worker(engine: Engine) {
             Some(job) => {
                 engine.inner.scheduler.set_busy(true);
                 let label = format!("{:?}", job.kind);
-                if let Err(e) = run_job(&engine, job).await {
-                    tracing::error!(job = %label, error = %e, "turn failed");
+                // Its own task, so a panic ends this job and not the worker.
+                let e = engine.clone();
+                match tokio::spawn(async move { run_job(&e, job).await }).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => tracing::error!(job = %label, error = %e, "turn failed"),
+                    Err(e) => tracing::error!(job = %label, error = %e, "turn panicked"),
                 }
                 engine.inner.scheduler.set_busy(false);
             }

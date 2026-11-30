@@ -717,11 +717,20 @@ impl Engine {
         {
             return Err(Error::invalid(format!("{url} is too large")));
         }
-        let bytes = resp
-            .bytes()
+        // Read in chunks: a server may not say the length up front.
+        let mut resp = resp;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = resp
+            .chunk()
             .await
-            .map_err(|e| Error::unavailable(format!("{url}: {e}")))?;
-        self.live2d_core_install(bytes.to_vec(), Some(url)).await
+            .map_err(|e| Error::unavailable(format!("{url}: {e}")))?
+        {
+            if bytes.len() + chunk.len() > CORE_MAX_BYTES {
+                return Err(Error::invalid(format!("{url} is too large")));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        self.live2d_core_install(bytes, Some(url)).await
     }
 
     pub async fn live2d_core_bytes(&self) -> Result<Vec<u8>> {

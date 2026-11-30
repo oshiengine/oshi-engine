@@ -31,6 +31,21 @@ pub fn truncate_chars(s: &str, max: usize) -> String {
     out
 }
 
+/// Longest name a person keeps.
+pub const MAX_NAME_CHARS: usize = 60;
+
+/// A person's name fit for a prompt heading: one line, no markup or
+/// template characters, at most [`MAX_NAME_CHARS`].
+pub fn clean_name(name: &str) -> String {
+    let flat: String = name
+        .chars()
+        .filter(|c| !matches!(c, '#' | '{' | '}' | '<' | '>' | '`' | '*' | '[' | ']'))
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let one = flat.split_whitespace().collect::<Vec<_>>().join(" ");
+    one.chars().take(MAX_NAME_CHARS).collect()
+}
+
 /// `^[a-z0-9][a-z0-9-]{0,39}$`: ids of scenes and Live2D models.
 pub fn is_slug(s: &str) -> bool {
     let b = s.as_bytes();

@@ -66,8 +66,11 @@ pub(crate) async fn worker(engine: Engine, mut rx: mpsc::UnboundedReceiver<Backg
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         }
         let name = format!("{job:?}").chars().take(60).collect::<String>();
-        if let Err(e) = run(&engine, job).await {
-            tracing::warn!(job = %name, error = %e, "background job failed");
+        let e = engine.clone();
+        match tokio::spawn(async move { run(&e, job).await }).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => tracing::warn!(job = %name, error = %e, "background job failed"),
+            Err(e) => tracing::error!(job = %name, error = %e, "background job panicked"),
         }
         active.store(!rx.is_empty(), std::sync::atomic::Ordering::SeqCst);
     }

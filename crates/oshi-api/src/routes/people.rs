@@ -142,8 +142,12 @@ pub async fn update_user(
             "only the owner can change owners",
         )));
     }
-    if let Some(n) = b.display_name.filter(|n| !n.trim().is_empty()) {
-        u.display_name = n.trim().to_string();
+    if let Some(n) = b
+        .display_name
+        .map(|n| oshi_core::text::clean_name(&n))
+        .filter(|n| !n.is_empty())
+    {
+        u.display_name = n;
     }
     if let Some(r) = b.role {
         u.role = r;
@@ -167,6 +171,8 @@ pub async fn update_user(
         .db()
         .call(move |c| users::update(c, &stored))
         .await?;
+    // Keys re-read whether their user is turned off.
+    s.auth_cache.clear();
     to_json(u)
 }
 
@@ -181,8 +187,20 @@ pub async fn delete_user(
         return Err(ApiError(Error::forbidden("the owner cannot be deleted")));
     }
     s.engine.db().call(move |c| users::delete(c, &id)).await?;
+    s.auth_cache.clear();
     s.engine.delete_user_profile(&id)?;
     to_json(json!({ "deleted": true }))
+}
+
+/// Only the owner changes which accounts are the owner's: an admin who
+/// could would sign in elsewhere as the owner.
+fn owner_accounts(auth: &Auth, u: &User) -> ApiResult<()> {
+    if u.role == UserRole::Owner && auth.0.level < AccessLevel::Owner {
+        return Err(ApiError(Error::forbidden(
+            "only the owner can change the owner's accounts",
+        )));
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -200,7 +218,8 @@ pub async fn link_identity(
     Json(b): Json<LinkBody>,
 ) -> ApiResult<Json<Value>> {
     auth.require(Scope::UsersWrite)?;
-    load_user(&s, id).await?;
+    let target = load_user(&s, id).await?;
+    owner_accounts(&auth, &target)?;
     let ident = Identity {
         platform: Platform::new(b.platform),
         external_id: b.external_id.trim().to_string(),
@@ -208,6 +227,15 @@ pub async fn link_identity(
         display_name: b.display_name,
         username: b.username,
     };
+    let (platform, ext) = (ident.platform.clone(), ident.external_id.clone());
+    let prev = s
+        .engine
+        .db()
+        .call(move |c| users::find_by_identity(c, &platform, &ext))
+        .await?;
+    if let Some(prev) = &prev {
+        owner_accounts(&auth, prev)?;
+    }
     let stored = ident.clone();
     s.engine
         .db()
@@ -226,6 +254,7 @@ pub async fn create_link_code(
     let own = auth.0.level == AccessLevel::User && auth.0.user_id == Some(id);
     if !own {
         auth.require(Scope::UsersWrite)?;
+        owner_accounts(&auth, &load_user(&s, id).await?)?;
     }
     to_json(s.engine.create_link_code(id).await?)
 }
@@ -233,14 +262,19 @@ pub async fn create_link_code(
 pub async fn unlink_identity(
     State(s): State<ApiState>,
     auth: Auth,
-    Path((_id, platform, external)): Path<(UserId, String, String)>,
+    Path((id, platform, external)): Path<(UserId, String, String)>,
 ) -> ApiResult<Json<Value>> {
     auth.require(Scope::UsersWrite)?;
+    owner_accounts(&auth, &load_user(&s, id).await?)?;
     let p = Platform::new(platform);
+    // Only an account of this user.
     let removed = s
         .engine
         .db()
-        .call(move |c| users::unlink_identity(c, &p, &external))
+        .call(move |c| match users::find_by_identity(c, &p, &external)? {
+            Some(u) if u.id == id => users::unlink_identity(c, &p, &external),
+            _ => Ok(false),
+        })
         .await?;
     to_json(json!({ "removed": removed }))
 }

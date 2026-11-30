@@ -5,7 +5,7 @@ use axum::response::IntoResponse;
 use oshi_core::Error;
 use oshi_core::config::EngineConfig;
 use oshi_core::config_schema::{FieldType, settings_schema};
-use oshi_core::scope::Scope;
+use oshi_core::scope::{AccessLevel, Scope};
 use oshi_runtime::scheduler::{Job, JobKind};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -18,6 +18,7 @@ pub async fn health(State(s): State<ApiState>) -> Json<Value> {
 
 pub async fn status(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
     auth.require(Scope::StatusRead)?;
+    auth.require_not_user()?;
     Ok(Json(
         serde_json::to_value(s.engine.status().await?).map_err(Error::from)?,
     ))
@@ -44,6 +45,15 @@ fn mask_secrets(v: &mut Value) {
                 let secret = k == "api_key" || k.ends_with("token") || k.ends_with("password");
                 if secret && val.is_string() && !val.as_str().unwrap_or_default().is_empty() {
                     *val = Value::String("••••".into());
+                } else if k == "headers"
+                    && let Value::Object(headers) = val
+                {
+                    // Extra provider headers often carry a key.
+                    for h in headers.values_mut() {
+                        if h.as_str().is_some_and(|s| !s.is_empty()) {
+                            *h = Value::String("••••".into());
+                        }
+                    }
                 } else {
                     mask_secrets(val);
                 }
@@ -75,6 +85,10 @@ pub async fn get_settings(State(s): State<ApiState>, auth: Auth) -> ApiResult<Js
     Ok(Json(v))
 }
 
+/// Settings that decide which code runs on the server (engine updates,
+/// the module store, the Live2D runtime); admins cannot change them.
+const OWNER_SETTINGS: [&str; 3] = ["/updates", "/modules/registry_url", "/live2d/core_url"];
+
 /// Replaces the whole config and applies it live. Only a changed
 /// `server.bind` needs a restart. Values set from env cannot change here;
 /// attempts are listed in `locked_ignored`.
@@ -86,6 +100,16 @@ pub async fn put_settings(
     auth.require(Scope::SettingsWrite)?;
     let current = serde_json::to_value(s.engine.config()).map_err(Error::from)?;
     unmask(&mut body, &current);
+    if auth.0.level < AccessLevel::Owner
+        && let Some(path) = OWNER_SETTINGS
+            .iter()
+            .find(|p| body.pointer(p) != current.pointer(p))
+    {
+        return Err(ApiError(Error::forbidden(format!(
+            "only the owner can change {}",
+            path.trim_start_matches('/').replace('/', ".")
+        ))));
+    }
     let cfg: EngineConfig =
         serde_json::from_value(body).map_err(|e| Error::invalid(format!("settings: {e}")))?;
     let applied = s.engine.apply_config(cfg).await?;
@@ -181,6 +205,7 @@ fn job_kind(k: &JobKind) -> (&'static str, Option<&'static str>) {
 /// waiting, and the one running now.
 pub async fn queue(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
     auth.require(Scope::StatusRead)?;
+    auth.require_not_user()?;
     let now = s.engine.now();
     let running = s.engine.running_job();
     let mut pending = s.engine.pending_jobs();

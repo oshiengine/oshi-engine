@@ -1205,7 +1205,7 @@ impl Engine {
             .and_then(|s| s.parse().ok())
             .ok_or_else(nf)?;
         let rec = self.media(id).await?.ok_or_else(nf)?;
-        if !rec.mime.starts_with("image/") {
+        if !rec.mime.starts_with("image/") || !crate::media::servable_mime(&rec.mime) {
             return Err(nf());
         }
         Ok((self.media_bytes(&id).await?, rec.mime))

@@ -541,11 +541,23 @@ pub async fn launcher(paths: &DataPaths) -> anyhow::Result<u8> {
                 marker.state = MarkerState::Committed;
                 updater.clear_marker()?;
                 updater.prune(cfg.updates.keep_backups)?;
-                eprintln!("update to {} is healthy", marker.to);
+                eprintln!(
+                    "{}",
+                    oshi_i18n::ta(
+                        "cli-serve-update-healthy",
+                        &[("version", &marker.to.to_string())]
+                    )
+                );
             } else {
                 eprintln!(
-                    "update to {} failed its health check, restoring {}",
-                    marker.to, marker.from
+                    "{}",
+                    oshi_i18n::ta(
+                        "cli-serve-update-failed",
+                        &[
+                            ("to", &marker.to.to_string()),
+                            ("from", &marker.from.to_string())
+                        ]
+                    )
                 );
                 let _ = child.kill().await;
                 let _ = child.wait().await;
@@ -587,12 +599,21 @@ pub async fn launcher(paths: &DataPaths) -> anyhow::Result<u8> {
                 }
                 if crashes.len() >= 5 {
                     eprintln!(
-                        "engine crashed {} times in 10 minutes, giving up",
-                        crashes.len()
+                        "{}",
+                        oshi_i18n::ta(
+                            "cli-serve-crash-loop",
+                            &[("count", &crashes.len().to_string())]
+                        )
                     );
                     return Ok(1);
                 }
-                eprintln!("engine exited ({other:?}), restarting");
+                eprintln!(
+                    "{}",
+                    oshi_i18n::ta(
+                        "cli-serve-engine-exited",
+                        &[("code", &format!("{other:?}"))]
+                    )
+                );
                 tokio::time::sleep(Duration::from_secs(2u64.pow(crashes.len() as u32))).await;
             }
         }

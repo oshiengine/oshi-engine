@@ -158,7 +158,8 @@ pub(crate) fn build(input: PromptInput<'_>, core: String) -> Vec<ChatMessage> {
             }
             about.push_str(&describe_relationship(r));
         }
-        section(&mut system, &format!("About {}", u.display_name), &about);
+        let name = oshi_core::text::clean_name(&u.display_name);
+        section(&mut system, &format!("About {name}"), &about);
     }
     section(&mut system, "Earlier in this conversation", input.summary);
     section(&mut system, "Memories", &input.recalled);
@@ -166,7 +167,7 @@ pub(crate) fn build(input: PromptInput<'_>, core: String) -> Vec<ChatMessage> {
     if let Some(u) = input.user {
         section(
             &mut system,
-            &format!("{}'s plans", u.display_name),
+            &format!("{}'s plans", oshi_core::text::clean_name(&u.display_name)),
             &input.plans,
         );
     }

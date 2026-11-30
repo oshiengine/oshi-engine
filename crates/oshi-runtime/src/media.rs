@@ -11,6 +11,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Mutex;
 
 use chrono::{DateTime, Duration, Utc};
+use oshi_core::feature;
 use oshi_core::ids::{ChatId, MediaId, MessageId, UserId};
 use oshi_core::message::{Attachment, AttachmentKind};
 use oshi_core::module::capability;
@@ -19,6 +20,7 @@ use oshi_core::text::truncate_chars;
 use oshi_core::tool::ToolSpec;
 use oshi_core::{Error, Result};
 use oshi_store::media::{self, AlbumEntry, MediaOwner, MediaRecord};
+use oshi_store::users;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -32,6 +34,9 @@ const MAX_TRANSCRIPT_CHARS: usize = 4000;
 /// Album entries offered to her in the `send_photo` tool.
 pub(crate) const MAX_ALBUM_IN_TOOL: usize = 40;
 
+/// Files one person may upload in a day.
+const USER_FILES_PER_DAY: u64 = 100;
+
 /// A platform account: platform and the sender id there.
 pub(crate) type Account = (Platform, String);
 
@@ -42,6 +47,8 @@ pub(crate) struct MediaState {
     pub processing: Mutex<HashMap<ChatId, usize>>,
     /// Failed link attempts per platform account.
     pub link_failures: Mutex<HashMap<Account, Vec<DateTime<Utc>>>>,
+    /// Accounts asked to confirm a link: code hash and until when.
+    pub link_pending: Mutex<HashMap<Account, (String, DateTime<Utc>)>>,
 }
 
 /// What the modules serving a platform can deliver besides text.
@@ -66,10 +73,42 @@ impl PlatformCaps {
     }
 }
 
+/// A plain `audio/x` or `video/x` type: lowercase, one token, no
+/// parameters, no commas (browsers read `a/b,text/html` as HTML).
+pub fn plain_av_mime(m: &str) -> bool {
+    let Some((top, sub)) = m.split_once('/') else {
+        return false;
+    };
+    matches!(top, "audio" | "video")
+        && (1..=64).contains(&sub.len())
+        && sub.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && sub
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '+' | '-'))
+}
+
+/// Types the engine itself gives files; anything else on a stored row is
+/// served as `application/octet-stream`.
+pub fn servable_mime(m: &str) -> bool {
+    matches!(
+        m,
+        "image/jpeg"
+            | "image/png"
+            | "image/gif"
+            | "image/webp"
+            | "image/bmp"
+            | "image/heic"
+            | "image/heif"
+            | "image/avif"
+            | "application/pdf"
+            | "application/octet-stream"
+    ) || plain_av_mime(m)
+}
+
 /// Mime type of a file from its first bytes. `declared` only picks between
 /// readings of ambiguous containers (mp4, webm). Files that cannot be
 /// recognised are `application/octet-stream`, except audio and video the
-/// client named, which stay what they were declared as.
+/// client named with a plain type, which keep it.
 pub fn sniff_mime(bytes: &[u8], declared: Option<&str>) -> String {
     let declared = declared
         .and_then(|d| d.split(';').next())
@@ -116,7 +155,7 @@ pub fn sniff_mime(bytes: &[u8], declared: Option<&str>) -> String {
         }
     } else if at(0, b"%PDF-") {
         "application/pdf"
-    } else if audio || declared.starts_with("video/") {
+    } else if plain_av_mime(&declared) {
         return declared;
     } else {
         "application/octet-stream"
@@ -264,6 +303,11 @@ impl Engine {
                 max >> 20
             )));
         }
+        if owner == MediaOwner::User
+            && let Some(user) = user_id
+        {
+            self.user_may_upload(user, bytes.len() as u64).await?;
+        }
         let rec = MediaRecord {
             id: MediaId::new(),
             mime: sniff_mime(&bytes, declared_mime),
@@ -287,6 +331,40 @@ impl Engine {
             return Err(e);
         }
         Ok(rec)
+    }
+
+    /// People upload only with the attachments feature on, while a chat
+    /// client takes files, and within a daily share: 100 files and ten
+    /// full-size files' worth of bytes.
+    async fn user_may_upload(&self, user: UserId, size: u64) -> Result<()> {
+        let u = self
+            .inner
+            .db
+            .call(move |c| users::get(c, &user))
+            .await?
+            .ok_or_else(|| Error::not_found(format!("user {user}")))?;
+        if !u.enabled || !self.feature_enabled(&u, feature::ATTACHMENTS) {
+            return Err(Error::forbidden("files are turned off for this account"));
+        }
+        let takes_files = self.ui_platforms().values().flatten().any(|p| {
+            let caps = self.platform_caps(p);
+            caps.has(capability::PHOTOS) || caps.has(capability::AUDIO_IN)
+        });
+        if !takes_files {
+            return Err(Error::forbidden("no chat here takes files"));
+        }
+        let since = self.now() - Duration::days(1);
+        let (files, bytes) = self
+            .inner
+            .db
+            .call(move |c| media::uploads_since(c, &user, since))
+            .await?;
+        if files >= USER_FILES_PER_DAY || bytes + size > self.max_upload_bytes() * 10 {
+            return Err(Error::rate_limited(
+                "too many files today, try again tomorrow",
+            ));
+        }
+        Ok(())
     }
 
     pub async fn media(&self, id: MediaId) -> Result<Option<MediaRecord>> {

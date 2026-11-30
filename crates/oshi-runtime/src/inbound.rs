@@ -31,6 +31,9 @@ pub enum Sender {
     Admin,
 }
 
+/// Longest message taken in; each one goes to the model whole.
+pub const MAX_INBOUND_CHARS: usize = 8000;
+
 fn ignored(notice: Option<String>) -> Receipt {
     Receipt {
         status: ReceiptStatus::Ignored,
@@ -38,6 +41,7 @@ fn ignored(notice: Option<String>) -> Receipt {
         message_id: None,
         user_id: None,
         notice,
+        answer: false,
     }
 }
 
@@ -45,6 +49,11 @@ impl Engine {
     pub async fn receive(&self, sender: Sender, mut msg: InboundMessage) -> Result<Receipt> {
         if msg.text.trim().is_empty() && msg.attachments.is_empty() {
             return Err(Error::invalid("empty message"));
+        }
+        if msg.text.chars().count() > MAX_INBOUND_CHARS {
+            return Err(Error::invalid(format!(
+                "message is longer than {MAX_INBOUND_CHARS} characters"
+            )));
         }
         let novel = is_novel(&msg.platform);
         if novel {
@@ -58,9 +67,21 @@ impl Engine {
             msg.chat.kind = ChatKind::Private;
             msg.chat.title = None;
             msg.addressed = true;
-        } else if let Sender::User(uid) = &sender
-            && self.is_client_platform(&msg.platform)
-        {
+        } else if let Sender::User(uid) = &sender {
+            // A user key never speaks for anyone else: not on a platform a
+            // module serves (someone's Telegram chat), and only in its own
+            // private chat everywhere else.
+            if !self.is_client_platform(&msg.platform)
+                && self
+                    .modules()
+                    .iter()
+                    .any(|m| m.hello.platforms.contains(&msg.platform))
+            {
+                return Err(Error::forbidden(format!(
+                    "a module serves `{}`; user keys post only in their own chat of a client",
+                    msg.platform
+                )));
+            }
             // Web chat and other browser parts: one private chat per user,
             // whatever the client sent.
             msg.chat.id = uid.to_string();
@@ -92,11 +113,15 @@ impl Engine {
         if !matches!(sender, Sender::User(_)) && msg.sender.id.trim().is_empty() {
             return Err(Error::invalid("sender.id is required"));
         }
-        // `/link <code>` from a platform account; never stored.
-        if !matches!(sender, Sender::User(_))
-            && let Some(code) = crate::link::parse_link_command(&msg.text)
-        {
-            return self.link_with_code(&msg, &code).await;
+        // `/link <code>` from a platform account, and the answer to the
+        // question it asks; neither is stored.
+        if !matches!(sender, Sender::User(_)) {
+            if let Some(code) = crate::link::parse_link_command(&msg.text) {
+                return self.link_with_code(&msg, &code).await;
+            }
+            if let Some(answer) = self.link_answer(&msg).await {
+                return answer;
+            }
         }
         let now = self.now();
         let cfg = self.config();
@@ -133,12 +158,13 @@ impl Engine {
                     let pending = cfg.users.unknown_users == UnknownUserPolicy::Pending;
                     let u = User {
                         id: UserId::new(),
-                        display_name: msg
-                            .sender
-                            .display_name
-                            .clone()
-                            .or_else(|| msg.sender.username.clone())
-                            .unwrap_or_else(|| format!("{} {}", msg.platform, msg.sender.id)),
+                        display_name: oshi_core::text::clean_name(
+                            &msg.sender
+                                .display_name
+                                .clone()
+                                .or_else(|| msg.sender.username.clone())
+                                .unwrap_or_else(|| format!("{} {}", msg.platform, msg.sender.id)),
+                        ),
                         role: UserRole::Guest,
                         locale: cfg.locale.default.clone(),
                         timezone: None,
@@ -176,6 +202,7 @@ impl Engine {
                             message_id: None,
                             user_id: Some(u.id),
                             notice: Some(i18n.t(Some(&u.locale), "engine-pending-user")),
+                            answer: false,
                         });
                     }
                     u
@@ -228,6 +255,7 @@ impl Engine {
                     message_id: None,
                     user_id: Some(user.id),
                     notice: None,
+                    answer: false,
                 });
             }
         }
@@ -248,7 +276,11 @@ impl Engine {
             origin: Origin::Platform,
             platform: msg.platform.clone(),
             content,
-            created_at: msg.sent_at.unwrap_or(now).min(now),
+            // Clients signed in as a user cannot backdate their messages.
+            created_at: match sender {
+                Sender::User(_) => now,
+                _ => msg.sent_at.unwrap_or(now).min(now),
+            },
             external_id: msg.external_id.clone(),
             meta: meta.clone(),
         };
@@ -264,6 +296,7 @@ impl Engine {
             message_id: Some(stored.id),
             user_id: Some(user.id),
             notice: None,
+            answer: false,
         };
 
         // 3. group chats: only answer when addressed

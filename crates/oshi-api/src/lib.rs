@@ -12,7 +12,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
-use axum::http::{HeaderValue, header};
+use axum::http::{HeaderMap, HeaderValue, Request, Uri, header};
 use oshi_auth::limit::RateLimiter;
 use oshi_modules::ModuleManager;
 use oshi_runtime::Engine;
@@ -125,13 +125,45 @@ fn cors(engine: Engine) -> CorsLayer {
         .allow_methods(tower_http::cors::Any)
 }
 
+/// Headers for stored files served on the engine's origin: no sniffing,
+/// and a sandbox so a file opened directly cannot run script here.
+pub(crate) fn file_headers(h: &mut HeaderMap) {
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("sandbox; default-src 'none'; style-src 'unsafe-inline'"),
+    );
+}
+
+/// The request path for logs, without the query and without the secret
+/// part of signed and feed URLs.
+fn log_path(uri: &Uri) -> String {
+    let path = uri.path();
+    for prefix in [
+        "/v1/calendar/her/",
+        "/v1/novel/background/",
+        "/v1/live2d/files/",
+    ] {
+        if path.starts_with(prefix) {
+            return format!("{prefix}…");
+        }
+    }
+    path.to_string()
+}
+
 /// The API, with the UI parts of enabled modules for every other path.
 pub fn router(state: ApiState) -> Router {
+    let trace = TraceLayer::new_for_http().make_span_with(|req: &Request<_>| {
+        tracing::debug_span!("request", method = %req.method(), path = %log_path(req.uri()))
+    });
     routes::all()
         .fallback(ui::serve)
         .with_state(state.clone())
         .layer(cors(state.engine.clone()))
-        .layer(TraceLayer::new_for_http())
+        .layer(trace)
 }
 
 /// Serves the API until `shutdown` resolves.

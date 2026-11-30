@@ -47,6 +47,16 @@ impl Db {
             std::fs::create_dir_all(dir)?;
         }
         let conn = Connection::open(path).db()?;
+        // SQLite gives the -wal and -shm files the mode of the database.
+        oshi_core::paths::make_private(path, false)?;
+        for ext in ["-wal", "-shm"] {
+            let mut side = path.as_os_str().to_owned();
+            side.push(ext);
+            let side = std::path::PathBuf::from(side);
+            if side.exists() {
+                oshi_core::paths::make_private(&side, false)?;
+            }
+        }
         Self::init(conn)
     }
 

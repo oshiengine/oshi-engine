@@ -19,9 +19,9 @@ Passwords are stored in the database and never sent back by the API.
 
 ## What the engine may reach
 
-A person may point the engine only at public addresses. Loopback, private ranges, link-local, CGNAT, multicast, unique local IPv6, IPv4-mapped forms of these, cloud metadata addresses and names like `localhost`, `*.lan` or a bare `nextcloud` are refused. The check runs on the address, on every redirect, and inside the DNS resolver, so a name cannot pass the check and then connect somewhere private. Credentials are sent only to the origin they were given for.
+A person may point the engine only at public addresses. Loopback, private ranges, link-local, CGNAT, multicast, unique local IPv6, IPv4-mapped forms of these, cloud metadata addresses and names like `localhost`, `*.lan` or a bare `nextcloud` are refused. The check runs on the address, on every redirect, and inside the DNS resolver, so a name cannot pass the check and then connect somewhere private. Credentials are sent only to the origin they were given for. Only the ports 80, 443, 5232 (Radicale), 8008 (Apple), 8080 and 8443 are allowed, so a calendar link cannot be used to probe other services.
 
-An admin adding a source for someone may set `"allow_private": true` for a server on the home network or in the same Docker stack.
+An admin adding a source for someone may set `"allow_private": true` for a server on the home network or in the same Docker stack; such a source may use any port.
 
 Responses are capped at 16 MB and `calendar.fetch_timeout_secs`.
 

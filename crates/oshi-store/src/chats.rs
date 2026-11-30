@@ -283,8 +283,14 @@ pub fn page(
 pub fn last_interaction(c: &Connection, user: &UserId) -> Result<Option<DateTime<Utc>>> {
     let s: Option<String> = c
         .query_row(
-            "SELECT MAX(m.created_at) FROM messages m JOIN chats ch ON ch.id = m.chat_id
-             WHERE (m.user_id = ?1 OR ch.user_id = ?1) AND m.role != 'system'",
+            // Two indexed lookups instead of one OR over the join.
+            "SELECT MAX(t) FROM (
+                SELECT MAX(created_at) AS t FROM messages
+                 WHERE user_id = ?1 AND role != 'system'
+                UNION ALL
+                SELECT MAX(m.created_at) FROM chats ch JOIN messages m ON m.chat_id = ch.id
+                 WHERE ch.user_id = ?1 AND m.role != 'system'
+             )",
             [user.to_string()],
             |r| r.get(0),
         )

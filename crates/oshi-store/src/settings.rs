@@ -79,8 +79,10 @@ pub fn emotion_history(
     st.query_map(params![fmt_ts(&since), limit as i64], |r| {
         let at: String = r.get(0)?;
         let s: String = r.get(1)?;
-        let mut state: EmotionState = serde_json::from_str(&s).unwrap_or_default();
-        state.updated_at = parse_ts(&at);
+        let at = parse_ts(&at);
+        let mut state: EmotionState =
+            serde_json::from_str(&s).unwrap_or_else(|_| EmotionState::neutral(at));
+        state.updated_at = at;
         Ok(state)
     })
     .db()?

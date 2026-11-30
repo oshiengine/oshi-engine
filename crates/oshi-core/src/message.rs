@@ -236,4 +236,8 @@ pub struct Receipt {
     /// Engine text the module may show the sender, e.g. "this chat is private".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<String>,
+    /// The notice answers something the sender just did (a link code, a
+    /// yes to a link question): show it every time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub answer: bool,
 }

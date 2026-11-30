@@ -83,6 +83,9 @@ pub async fn life(
     Query(q): Query<DateQuery>,
 ) -> ApiResult<Json<Value>> {
     auth.require(Scope::CharacterRead)?;
+    // People see her day through the calendar feed, which follows
+    // `calendar.her_feed`.
+    auth.require_not_user()?;
     let tz = s.engine.config().character.tz();
     let date = q
         .date

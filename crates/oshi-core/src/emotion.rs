@@ -93,12 +93,6 @@ pub struct EmotionState {
     pub updated_at: DateTime<Utc>,
 }
 
-impl Default for EmotionState {
-    fn default() -> Self {
-        Self::neutral(Utc::now())
-    }
-}
-
 impl EmotionState {
     pub fn neutral(at: DateTime<Utc>) -> Self {
         let mut levels = BTreeMap::new();

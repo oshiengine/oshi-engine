@@ -93,7 +93,8 @@ fn row_memory(r: &Row<'_>) -> rusqlite::Result<MemoryRecord> {
         platform: platform.map(Platform::new),
         chat_id: chat.map(|c| parse_id(&c)).transpose()?,
         created_at: parse_ts(&created),
-        emotion: serde_json::from_str(&emotion).unwrap_or_default(),
+        emotion: serde_json::from_str(&emotion)
+            .unwrap_or_else(|_| EmotionState::neutral(parse_ts(&created))),
         importance: r.get::<_, f64>("importance")? as f32,
         tags: serde_json::from_str(&tags).unwrap_or_default(),
         embedding: emb.map(|b| decode_vec(&b)),

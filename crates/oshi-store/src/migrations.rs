@@ -259,6 +259,12 @@ CREATE TABLE calendar_feeds (
     last_fetch_at TEXT
 );
 "#,
+    // 6: indexes for lookups that scanned whole tables
+    r#"
+CREATE INDEX messages_external ON messages(chat_id, external_id) WHERE external_id IS NOT NULL;
+CREATE INDEX chats_user ON chats(user_id);
+CREATE INDEX media_user ON media(user_id, created_at);
+"#,
 ];
 
 pub(crate) fn apply(conn: &mut Connection) -> Result<()> {

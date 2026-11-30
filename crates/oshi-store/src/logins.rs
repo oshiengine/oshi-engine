@@ -96,6 +96,16 @@ pub fn count(c: &Connection) -> Result<u64> {
         .map(|n| n.max(0) as u64)
 }
 
+/// Whether any login acts as `user`.
+pub fn has_login(c: &Connection, user: &UserId) -> Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM logins WHERE user_id = ?1)",
+        [user.to_string()],
+        |r| r.get::<_, bool>(0),
+    )
+    .db()
+}
+
 /// Writes password hash, user, level and the disabled flag.
 pub fn update(c: &Connection, l: &LoginRecord) -> Result<()> {
     let n = c

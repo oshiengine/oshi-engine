@@ -175,13 +175,18 @@ pub async fn extension_file(
     req: Request,
 ) -> Response {
     let host = request_host(req.headers(), req.uri());
-    let Some(dir) = s
+    let allowed_type = path
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .is_some_and(|e| EXTENSION_FILE_TYPES.contains(&e.as_str()));
+    let dir = s
         .modules
         .extensions_of(&module)
         .into_iter()
         .find(|x| x.module == ext)
         .and_then(|x| x.files)
-    else {
+        .filter(|_| allowed_type);
+    let Some(dir) = dir else {
         return finish(
             plain(StatusCode::NOT_FOUND, "engine-ui-missing"),
             host.as_deref(),
@@ -199,8 +204,15 @@ pub async fn extension_file(
         Ok(r) => r.map(Body::new),
         Err(never) => match never {},
     };
-    finish(resp, host.as_deref(), false)
+    let mut resp = finish(resp, host.as_deref(), false);
+    crate::file_headers(resp.headers_mut());
+    resp
 }
+
+/// What theme and sticker extensions may serve: styles, images, fonts.
+const EXTENSION_FILE_TYPES: [&str; 12] = [
+    "css", "svg", "png", "jpg", "jpeg", "gif", "webp", "avif", "woff", "woff2", "ttf", "otf",
+];
 
 /// `wasm` allows WebAssembly to compile (no JS eval): the novel part needs
 /// it for Cubism Core, which carries its runtime as WebAssembly.

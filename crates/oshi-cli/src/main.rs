@@ -103,7 +103,10 @@ fn main() -> std::process::ExitCode {
     {
         Ok(rt) => rt,
         Err(e) => {
-            eprintln!("cannot start async runtime: {e}");
+            eprintln!(
+                "{}",
+                oshi_i18n::ta("cli-runtime-failed", &[("error", &e.to_string())])
+            );
             return std::process::ExitCode::FAILURE;
         }
     };
@@ -111,7 +114,10 @@ fn main() -> std::process::ExitCode {
     match result {
         Ok(code) => std::process::ExitCode::from(code),
         Err(e) => {
-            eprintln!("error: {e:#}");
+            eprintln!(
+                "{}",
+                oshi_i18n::ta("cli-error", &[("error", &format!("{e:#}"))])
+            );
             std::process::ExitCode::FAILURE
         }
     }

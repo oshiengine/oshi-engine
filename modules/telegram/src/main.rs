@@ -331,8 +331,8 @@ async fn handle_update(
         addressed,
     };
     let receipt = client.send(&msg).await?;
-    // Link results are always shown; other notices once per chat.
-    let is_link = msg.text.starts_with("/link ");
+    // Link questions and results are always shown; other notices once per chat.
+    let is_link = receipt.answer || msg.text.starts_with("/link ");
     if let Some(notice) = receipt.notice
         && kind == ChatKind::Private
         && (is_link

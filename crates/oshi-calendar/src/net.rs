@@ -60,6 +60,10 @@ pub fn parse_url(input: &str) -> Result<Url, FetchError> {
     }
     Ok(url)
 }
+/// Ports a calendar on a public address may use: web ports, and the
+/// usual CalDAV ones (Radicale 5232, Apple 8008). Others stay closed so
+/// the fetcher cannot probe services.
+pub const PORTS: [u16; 6] = [80, 443, 5232, 8008, 8080, 8443];
 
 pub struct Fetcher {
     http: reqwest::Client,
@@ -100,6 +104,10 @@ impl Fetcher {
         }
         if self.allow_private {
             return Ok(());
+        }
+        let port = url.port_or_known_default().unwrap_or(0);
+        if !PORTS.contains(&port) {
+            return Err(FetchError::Refused(format!("port {port}")));
         }
         match url.host() {
             Some(Host::Ipv4(ip)) if !is_public(IpAddr::V4(ip)) => {
