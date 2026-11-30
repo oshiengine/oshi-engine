@@ -426,6 +426,26 @@ fn find_mistral(text: &str) -> Vec<Found> {
             .unwrap_or(text.len());
         let segment = &text[p..next_marker];
         let Some(args_at) = segment.find(ARGS) else {
+            // Some hosted routes drop [ARGS]: [TOOL_CALLS]name{...}
+            if let Some(brace) = segment.find('{')
+                && let name = segment[..brace].trim()
+                && !name.is_empty()
+                && name
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+            {
+                let json_start = p + brace;
+                let end = balanced_end(text, json_start)
+                    .unwrap_or(next_marker)
+                    .min(next_marker);
+                out.push(Found {
+                    start,
+                    end,
+                    calls: vec![(name.to_string(), text[json_start..end].to_string())],
+                });
+                from = end;
+                continue;
+            }
             out.push(Found {
                 start,
                 end: next_marker,

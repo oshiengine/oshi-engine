@@ -602,3 +602,37 @@ ui-set-watcher-min-compaction-interval-secs = Time between compactions
 ui-set-watcher-repetition-limit = Repeats allowed
 ui-set-watcher-repetition-ngram = Repeat length
 ui-set-watcher-tool-name-similarity = Tool name match
+
+## Novel part (modules/novel/web)
+
+novel-title = Novel
+novel-part-chat = Chat
+novel-part-novel = Novel
+novel-part-settings = Settings
+novel-setup-first = The owner login is created once, in Settings.
+novel-no-user = This key does not belong to a person, so nobody can meet her with it.
+novel-off = Novel mode is off for this account.
+novel-no-scene = Nowhere yet
+novel-menu = Menu
+novel-reconnecting = Reconnecting
+novel-map = Places
+novel-backlog = What was said
+novel-close = Close
+novel-earlier = Earlier
+novel-backlog-empty = Nothing said yet
+novel-you = You
+novel-say = Say something
+novel-say-away = Leave a word for { $name }
+novel-send = Send
+novel-here-you = You are here
+novel-here-her = { $name } is here
+novel-walk = Go to { $place }
+novel-her-at = { $name } · { $place }
+novel-asleep-at = { $name } is asleep · { $place }
+novel-away = Away
+novel-cannot-go = You cannot go there right now
+novel-live2d-core = Cubism Core is missing
+novel-live2d-fetch = Accept and download
+novel-live2d-license = License
+novel-live2d-no-model = No Live2D model chosen
+novel-live2d-settings = Live2D settings

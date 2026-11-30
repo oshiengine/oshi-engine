@@ -805,6 +805,60 @@ impl Engine {
         })
     }
 
+    /// Actions she typed with motion or expression names, like
+    /// `*exp_01, TapBody*`, become an `act` and leave the text. Other
+    /// actions (`*laughs*`) stay as they are.
+    pub(crate) fn act_from_text(&self, text: &str, seed: &str) -> (String, Option<Act>) {
+        let Some(model) = self.live2d_active() else {
+            return (text.to_string(), None);
+        };
+        let names = |part: &str| -> Option<(Option<String>, Option<String>)> {
+            let (mut motion, mut expression) = (None, None);
+            let mut any = false;
+            for w in part
+                .split(|c: char| c == ',' || c == '+' || c == '/' || c.is_whitespace())
+                .map(|w| w.trim_matches(|c: char| c == '`' || c == '"' || c == '.'))
+                .filter(|w| !w.is_empty())
+            {
+                if model.expressions.iter().any(|e| e == w) {
+                    expression = Some(w.to_string());
+                } else if model.resolve_motion(w, 0).is_some() {
+                    motion = Some(w.to_string());
+                } else {
+                    return None;
+                }
+                any = true;
+            }
+            any.then_some((motion, expression))
+        };
+        let mut out = String::with_capacity(text.len());
+        let mut found: Option<(Option<String>, Option<String>)> = None;
+        let mut rest = text;
+        while let Some(start) = rest.find('*') {
+            let Some(len) = rest[start + 1..].find('*') else {
+                break;
+            };
+            let inner = &rest[start + 1..start + 1 + len];
+            out.push_str(&rest[..start]);
+            match names(inner) {
+                Some(n) => {
+                    let f = found.get_or_insert((None, None));
+                    f.0 = n.0.or(f.0.take());
+                    f.1 = n.1.or(f.1.take());
+                }
+                None => out.push_str(&rest[start..start + len + 2]),
+            }
+            rest = &rest[start + len + 2..];
+        }
+        out.push_str(rest);
+        let Some((motion, expression)) = found else {
+            return (text.to_string(), None);
+        };
+        let text = out.split_whitespace().collect::<Vec<_>>().join(" ");
+        let args = json!({ "motion": motion, "expression": expression });
+        (text, self.act_args(&args, seed).ok())
+    }
+
     /// Checks an `act` call. The error is the text she gets back.
     pub(crate) fn act_args(&self, args: &Value, seed: &str) -> std::result::Result<Act, String> {
         let Some(model) = self.live2d_active() else {

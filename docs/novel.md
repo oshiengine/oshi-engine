@@ -270,3 +270,44 @@ Without an active model `/v1/live2d/active` answers `{"model": null, "enabled", 
 5. Move with `POST /v1/novel/move`; the answer is the new state.
 6. When `her.present` and `GET /v1/live2d/active` has a model with `enabled` and `core.installed`: load `/v1/live2d/core.js` with a script tag, then the model from `url`; play `idle_motion_group`; play `animation` events at `start_at`. Call `/v1/live2d/active` again on `live2d_changed`, before `expires_at`, and after a failed file load.
 7. Load history with `GET /v1/chats/{chat_id}/messages`.
+
+## The novel UI part
+
+`modules/novel/web/` is the client above, built into `modules/novel/ui/` and served at `/novel/` (or at the root of `server.novel_url`). It is plain TypeScript and Vite, like the settings part, with its own copies of the small helpers (`dom.ts`, `i18n.ts`, `theme.ts`, `api.ts`) so the two builds stay independent. Strings are `novel-*` keys in `locales/en/ui.ftl`.
+
+| File | Does |
+|---|---|
+| `main.ts` | boot, sign-in or the scene, one `Session` per visit: state, events, moves, sending |
+| `login.ts` | the sign-in card over a blurred scene; first-start and blocked cards |
+| `stage.ts` | background crossfade, her model, placeholder or away marker |
+| `dock.ts` | the dialogue box: name plate, typed line, notice, input |
+| `text.ts` | `*action*` parsing and the typewriter |
+| `panels.ts` | the side panel or bottom sheet with places and the backlog |
+| `menu.ts` | corner menu (other parts, theme, sign out) and the owner's Live2D hint |
+| `events.ts`, `clock.ts` | the WebSocket with backoff and pings, the server clock estimate |
+| `live2d.ts` | asks `/v1/live2d/active`, loads Core and the renderer when she is on screen, plays `animation` events |
+| `live2d-render.ts` | PixiJS 8 and `untitled-pixi-live2d-engine` (its own chunk, loaded on demand) |
+
+What the user sees:
+
+- Not signed in: a username and password card over a blurred scene. The key goes to `oshi.key`, shared with the settings part on the same domain. Before the owner login exists the card links to the settings part, where setup happens.
+- The scene fills the screen: `background_url`, or a gradient by `kind` (a darker one at night). A day picture at night gets a dark veil. A change of scene crossfades in 250 ms.
+- She is there: her Live2D model, or a silhouette with her name and a mood face while there is no model. She is away: a pill with where she is and what she is doing; when her scene is in the picker it is a button that walks there. Asleep, she is dimmed and a sleep badge shows. Model, placeholder and pill crossfade in place.
+- Her lines are typed out over `typing_ms`, with `*actions*` in italic and dimmed. A tap on the line shows the rest; lines that arrive while one is typing wait behind it (an arrow shows there is more). While she types, a "Mika …" chip sits next to the name plate. A `notice` from the receipt (she is not here, she is asleep) shows above the input.
+- Places: thumbnails of every scene in the picker with "you are here" and "she is here" marks and a lock on private ones; tapping one moves there. The backlog pages back through `GET /v1/chats/{chat_id}/messages` with an "Earlier" button. On 16:9 both open as a side panel and the stage and dialogue box make room; on 1:2 they are bottom sheets (closed after a move). The place pill at the top left also opens the places.
+- Corner menu: who is signed in, links to the other parts from `GET /v1/ui`, the three themes, sign out. A dot on it shows whether the event stream is connected.
+- Owners and admins see a small sparkle button while Cubism Core or a model is missing. For Core it opens the license link and an "Accept and download" button (`POST /v1/live2d/core/fetch`); for a model, a link to `#settings/live2d` in the settings part.
+
+Live2D details:
+
+- The renderer loads only when she is in the scene, the feature is on, Core is installed and a model is active. Core comes first (a script tag for `/v1/live2d/core.js`, since the library checks for it on import), then the renderer chunk (about 710 KB, 195 KB gzipped) with a dynamic import. The page itself is about 40 KB of script, so the scene shows before any of it.
+- `pixi.js/unsafe-eval` is imported so Pixi does not need `new Function`; the page CSP allows WebAssembly only. WebGL is required. Without it the placeholder stays.
+- The renderer chunk contains the Cubism Web Framework through `untitled-pixi-live2d-engine` (MIT). The Framework itself is under the Live2D Open Software License, which allows shipping it in an app; Cubism Core is never in the bundle.
+- She is asked to show gestures with `act`. When a model writes motion or expression names as an action instead (`*exp_01, TapBody*`), the engine plays them and takes them out of the line; other actions (`*laughs*`) stay.
+- All motions and expressions are loaded with the model, because the signed file URLs run out after some hours. `/v1/live2d/active` is asked again 30 minutes before `expires_at`, on `live2d_changed`, and once after a failed load.
+- The model is scaled to the stage height times `live2d.scale` (larger in portrait) and follows the free centre when a side panel opens. Her eyes follow the pointer.
+- `animation` events start at `start_at` on the server clock (pings as in "Starting animations together"); a motion already over by `duration_ms` is skipped. `group` without an index plays a random motion of the group. The library returns to `idle_motion_group` by itself.
+- `emotion_expressions` maps her dominant mood to an expression, applied when the state is fetched again after each of her lines.
+- While a spoken part of her line is typed, the mouth parameters from the model's `LipSync` group (or `ParamMouthOpenY`) open and close; `*actions*` keep the mouth still.
+
+Events: the socket adds `&mine=true` for owner and admin logins, pings three times after connecting and then every 10 to 30 seconds, reconnects with backoff up to 30 s, and fetches the state, the active model and the newest history page again after a reconnect or a `lagged` frame.

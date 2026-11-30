@@ -42,7 +42,7 @@ Every view is designed for two ratios first: 16:9 (desktop and TV) and 1:2 (phon
 |---|---|---|
 | Settings | icon rail on the left, content in columns using the full width, forms fit without page scroll | bottom tab bar, one column, primary actions in thumb reach |
 | Chat | conversation plus a side panel with her presence, mood and day | conversation full height, her status in the header |
-| Novel | scene full width, dialogue box along the bottom, character beside it | scene cropped to portrait, character centered, dialogue in the lower third |
+| Novel | scene full width, character centered, dialogue box across the bottom third; places and backlog in a side panel that the stage makes room for | scene cropped to portrait, character larger, dialogue at the bottom in thumb reach; places and backlog as bottom sheets |
 
 Use the whole space. No centered narrow column on wide screens, no decorative hero blocks.
 
@@ -98,6 +98,22 @@ The 16:9 layout puts an icon rail on the left (views, then links to the other in
 Settings forms read `GET /v1/settings/schema`, `GET /v1/settings` and `GET /v1/settings/locked`. Each field saves on its own: the UI reads the current config, changes only that path, and sends the whole config back with `PUT /v1/settings`, one save at a time. `locked_ignored` and `restart_required` in the answer are shown on the field. The character profile uses the same form against `GET`/`PUT /v1/character/profile`; module settings send only the changed key to `PUT /v1/modules/{id}/settings`. Secrets come back as `••••`; the field stays empty and keeps the stored value until something new is typed.
 
 Live updates come from the event stream: `emotion_changed`, `presence`, `module_status`, `watcher_incident` and `update_status`. The queue is polled every 4 seconds. A dot on the account avatar shows whether the stream is connected.
+
+## Novel part
+
+`modules/novel/web/` is Vite + TypeScript with no framework, like `frontend/`. It copies the few helpers it needs instead of importing from `frontend/`, so either build works alone in CI. Its only runtime dependencies are `pixi.js` 8, `@pixi/sound` (a peer of the Live2D library) and `untitled-pixi-live2d-engine`, all in a chunk that loads only when her model is shown. The files, the Live2D loading and what each screen shows are in `novel.md` (The novel UI part).
+
+| Situation | What the user sees |
+|---|---|
+| She is elsewhere | a pill with her place and activity; a walk button on it when her scene is open to the user |
+| Moving | the old background crossfades into the new one; she fades in or out in place |
+| Her line | typed out at her typing pace; a tap shows the rest; an arrow when more lines wait |
+| She cannot hear | the receipt notice appears above the input, with an hourglass |
+| Move refused | the place card shakes and a red notice appears above the input |
+| Sent | the line moves into the dialogue box under a "You" plate |
+| Event stream down | the dot on the menu button turns grey; the state is fetched again on reconnect |
+
+Themes style the dialogue box, panels and menus; the scene keeps its own colours. On the part's own domain the menu links only to parts that have their own URL, since the paths of the main domain are not served there.
 
 ## Login
 

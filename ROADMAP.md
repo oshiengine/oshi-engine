@@ -72,10 +72,10 @@ Every milestone follows these rules:
 
 - [x] Scenes: locations with a background image and a prompt describing the place
 - [x] Scene changes driven by the conversation (`scene_changed` events)
-- [ ] Visual-novel message flow in the client
+- [x] Visual-novel message flow in the client
 - [x] Presence in the shared space: she appears only when she is in the same place as the user
-- [ ] Live2D module: model loading, motions and expressions the LLM can trigger, synchronized start across clients (`animation` events on server time)
-- [ ] Novel UI part at `/novel`, or on its own domain; scene layouts for 16:9 and 1:2
+- [x] Live2D module: model loading, motions and expressions the LLM can trigger, synchronized start across clients (`animation` events on server time)
+- [x] Novel UI part at `/novel`, or on its own domain; scene layouts for 16:9 and 1:2
 
 ## 0.5 Web chat
 

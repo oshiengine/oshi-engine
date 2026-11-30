@@ -87,6 +87,16 @@ Choices made while working through the roadmap without the owner at hand. Each e
 - `/novel` pages get `script-src 'self' 'wasm-unsafe-eval'`: Cubism Core compiles WebAssembly, which browsers refuse without it. It does not allow JavaScript `eval`; the other UI parts keep `script-src 'self'`.
 - Cubism 2 models are refused. Uploads with links or `..` entries are refused whole; unknown file types are skipped and listed.
 
+## Novel UI part (0.4)
+
+- The novel part copies the few helpers it shares with `frontend/` instead of importing them through a Vite alias, so each UI builds on its own.
+- Live2D rendering uses `untitled-pixi-live2d-engine` on PixiJS 8 (both MIT). It bundles the Cubism Web Framework (Live2D Open Software License, redistributable); Cubism Core stays out of the bundle and comes from the engine.
+- `pixi.js/unsafe-eval` keeps Pixi off `new Function`, so the page CSP only needs `wasm-unsafe-eval`. WebGL is required; without it she is shown as a silhouette.
+- All motions and expressions load with the model, because the signed file links expire.
+- Mood expressions apply when the state is fetched again after each of her lines, not on a timer.
+- Every model profile prompt is written for texting ("no actions in asterisks"). In novel chats the novel section now says those rules do not apply face to face, instead of keeping a second set of profile prompts.
+- Mistral Small 3.2 on OpenRouter would agree to walk somewhere without calling `go_to`. A short line at the very end of the prompt in novel chats (`novel_close.md`) fixed it in the live runs that followed. Motion names a model types as an action are turned into an animation and removed from the line.
+
 ## Browser module (0.7)
 
 - The per-user permission is the existing `browser` feature (off by default). The module adds no allow list of its own; `user_limits` only changes limits for some people.

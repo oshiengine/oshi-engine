@@ -947,7 +947,7 @@ impl Engine {
         Some(ToolSpec {
             name: crate::tools::GO_TO.into(),
             description: format!(
-                "Go somewhere else together with the person you are with, when you both want to. Places: {list}."
+                "Walk somewhere else together with the person you are with. Call it as soon as you both agree to go: nothing moves until you call it. Places: {list}."
             ),
             parameters: json!({
                 "type": "object",

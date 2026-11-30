@@ -628,6 +628,10 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
             (_, None) => String::new(),
         };
         situation_block = format!("{situation_block}\n\n{closing}").trim().to_string();
+        if in_person && !place.is_empty() {
+            let close = engine.inner.prompts.render("novel_close", &[]);
+            situation_block = format!("{situation_block}\n{close}").trim().to_string();
+        }
         let personality = engine.personality_for_prompt();
         let input = PromptInput {
             personality: &personality,
@@ -972,6 +976,26 @@ async fn generate_and_deliver(
 
     let (final_text, attachments) =
         crate::media::outgoing_for(engine, &ctx.outgoing, &ctx.tools, &final_text).await;
+    // Motion names typed as an action instead of an `act` call.
+    let final_text = if ctx.tools.iter().any(|t| t.name == tools::ACT) {
+        let (text, act) = engine.act_from_text(&final_text, &ctx.chat.id.to_string());
+        if let (Some(act), Ok(mut slot)) = (act, ctx.animation.lock())
+            && slot.is_none()
+        {
+            *slot = Some(act);
+        }
+        text
+    } else {
+        final_text
+    };
+    // Only a gesture, nothing said: play it, store no empty line.
+    if final_text.trim().is_empty() && attachments.is_empty() {
+        let animation = ctx.animation.lock().ok().and_then(|mut a| a.take());
+        if let (Some(a), Some(uid)) = (animation, ctx.chat.user_id) {
+            engine.publish_animation(ctx.chat.id, uid, a.motion, a.expression, a.duration_ms);
+        }
+        return after_turn(engine, ctx, situation, &[], leave_reason).await;
+    }
     // Two jobs for the same chat can produce the same answer; the second
     // one is dropped instead of sent again.
     if attachments.is_empty() && already_said_last(engine, ctx.chat.id, &final_text).await {
@@ -1003,7 +1027,6 @@ async fn generate_and_deliver(
     after_turn(engine, ctx, situation, &sent, leave_reason).await
 }
 
-/// Her last few replies in this request; returns one that `text` repeats.
 /// True when the newest message of the chat is hers and says the same.
 async fn already_said_last(engine: &Engine, chat: ChatId, text: &str) -> bool {
     let text = text.trim();
@@ -1025,6 +1048,7 @@ async fn already_said_last(engine: &Engine, chat: ChatId, text: &str) -> bool {
     })
 }
 
+/// Her last few replies in this request; returns one that `text` repeats.
 fn repeats_earlier_reply(messages: &[ChatMessage], text: &str) -> Option<String> {
     if oshi_core::text::words(text).len() < 4 {
         return None;

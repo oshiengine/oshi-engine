@@ -24,6 +24,7 @@ There are three kinds of prompt text.
 | `describe_image.md` | description of a photo sent to her, for `llm.vision` |
 | `novel.md` | novel chats: the scene she shares with the user, face to face, spoken lines (`{{user}}`, `{{scene}}`, `{{description}}`) |
 | `novel_meet.md` | novel chats: first reply of a meeting, after time apart, with words said before she was there |
+| `novel_close.md` | novel chats: last lines, so a walk or a gesture becomes a tool call instead of words |
 
 The appraisal and stance extraction instructions live in `oshi-emotion` and `oshi-stance`. A `stance_extract.md` file in `prompts/engine/` overrides the stance one.
 
@@ -44,7 +45,7 @@ One system message, in this order (`oshi-runtime/src/prompt.rs`); empty sections
 10. Elsewhere: the last messages with the same person on other apps in the last two hours
 11. Your positions: related stances, plus the pushback reminder
 12. Tool use: correction reminders from the watcher
-13. Now: activation, returning, busy, goodbye, initiative or flush cue (novel chats: `novel_meet.md` instead of activation and returning), then `reply.md` or `language.md`
+13. Now: activation, returning, busy, goodbye, initiative or flush cue (novel chats: `novel_meet.md` instead of activation and returning), then `reply.md` or `language.md`, and `novel_close.md` in novel chats
 
 The closing line names the language. `prompt::chat_language` guesses it with whatlang from the person's last messages (6, then 20, then the chat log). Unsure guesses only count when they match the user's `locale`; otherwise the line says "the language of the newest message". Small models follow the end of the prompt much better than the top, and without it 8B models drift into the persona's home language.
 
