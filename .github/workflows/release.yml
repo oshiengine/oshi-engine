@@ -42,6 +42,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      # Ubuntu 22.04 has Python 3.10; the packaging scripts need tomllib (3.11).
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: check tag matches the workspace version
         run: |
           version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
