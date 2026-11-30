@@ -1,60 +1,125 @@
 // Tiny DOM helper: h("div.card", {onclick}, child, ...)
 
-type Attrs = Record<string, unknown>;
-type Child = Node | string | number | null | undefined | false;
+export type Attrs = Record<string, unknown>;
+export type Child = Node | string | number | null | undefined | false | Child[];
 
-export function h(tag: string, attrs: Attrs | Child = {}, ...children: Child[]): HTMLElement {
-  const [name, ...classes] = tag.split(".");
+function append(el: Element, c: Child) {
+  if (c === null || c === undefined || c === false) return;
+  if (Array.isArray(c)) {
+    for (const x of c) append(el, x);
+    return;
+  }
+  el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+}
+
+export function h<K extends keyof HTMLElementTagNameMap>(tag: K | string, attrs?: Attrs | Child, ...children: Child[]): HTMLElement {
+  const [name, ...classes] = String(tag).split(".");
   const el = document.createElement(name || "div");
   if (classes.length) el.className = classes.join(" ");
-  if (attrs instanceof Node || typeof attrs !== "object" || attrs === null) {
+  if (attrs !== undefined && (attrs instanceof Node || Array.isArray(attrs) || typeof attrs !== "object" || attrs === null)) {
     children.unshift(attrs as Child);
     attrs = {};
   }
-  for (const [k, v] of Object.entries(attrs as Attrs)) {
+  for (const [k, v] of Object.entries((attrs ?? {}) as Attrs)) {
     if (v === undefined || v === null || v === false) continue;
     if (k.startsWith("on") && typeof v === "function") {
       el.addEventListener(k.slice(2), v as EventListener);
     } else if (k === "class") {
-      el.className += ` ${v}`;
+      el.className = `${el.className} ${v}`.trim();
+    } else if (k === "style" && typeof v === "object") {
+      for (const [sk, sv] of Object.entries(v as Record<string, string>)) {
+        if (sk.startsWith("--")) el.style.setProperty(sk, sv);
+        else (el.style as unknown as Record<string, string>)[sk] = sv;
+      }
+    } else if (k === "value" && "value" in el) {
+      (el as HTMLInputElement).value = String(v);
+    } else if (k === "checked" && "checked" in el) {
+      (el as HTMLInputElement).checked = Boolean(v);
     } else {
       el.setAttribute(k, v === true ? "" : String(v));
     }
   }
-  for (const c of children) {
-    if (c === null || c === undefined || c === false) continue;
-    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
-  }
+  for (const c of children) append(el, c);
   return el;
 }
 
-/** Pill toggle; the state is visible from its shape and colour. */
-export function toggle(on: boolean, onChange: (next: boolean) => Promise<void>): HTMLElement {
-  const b = h("button.toggle", { "aria-pressed": String(on), type: "button" });
-  b.addEventListener("click", async () => {
-    const next = b.getAttribute("aria-pressed") !== "true";
-    b.setAttribute("aria-pressed", String(next));
-    try {
-      await onChange(next);
-    } catch {
-      b.setAttribute("aria-pressed", String(!next));
-    }
-  });
-  return b;
+export function input(attrs: Attrs = {}): HTMLInputElement {
+  return h("input", attrs) as HTMLInputElement;
 }
 
-/** Save button that turns green in place once the save went through. */
-export function saveButton(label: string, savedLabel: string, action: () => Promise<void>): HTMLElement {
-  const b = h("button.btn", { type: "button" }, label);
-  b.addEventListener("click", async () => {
-    b.setAttribute("disabled", "");
-    try {
-      await action();
-      b.dataset.state = "saved";
-      b.textContent = savedLabel;
-    } finally {
-      b.removeAttribute("disabled");
-    }
-  });
-  return b;
+/** Swaps the children of `el`. */
+export function fill(el: Element, ...children: Child[]) {
+  el.replaceChildren();
+  for (const c of children) append(el, c);
+}
+
+export function reducedMotion(): boolean {
+  return matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/** Restarts a CSS animation class so the same cue can play again. */
+export function flash(el: Element, cls: string) {
+  el.classList.remove(cls);
+  void (el as HTMLElement).offsetWidth;
+  el.classList.add(cls);
+  el.addEventListener("animationend", () => el.classList.remove(cls), { once: true });
+}
+
+/** Collapses an element to zero height, then resolves. */
+export function collapse(el: HTMLElement, ms = 200): Promise<void> {
+  if (reducedMotion() || !el.isConnected) return Promise.resolve();
+  const h0 = el.getBoundingClientRect().height;
+  const anim = el.animate(
+    [
+      { height: `${h0}px`, opacity: 1 },
+      { height: "0px", opacity: 0, paddingTop: "0px", paddingBottom: "0px", marginTop: "0px", marginBottom: "0px" },
+    ],
+    { duration: ms, easing: "ease-in" },
+  );
+  el.style.overflow = "hidden";
+  return anim.finished.then(
+    () => {
+      el.style.height = "0px";
+    },
+    () => undefined,
+  );
+}
+
+/** Grows an element from zero height to its own. */
+export function expand(el: HTMLElement, ms = 200) {
+  if (reducedMotion()) return;
+  const h1 = el.getBoundingClientRect().height;
+  el.animate(
+    [
+      { height: "0px", opacity: 0, overflow: "hidden" },
+      { height: `${h1}px`, opacity: 1, overflow: "hidden" },
+    ],
+    { duration: ms, easing: "ease-out" },
+  );
+}
+
+/** Copies text and briefly marks the button as done. */
+export async function copyText(text: string, btn?: HTMLElement) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = h("textarea", { style: "position:fixed;opacity:0" }) as HTMLTextAreaElement;
+    ta.value = text;
+    document.body.append(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+  if (btn) {
+    btn.dataset.state = "done";
+    setTimeout(() => delete btn.dataset.state, 1500);
+  }
+}
+
+export function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number): (...a: A) => void {
+  let timer: number | undefined;
+  return (...a: A) => {
+    clearTimeout(timer);
+    timer = window.setTimeout(() => fn(...a), ms);
+  };
 }

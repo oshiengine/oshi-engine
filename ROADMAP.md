@@ -54,19 +54,19 @@ Every milestone follows these rules:
 - [x] One UI shell served by the engine on one domain: chat at `/`, novel at `/novel`, settings at `/settings`, API at `/v1`
 - [x] Chat, novel and settings can each be served on their own domain or subdomain (`OSHI_CHAT_URL`, `OSHI_NOVEL_URL`, `OSHI_SETTINGS_URL`), with CORS between the configured domains
 - [x] Modules declare UI parts in their manifest (`[ui]`: route, entry, standalone)
-- [ ] Layouts for 16:9 (icon rail, full-width columns) and 1:2 (bottom tabs, one column), switched on aspect ratio
-- [ ] Overview: presence, mood, current activity, queue
-- [ ] Character: personality editor, profile, day plan preview
-- [ ] Users: features, linked accounts, relationship, profile notes
-- [ ] Memory: short memory editor, long memory search and delete, stances with timers
-- [ ] Models: providers, profiles, connection check
-- [ ] Modules and store tab, module settings forms from the manifest schema
-- [ ] API keys, updates and backups, watcher incidents
-- [ ] Update switches for core and modules; modules waiting for a newer core shown as "needs core X"
-- [ ] Settings set in the env file shown locked, with a marker that they come from `.env`
+- [x] Layouts for 16:9 (icon rail, full-width columns) and 1:2 (bottom tabs, one column), switched on aspect ratio
+- [x] Overview: presence, mood, current activity, queue
+- [x] Character: personality editor, profile, day plan preview
+- [x] Users: features, linked accounts, relationship, profile notes
+- [x] Memory: short memory editor, long memory search and delete, stances with timers
+- [x] Models: providers, profiles, connection check
+- [x] Modules and store tab, module settings forms from the manifest schema
+- [x] API keys, updates and backups, watcher incidents
+- [x] Update switches for core and modules; modules waiting for a newer core shown as "needs core X"
+- [x] Settings set in the env file shown locked, with a marker that they come from `.env`
 - [x] Logins built into the engine (username and password, test login admin/admin)
-- [ ] First-start setup screen that creates the owner login
-- [x] Dark, OLED and light themes (skeleton)
+- [x] First-start setup screen that creates the owner login
+- [x] Dark, OLED and light themes
 
 ## 0.4 Novel mode
 

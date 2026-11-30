@@ -1,95 +1,281 @@
 import "./style.css";
-import { ApiError, api, setToken, token } from "./api";
-import { h } from "./dom";
-import { loadLocale, t } from "./i18n";
-import * as views from "./views";
+import { ApiError, api, onEvent, onLive, setToken, setUnauthorizedHandler, startEvents, stopEvents, token } from "./api";
+import { act, avatar, badge, btn, errorLine } from "./components/controls";
+import { passwordField } from "./components/password";
+import { closePopover, openPopover } from "./components/popover";
+import { countdown } from "./components/time";
+import { flushPending } from "./components/undo";
+import { fill, flash, h, reducedMotion } from "./dom";
+import { fmtDate, loadLocale, t } from "./i18n";
+import { icon } from "./icons";
+import { can, clearMe, levelAtLeast, loadMe, loadUi, me, ui } from "./session";
+import { applyTheme, storedTheme, themePicker } from "./theme";
+import type { ViewCtx, ViewResult } from "./view";
+import { PAGES, type Page } from "./views";
+import { loginScreen, setupScreen } from "./views/auth";
 
-type Theme = "dark" | "oled" | "light";
-const THEMES: Theme[] = ["dark", "oled", "light"];
-const THEME_ICON: Record<Theme, string> = { dark: "◐", oled: "●", light: "○" };
+const app = document.getElementById("app")!;
 
-const pages: { id: string; icon: string; label: string; render: () => Promise<HTMLElement> }[] = [
-  { id: "overview", icon: "◉", label: "ui-nav-overview", render: views.overview },
-  { id: "character", icon: "✎", label: "ui-nav-character", render: views.character },
-  { id: "users", icon: "☺", label: "ui-nav-users", render: views.users },
-  { id: "memory", icon: "❖", label: "ui-nav-memory", render: views.memory },
-  { id: "modules", icon: "▦", label: "ui-nav-modules", render: views.modules },
-  { id: "keys", icon: "⚷", label: "ui-nav-keys", render: views.keys },
-  { id: "watcher", icon: "⚠", label: "ui-nav-watcher", render: views.watcher },
-];
-
-function applyTheme(theme: Theme) {
-  document.documentElement.dataset.theme = theme;
-  localStorage.setItem("oshi.theme", theme);
+function visiblePages(): Page[] {
+  return PAGES.filter((p) => (p.admin ? levelAtLeast("admin") : !p.scope || can(p.scope)));
 }
 
-function loginView(app: HTMLElement) {
-  const input = h("input", { type: "password", placeholder: t("ui-login-key"), autocomplete: "off" }) as HTMLInputElement;
-  const error = h("div.muted");
-  const form = h(
-    "form",
-    h("div.big", t("ui-app-name")),
-    input,
-    error,
-    h("button.btn", { type: "submit" }, t("ui-login")),
+const PART_ICON: Record<string, string> = { chat: "chat", novel: "novel" };
+
+// ---- account panel -------------------------------------------------------------
+
+function accountPanel(): HTMLElement {
+  const m = me!;
+  const who = m.login?.username ?? m.name;
+  const pwHost = h("div.acc-pw");
+  const changePw = m.session
+    ? btn(t("ui-account-change-password"), "key", () => {
+        if (pwHost.childElementCount) return fill(pwHost);
+        const cur = passwordField({ placeholder: t("ui-account-current"), autocomplete: "current-password" });
+        const next = passwordField({ placeholder: t("ui-account-new"), autocomplete: "new-password", meter: true });
+        const save = btn(t("ui-save"), "check", () => {
+          if (!next.valid()) return flash(next.el, "shake");
+          act(save, async () => {
+            try {
+              // a wrong current password answers 401 without ending this session
+              const r = await api.post<{ revoked_sessions: number }>("/v1/auth/password", { current: cur.input.value, new: next.input.value }, { token: token() ?? "" });
+              fill(pwHost, h("div.ok-line", icon("check"), h("span", t("ui-account-password-changed", { n: r.revoked_sessions }))));
+            } catch (e) {
+              if (e instanceof ApiError && e.status === 401) {
+                flash(cur.input, "shake");
+                throw new ApiError(401, "wrong_current", e.message);
+              }
+              throw e;
+            }
+          }, pwHost);
+        }, { kind: "primary" });
+        fill(pwHost, cur.boxed(icon("lock")), next.boxed(icon("key")), h("div.row-end", save));
+        cur.input.focus();
+      }, { kind: "ghost" })
+    : null;
+  const out = btn(t("ui-logout"), "logout", async () => {
+    if (me?.session) await api.post("/v1/auth/logout").catch(() => undefined);
+    signOut();
+  }, { kind: "danger" });
+  const until = m.expires_at
+    ? h("div.acc-until", icon("hourglass"), h("span.muted", t("ui-account-until")), new Date(m.expires_at).getTime() - Date.now() < 2 * 86400000 ? countdown(m.expires_at) : h("b", fmtDate(m.expires_at)))
+    : null;
+  return h(
+    "div.acc",
+    h("div.acc-top", avatar(who, m.login?.id ?? m.key_id), h("div", h("b", who), h("div", badge(t(`ui-level-${m.level}`), m.level === "owner" ? "accent" : "info"), m.user ? h("span.muted", ` ${m.user.display_name}`) : null))),
+    until,
+    changePw,
+    pwHost,
+    out,
   );
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    setToken(input.value.trim());
-    try {
-      await api.get("/v1/status");
-      render(app, "overview");
-    } catch (err) {
-      setToken(null);
-      error.textContent = err instanceof Error ? err.message : String(err);
-    }
-  });
-  app.replaceChildren(h("div.login", form));
-  input.focus();
 }
 
-async function render(app: HTMLElement, current: string) {
-  const theme = (localStorage.getItem("oshi.theme") as Theme) || "dark";
-  const themeBtn = h("button", { title: t("ui-theme"), type: "button" }, THEME_ICON[theme]);
-  themeBtn.addEventListener("click", () => {
-    const next = THEMES[(THEMES.indexOf((document.documentElement.dataset.theme as Theme) ?? "dark") + 1) % THEMES.length];
-    applyTheme(next);
-    themeBtn.textContent = THEME_ICON[next];
-  });
-  const rail = h(
-    "nav.rail",
-    ...pages.map((p) => {
-      const b = h("button", { title: t(p.label), "aria-current": p.id === current ? "page" : false, type: "button" }, p.icon);
-      b.addEventListener("click", () => {
-        location.hash = p.id;
-      });
-      return b;
-    }),
-    h("div.spacer"),
-    themeBtn,
-  );
-  const main = h("main", h("div.muted", t("ui-loading")));
-  app.replaceChildren(rail, main);
-  const page = pages.find((p) => p.id === current) ?? pages[0];
-  try {
-    main.replaceChildren(await page.render());
-  } catch (err) {
-    if (err instanceof ApiError && err.status === 401) {
-      setToken(null);
-      loginView(app);
-      return;
-    }
-    main.replaceChildren(h("div.card", err instanceof Error ? err.message : String(err)));
+// ---- shell ---------------------------------------------------------------------
+
+let current: { id: string; result: ViewResult; cleanup: (() => void)[] } | null = null;
+let rail: HTMLElement | null = null;
+let main: HTMLElement | null = null;
+const badges = new Map<string, number>();
+
+function setBadge(id: string, n: number) {
+  badges.set(id, n);
+  for (const el of document.querySelectorAll<HTMLElement>(`[data-nav="${id}"] .nav-badge`)) {
+    el.textContent = n > 9 ? "9+" : String(n);
+    el.hidden = n === 0;
+    if (n) flash(el, "pop");
   }
 }
 
-async function start() {
-  applyTheme((localStorage.getItem("oshi.theme") as Theme) || "dark");
-  await loadLocale(navigator.language.split("-")[0] || "en").catch(() => undefined);
-  const app = document.getElementById("app")!;
-  const route = () => (token() ? render(app, location.hash.slice(1) || "overview") : loginView(app));
-  window.addEventListener("hashchange", route);
-  await route();
+function navItem(p: Page, cls = ""): HTMLElement {
+  return h(
+    `a.nav${p.primary ? ".primary" : ".secondary"}${cls}`,
+    { href: `#${p.id}`, "data-nav": p.id, title: t(p.label), "aria-label": t(p.label) },
+    h("span.nav-ic", icon(p.icon), h("span.nav-badge", { hidden: !badges.get(p.id) }, String(badges.get(p.id) ?? ""))),
+    h("span.nav-l", t(p.label)),
+  );
 }
 
-start();
+function partLinks(): HTMLElement[] {
+  return (ui?.parts ?? [])
+    .filter((p) => p.id !== "settings")
+    .map((p) =>
+      h("a.nav.part", { href: p.url, title: p.id, "data-part": p.id }, h("span.nav-ic", icon(PART_ICON[p.id] ?? "part")), h("span.nav-l", p.id === "chat" || p.id === "novel" ? t(`ui-part-${p.id}`) : p.module)),
+    );
+}
+
+function moreSheet(): HTMLElement {
+  return h(
+    "div.more",
+    h("div.more-grid", ...visiblePages().filter((p) => !p.primary).map((p) => navItem(p, ".tile")), ...partLinks().map((a) => (a.classList.add("tile"), a))),
+    h("div.more-theme", themePicker()),
+    accountPanel(),
+  );
+}
+
+function buildShell() {
+  const pages = visiblePages();
+  const live = h("span.live", { title: t("ui-live-off") });
+  onLive((on) => {
+    live.dataset.on = String(on);
+    live.title = on ? t("ui-live-on") : t("ui-live-off");
+  });
+  const themeBtn = h("button.nav.theme-btn", { type: "button", title: t("ui-theme"), "aria-label": t("ui-theme") }, h("span.nav-ic", icon("contrast")), h("span.nav-l", t("ui-theme")));
+  themeBtn.addEventListener("click", () => openPopover(themeBtn, themePicker(), { cls: "theme-pop" }));
+  const who = me?.login?.username ?? me?.name ?? "?";
+  const accBtn = h("button.nav.acc-btn", { type: "button", title: who, "aria-label": who }, h("span.nav-ic", avatar(who, me?.login?.id ?? me?.key_id ?? who), live), h("span.nav-l", who));
+  accBtn.addEventListener("click", () => openPopover(accBtn, accountPanel(), { cls: "acc-pop" }));
+  const moreBtn = h("button.nav.more-btn", { type: "button", title: t("ui-more"), "aria-label": t("ui-more") }, h("span.nav-ic", icon("more"), h("span.nav-badge", { hidden: true })), h("span.nav-l", t("ui-more")));
+  moreBtn.addEventListener("click", () => openPopover(moreBtn, moreSheet(), { cls: "more-pop" }));
+  rail = h(
+    "nav.rail",
+    h("div.rail-items", ...pages.map((p) => navItem(p)), moreBtn),
+    h("div.rail-parts", ...partLinks()),
+    h("div.rail-foot", themeBtn, accBtn),
+  );
+  main = h("main", { id: "main" });
+  app.className = "shell";
+  app.replaceChildren(rail, main);
+}
+
+function parseHash(): [string, string[]] {
+  const parts = decodeURIComponent(location.hash.slice(1)).split("/").filter(Boolean);
+  return [parts[0] ?? "", parts.slice(1)];
+}
+
+function leaveView() {
+  flushPending();
+  if (current) for (const fn of current.cleanup) fn();
+  current = null;
+}
+
+async function route() {
+  if (!rail || !main) return;
+  closePopover();
+  const pages = visiblePages();
+  let [id, params] = parseHash();
+  const page = pages.find((p) => p.id === id) ?? pages[0];
+  if (!page) {
+    fill(main, h("div.view", errorLine(new ApiError(403, "forbidden", "no views for this key"))));
+    return;
+  }
+  id = page.id;
+  for (const a of rail.querySelectorAll<HTMLElement>("[data-nav]")) a.setAttribute("aria-current", String(a.dataset.nav === id));
+  rail.querySelector(".more-btn")?.setAttribute("aria-current", String(!page.primary));
+  document.title = `${t(page.label)} · ${t("ui-app-name")}`;
+  if (id === "watcher") setBadge("watcher", 0);
+  if (id === "modules") setBadge("modules", 0);
+
+  if (current?.id === id && current.result.update) {
+    current.result.update(params);
+    return;
+  }
+  leaveView();
+  const cleanup: (() => void)[] = [];
+  const ctx: ViewCtx = {
+    params,
+    cleanup: (fn) => cleanup.push(fn),
+    on: (type, fn) => cleanup.push(onEvent(type, fn)),
+    every: (ms, fn) => {
+      const timer = window.setInterval(fn, ms);
+      cleanup.push(() => clearInterval(timer));
+    },
+    go: (hash) => {
+      location.hash = hash;
+    },
+  };
+  const mine = { id, result: { el: h("div") } as ViewResult, cleanup };
+  current = mine;
+  main.dataset.state = "busy";
+  try {
+    const out = await page.view(ctx);
+    if (current !== mine) {
+      for (const fn of cleanup) fn();
+      return;
+    }
+    mine.result = out instanceof HTMLElement ? { el: out } : out;
+    main.replaceChildren(mine.result.el);
+    main.scrollTop = 0;
+    if (!reducedMotion()) mine.result.el.animate([{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], { duration: 160, easing: "ease-out" });
+  } catch (err) {
+    if (current !== mine) return;
+    if (err instanceof ApiError && err.status === 401) return;
+    const retry = btn(t("ui-retry"), "refresh", () => {
+      current = null;
+      route();
+    }, { kind: "primary" });
+    fill(main, h("div.view", h("div.load-err", errorLine(err), retry)));
+  } finally {
+    if (current === mine) delete main.dataset.state;
+  }
+}
+
+function signOut() {
+  leaveView();
+  setToken(null);
+  clearMe();
+  stopEvents();
+  closePopover();
+  rail = main = null;
+  start();
+}
+
+async function enterShell() {
+  try {
+    await loadMe();
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) {
+      setToken(null);
+      return showLogin();
+    }
+    app.className = "auth-host";
+    app.replaceChildren(h("div.view", h("div.load-err", errorLine(e), btn(t("ui-retry"), "refresh", () => start(), { kind: "primary" }))));
+    return;
+  }
+  await loadUi();
+  buildShell();
+  startEvents();
+  route();
+}
+
+function showLogin() {
+  stopEvents();
+  rail = main = null;
+  document.title = `${t("ui-login")} · ${t("ui-app-name")}`;
+  app.className = "auth-host";
+  app.replaceChildren(loginScreen(() => enterShell()));
+}
+
+async function start() {
+  const setup = await api.publicGet<{ needed: boolean }>("/v1/auth/setup").catch(() => ({ needed: false }));
+  if (setup.needed) {
+    app.className = "auth-host";
+    app.replaceChildren(setupScreen(() => enterShell()));
+    return;
+  }
+  if (!token()) return showLogin();
+  await enterShell();
+}
+
+async function boot() {
+  applyTheme(storedTheme());
+  await loadLocale((navigator.language || "en").split("-")[0]).catch(() => undefined);
+  setUnauthorizedHandler(() => {
+    leaveView();
+    setToken(null);
+    clearMe();
+    showLogin();
+  });
+  window.addEventListener("hashchange", () => route());
+  onEvent("watcher_incident", () => {
+    if (current?.id !== "watcher") setBadge("watcher", (badges.get("watcher") ?? 0) + 1);
+  });
+  onEvent("module_status", (e) => {
+    if (current?.id !== "modules" && ["crashed", "failed", "error", "broken", "rolled_back"].includes(String(e.status))) setBadge("modules", (badges.get("modules") ?? 0) + 1);
+  });
+  onEvent("update_status", (e) => {
+    if (current?.id !== "updates" && e.status !== "waiting") setBadge("updates", 1);
+  });
+  await start();
+}
+
+boot();

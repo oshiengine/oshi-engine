@@ -65,7 +65,12 @@ Choices made while working through the roadmap without the owner at hand. Each e
 - A new password signs out the login's other sessions. Disabling a login, changing its level or its user signs out all of them. The last enabled owner login cannot be disabled, lowered or deleted.
 - Deleting the last login reopens setup with a new code.
 - `docs/frontend.md` said "no animations or transitions", while the owner's design rules ask for animations that show what happened after an action. The rule is now: no decorative animation, short transitions (150 to 250 ms) that show what changed, switched off by `prefers-reduced-motion`.
-- Deleting something in the UI shows an undo in place for a few seconds before the request is sent.
+- Deleting something in the UI shows an undo in place for 5 seconds before the request is sent, or sends it at once when the view closes.
+- Settings fields save one at a time: each save reads the latest config and changes only that path, and saves never overlap.
+- API keys and web logins share one view, "Access".
+- `llm.*` and `character.*` are edited in the Models and Character views; the generic settings page links there instead of repeating them.
+- Backups have no restore endpoint: restoring needs the engine stopped, so the UI shows the `oshi update restore <path>` command with a copy button.
+- The theme follows the browser's light or dark preference until one is picked.
 
 ## Core updates and module compatibility (0.1)
 

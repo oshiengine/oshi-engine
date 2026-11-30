@@ -1,0 +1,197 @@
+// Overview: how she is, where she is online, what she is about to do.
+
+import { api } from "../api";
+import { badge, card, chip, dot, empty } from "../components/controls";
+import { bar, dominantEmotion, emotionBars, moodFace } from "../components/meters";
+import { type Plan, agenda, blockAt, timeline } from "../components/timeline";
+import { ago, countdown, now, setServerNow } from "../components/time";
+import { fill, flash, h } from "../dom";
+import { fmtTime, t } from "../i18n";
+import { icon } from "../icons";
+import { can, levelAtLeast } from "../session";
+import { type ViewCtx, viewHead } from "../view";
+
+type Json = any;
+
+const JOB_ICON: Record<string, string> = { reply: "message", initiative: "spark", goodbye: "wave" };
+
+function jobRow(j: Json, tz: string, running = false): HTMLElement {
+  const who = j.user_name ?? j.chat_title ?? t("ui-queue-someone");
+  const what = j.kind === "initiative" && j.reason ? t(`ui-queue-reason-${j.reason}`) : t(`ui-queue-kind-${j.kind}`);
+  let when: HTMLElement;
+  if (running) when = badge(t("ui-queue-running"), "accent", "play");
+  else if (j.ready) when = badge(t("ui-queue-ready"), "ok", "check");
+  else if (j.waiting_for_presence)
+    when = h("span.q-when.wait", { title: t("ui-queue-waiting-presence") }, icon("offline"), countdown(j.not_before));
+  else when = h("span.q-when", { title: fmtTime(j.not_before, tz) }, icon("clock"), countdown(j.not_before));
+  return h(
+    `div.q-row.kind-${j.kind}${running ? ".running" : ""}`,
+    h("span.q-ic", icon(JOB_ICON[j.kind] ?? "message")),
+    h("span.q-main", h("b", who), h("span.muted", what)),
+    j.platform ? chip(j.platform, { icon: "chat" }) : null,
+    h("span.q-prio", { title: t("ui-queue-priority") }, bar(Math.max(0, Math.min(1, (j.priority + 1) / 3)))),
+    when,
+  );
+}
+
+export async function overview(ctx: ViewCtx): Promise<HTMLElement> {
+  const [status, emotion, life] = await Promise.all([
+    api.get<Json>("/v1/status"),
+    api.get<Json>("/v1/character/emotion"),
+    api.get<{ plan: Plan; now: string }>("/v1/character/life"),
+  ]);
+  setServerNow(status.now);
+  let plan = life.plan;
+  const tz = plan.timezone;
+
+  // mood
+  const faceHost = h("div.face-host");
+  const emoHost = h("div.emo-host");
+  const paintMood = (e: Json) => {
+    const dom = dominantEmotion(e.state.levels);
+    fill(faceHost, moodFace(e.pad, e.state.energy, dom, 112));
+    fill(emoHost, emotionBars(e.state.levels, e.state.energy));
+    faceHost.title = dom ? t(`ui-emotion-${dom}`) : "";
+  };
+  paintMood(emotion);
+
+  // activity now
+  const actHost = h("div.act-now");
+  const paintActivity = () => {
+    const b = blockAt(plan, now());
+    const i = b ? plan.blocks.indexOf(b) : -1;
+    const next = i >= 0 ? plan.blocks[i + 1] : undefined;
+    fill(
+      actHost,
+      b
+        ? h(
+            `div.act-cur.act-${b.activity}`,
+            h("span.act-ic", icon(b.activity)),
+            h("div", h("div.big", b.label), h("div.muted", `${t(`ui-activity-${b.activity}`)} · ${fmtTime(b.start, tz)}–${fmtTime(b.end, tz)}`)),
+            h("span.grow"),
+            countdown(b.end, { total: new Date(b.end).getTime() - new Date(b.start).getTime() }),
+          )
+        : h("div.big", status.doing),
+      next ? h("div.act-next", icon("right"), h("span.muted", t("ui-overview-next")), icon(next.activity), h("span", next.label), h("span.muted", fmtTime(next.start, tz))) : null,
+    );
+  };
+  paintActivity();
+
+  // presence
+  const presHost = h("div.pres-list");
+  const paintPresence = (list: Json[]) => {
+    fill(
+      presHost,
+      list.length
+        ? list.map((p) =>
+            h(
+              `div.pres-row${p.online ? ".on" : ""}`,
+              dot(p.online ? "ok" : "off", p.online ? t("ui-overview-online") : t("ui-overview-offline")),
+              h("span.pres-p", icon(p.platform === "terminal" ? "terminal" : "chat"), h("b", p.platform)),
+              h("span.muted.grow", p.activity_label ?? ""),
+              p.until
+                ? h(
+                    "span.pres-until",
+                    { title: `${p.online ? t("ui-overview-online-until") : t("ui-overview-back-at")} ${fmtTime(p.until, tz)}` },
+                    icon(p.online ? "online" : "offline"),
+                    // presence that lasts days is "always online"
+                    new Date(p.until).getTime() - now() > 86400000 ? h("span", "∞") : countdown(p.until),
+                  )
+                : null,
+            ),
+          )
+        : empty(t("ui-overview-no-platforms"), "offline"),
+    );
+  };
+  paintPresence(status.presence ?? []);
+
+  // modules connected
+  const modHost = h("div.mod-dots");
+  const paintModules = (mods: string[]) => {
+    fill(modHost, mods.length ? mods.map((m) => chip(m, { icon: "box", cls: "on" })) : h("span.muted", t("ui-overview-no-modules")));
+  };
+  paintModules(status.modules ?? []);
+
+  // queue
+  const queueHost = h("div.q-list");
+  const queueCount = h("span.count");
+  const paintQueue = (q: Json) => {
+    setServerNow(q.now);
+    const rows = [q.running ? jobRow(q.running, tz, true) : null, ...q.pending.map((j: Json) => jobRow(j, tz))].filter(Boolean) as HTMLElement[];
+    queueCount.textContent = String(q.pending.length + (q.running ? 1 : 0));
+    fill(queueHost, rows.length ? rows : empty(t("ui-queue-empty"), "check"));
+  };
+  if (can("status:read")) paintQueue(await api.get<Json>("/v1/queue"));
+
+  // timeline
+  const tlHost = h("div.tl-host");
+  const paintTimeline = () => fill(tlHost, timeline(plan), agenda(plan));
+  paintTimeline();
+
+  // recent incidents for admins
+  let incHost: HTMLElement | null = null;
+  const paintIncidents = async () => {
+    if (!incHost) return;
+    const list = (await api.get<Json[]>("/v1/watcher/incidents?limit=200").catch(() => [] as Json[]))
+      .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
+      .slice(0, 4);
+    fill(
+      incHost,
+      list.length
+        ? list.map((i) =>
+            h(`a.inc-mini.k-${i.incident.kind}`, { href: "#watcher" }, icon(i.incident.kind), h("span.grow", t(`ui-incident-${i.incident.kind.replace(/_/g, "-")}`)), ago(i.at)),
+          )
+        : empty(t("ui-watcher-none"), "shield"),
+    );
+  };
+  if (levelAtLeast("admin")) {
+    incHost = h("div.inc-list");
+    await paintIncidents();
+  }
+
+  // live updates
+  ctx.on("emotion_changed", async () => {
+    const e = await api.get<Json>("/v1/character/emotion");
+    paintMood(e);
+    flash(faceHost, "pop");
+  });
+  ctx.on("presence", async () => {
+    paintPresence(await api.get<Json[]>("/v1/character/presence"));
+    flash(presHost, "restored");
+  });
+  ctx.on("module_status", async () => {
+    const s = await api.get<Json>("/v1/status");
+    paintModules(s.modules ?? []);
+  });
+  ctx.on("watcher_incident", () => paintIncidents());
+  ctx.every(4000, async () => {
+    if (can("status:read")) paintQueue(await api.get<Json>("/v1/queue").catch(() => ({ now: new Date().toISOString(), pending: [], running: null })));
+  });
+  let lastBlock = blockAt(plan, now());
+  ctx.every(15000, async () => {
+    const b = blockAt(plan, now());
+    if (!b) {
+      plan = (await api.get<{ plan: Plan }>("/v1/character/life")).plan;
+      paintTimeline();
+    }
+    if (b !== lastBlock) {
+      lastBlock = b;
+      paintActivity();
+    }
+  });
+
+  const root = h(
+    "div.view.overview",
+    viewHead(status.character, "overview", status.busy ? badge(t("ui-overview-busy"), "accent", "message") : null),
+    h(
+      "div.ov-grid",
+      card(t("ui-overview-mood"), { icon: "heart", cls: "ov-mood" }, h("div.mood-wrap", faceHost, emoHost)),
+      card(t("ui-overview-doing"), { icon: "clock", cls: "ov-act" }, actHost),
+      card(t("ui-overview-presence"), { icon: "online", cls: "ov-pres" }, presHost, h("div.sub-h", icon("box"), t("ui-nav-modules")), modHost),
+      card(t("ui-overview-queue"), { icon: "message", cls: "ov-queue", actions: [queueCount] }, queueHost),
+      incHost ? card(t("ui-nav-watcher"), { icon: "watcher", cls: "ov-inc", actions: [h("a.btn.quiet", { href: "#watcher" }, icon("right"))] }, incHost) : null,
+      card(t("ui-overview-day"), { icon: "calendar", cls: "ov-day", actions: [h("a.btn.quiet", { href: "#character/day", title: t("ui-character-day") }, icon("right"))] }, tlHost),
+    ),
+  );
+  return root;
+}

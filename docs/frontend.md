@@ -47,22 +47,63 @@ Use the whole space. No centered narrow column on wide screens, no decorative he
 ## Look
 
 - Minimal, rounded (radius tokens `--r-s`, `--r-m`, `--r-l`), modern system font stack.
-- No animations or transitions.
-- Three themes from the same tokens: `dark`, `oled` (pure black background, for OLED screens), `light`. The theme is stored in `localStorage` and set as `data-theme` on `<html>`. Each part reads the same key, so the theme carries over between parts on the same domain.
+- No decorative animation. Short transitions (150 to 250 ms) that show what changed are wanted: a deleted row collapsing, a saved check fading in, a toggle knob sliding, a bar growing to its new value. Nothing loops. `prefers-reduced-motion` turns them all off.
+- Three themes from the same tokens: `dark`, `oled` (pure black background, for OLED screens), `light`. The theme is stored in `localStorage` under `oshi.theme` and set as `data-theme` on `<html>`. Each part reads the same key, so the theme carries over between parts on the same domain. Without a stored choice the browser's light or dark preference picks one.
 
 ## Behaviour
 
 - Every control shows what it does with an icon or a preview, not with help text.
 - After an action the result is visible in place: a saved field shows its saved state, a deleted row offers undo in the same spot.
 - Follow-up actions sit next to the thing they act on, so the eyes do not travel.
-- A setting that comes from the env file is shown locked, with a marker that it is set in `.env` (see `configuration.md`). Settings never ask for a restart; changes apply when saved.
-- Every string comes from `GET /v1/i18n/{locale}` (`locales/<lang>/ui.ftl`). No hard-coded text.
+- A setting that comes from the env file is shown locked, with a marker that it is set in `.env` (see `configuration.md`). Changes apply when saved; only `server.bind` asks for a restart.
+- Every string comes from `GET /v1/i18n/{locale}` (`locales/<lang>/ui.ftl`). No hard-coded text. `ui-locale` in that file is the tag used for dates and numbers, so they match the language of the strings.
+
+For each screen, the design answers four questions without words: what can I do here, what happens if I do it, what changed after I did it, and how do I go back. In the settings UI that means:
+
+| Situation | What the user sees |
+|---|---|
+| Field saved | a green check pops in next to the field and fades; a dot on the label marks a value that differs from the default, with a reset arrow next to it |
+| Field refused | the field shakes, turns red, shows the error under it; switches and pickers jump back, typed values stay with a revert button |
+| Set in `.env` | the field is read-only with a lock badge; hovering shows the variable name |
+| Needs a restart | only `server.bind`; a restart badge on the label and a notice under the field after saving |
+| Delete | the row turns into an undo bar with a shrinking strip; the `DELETE` goes out when the strip runs out, or at once when leaving the view |
+| Switch | the knob moves at once and slides back if the engine refuses |
+| Busy | the control dims while the request runs |
+| Live data | countdowns tick every second; a now marker moves along the day timeline |
+
+## Settings part
+
+`frontend/src/` holds the shell (`main.ts`), the API client (`api.ts`, including the event stream and media blobs), small helpers (`dom.ts`, `i18n.ts`, `theme.ts`, `icons.ts`) and:
+
+- `components/`: toggle, segmented control and tri-state feature switch, buttons with busy and done states, inline confirm, badges and chips, countdown and relative time, undoable delete, meters and the mood face, the day timeline and agenda, a text editor with saved state, the password field with its strength meter, popovers, and the forms built from a schema (`schemaForm.ts` for engine settings, `moduleForm.ts` for module settings).
+- `views/`: one file per view.
+
+| View | Hash | Shows |
+|---|---|---|
+| Overview | `#overview` | mood face and emotion bars, what she is doing with a countdown, presence per platform, connected modules, the reply queue with countdowns, recent watcher incidents, the day timeline with a now marker |
+| Character | `#character` | personality editor, profile form (`character.*` from the schema), day plan for any date, photo album |
+| Users | `#users/<id>` | people with role and linked platforms, pending users with approve and deny, one person's linked accounts, link codes, features, relationship and her notes |
+| Memory | `#memory` | short memory editor, long memory search with kind filters and a recall test, opinions with score bars and lock timers |
+| Models | `#models` | providers with status lights, the five model routes, the profiles in use |
+| Modules | `#modules/<id>` | installed modules with status, switches, update, rollback and remove, settings from the module schema, the store |
+| Access | `#keys` | web logins and API keys |
+| Updates | `#updates` | core version and release, the two update switches and channel, which modules follow the next core, backups |
+| Watcher | `#watcher/<kind>` | incidents with a per-kind count, filterable |
+| Settings | `#settings/<section>` | every other setting by section, with search |
+
+The 16:9 layout puts an icon rail on the left (views, then links to the other installed parts from `GET /v1/ui`, then theme and account at the bottom) and shows a view's panels side by side. The 1:2 layout has a bottom tab bar with four views and a "more" sheet for the rest, the parts, the theme and the account. Views with several panels get tabs at the top; list and detail views show the list first and the detail with a back button. Add buttons float above the tab bar.
+
+Settings forms read `GET /v1/settings/schema`, `GET /v1/settings` and `GET /v1/settings/locked`. Each field saves on its own: the UI reads the current config, changes only that path, and sends the whole config back with `PUT /v1/settings`, one save at a time. `locked_ignored` and `restart_required` in the answer are shown on the field. The character profile uses the same form against `GET`/`PUT /v1/character/profile`; module settings send only the changed key to `PUT /v1/modules/{id}/settings`. Secrets come back as `••••`; the field stays empty and keeps the stored value until something new is typed.
+
+Live updates come from the event stream: `emotion_changed`, `presence`, `module_status`, `watcher_incident` and `update_status`. The queue is polled every 4 seconds. A dot on the account avatar shows whether the stream is connected.
 
 ## Login
 
 Logins are built into the engine (`api.md`, Logins). A part signs in with `POST /v1/auth/login` and keeps the returned token in `localStorage` under `oshi.key`, the same key an API key pasted by hand goes in. Parts on one domain share it. A part on its own domain has its own storage, so it signs in once more there. `GET /v1/auth/me` tells who is signed in and when the session ends; `POST /v1/auth/logout` signs out. A 401 means the session is over and the login screen comes back. A 429 means too many wrong passwords; the message says how long to wait.
 
-On first start no login exists and `GET /v1/auth/setup` answers `{"needed": true}`. The settings part then shows the setup screen: the setup code from the engine log (or `oshi init`), a username and a password of at least 8 characters. `POST /v1/auth/setup` creates the owner login and signs in.
+The login screen has the username and password form on the left (on top in portrait) and the API key form beside it (folded under a button in portrait), with a terminal snippet of `oshi key create`. A 429 shows the wait with a countdown bar and keeps the button off until it runs out. The account button at the bottom of the rail (in the "more" sheet in portrait) shows who is signed in and until when, changes the password (`POST /v1/auth/password`) and signs out.
+
+On first start no login exists and `GET /v1/auth/setup` answers `{"needed": true}`. The settings part then shows the setup screen: the setup code from the engine log (or `oshi init`), a username and a password of at least 8 characters. `POST /v1/auth/setup` creates the owner login and signs in. The screen has two numbered steps that turn green when filled, a code box that formats `XXXX-XXXX` while typing, a strength bar under the password, and terminal snippets showing where the code appears: the `oshi serve` log line, the `oshi init` output and `<data>/run/setup-code`.
 
 The test login is `admin` / `admin` (owner). `oshi init --test-login` creates it, or `oshi login add admin --password admin --level owner` on a running engine. The API refuses passwords under 8 characters; only the CLI can set a short one, and it warns when it does.
 
