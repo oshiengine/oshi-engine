@@ -1,0 +1,9 @@
+# Default scene. Edit it in the settings UI or with `oshi scene`.
+name = "Her room"
+kind = "her_home"
+description = "Your own room in your apartment: the bed by the window, a desk with your things on it, a shelf of books and figures, a small lamp that makes the evenings warm."
+# She is here on her own during these blocks of her day ("activity" or "activity:words in the label").
+activities = ["sleep", "morning_routine", "chores", "hobby", "free", "wind_down", "meal:lunch at home", "meal:dinner", "work:working from home", "study:studying at home"]
+# Not public: people come in only while she is here.
+public = false
+order = 10

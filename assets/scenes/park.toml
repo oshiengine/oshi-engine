@@ -1,0 +1,7 @@
+# Default scene. Edit it in the settings UI or with `oshi scene`.
+name = "Park"
+kind = "park"
+description = "The park near your place: a gravel path around a pond, benches under the trees, people jogging and walking their dogs."
+activities = ["exercise:run", "exercise:bike"]
+public = true
+order = 30

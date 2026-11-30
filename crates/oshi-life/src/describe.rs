@@ -11,6 +11,12 @@ impl LifeSim {
     /// "It is Sunday, 29 November 2026, 20:14 in Rome (autumn evening). You
     /// are relaxing at home after dinner. Next: winding down around 23:00."
     pub fn describe_now(&self, t: DateTime<Utc>) -> String {
+        self.describe_now_with(t, true)
+    }
+
+    /// Like [`describe_now`](Self::describe_now); without `phone` it leaves
+    /// out how often she can look at her phone, for meetings in person.
+    pub fn describe_now_with(&self, t: DateTime<Utc>, phone: bool) -> String {
         let local = t.with_timezone(&self.tz);
         let season = season(local.date_naive(), self.tz.name());
         let part = match local.hour() {
@@ -33,7 +39,7 @@ impl LifeSim {
             .and_then(|p| after_phrase(&block, &p));
         out.push(' ');
         out.push_str(&now_sentence(&block, after.as_deref()));
-        if block.activity != Activity::Sleep && block.availability < 0.35 {
+        if phone && block.activity != Activity::Sleep && block.availability < 0.35 {
             out.push_str(" You can only glance at your phone now and then.");
         }
         if let Some(next) = self.next_distinct(&block) {

@@ -14,6 +14,7 @@ use oshi_core::text::truncate_chars;
 use oshi_core::tool::{ToolOwner, ToolResult, ToolSpec};
 use oshi_core::{Error, Result};
 use oshi_store::AlbumEntry;
+use oshi_store::chats::Chat;
 use serde_json::json;
 use tokio::sync::oneshot;
 
@@ -23,6 +24,10 @@ pub const SEND_MESSAGE: &str = "send_message";
 pub const LEAVE: &str = "leave_conversation";
 pub const SEND_STICKER: &str = "send_sticker";
 pub const SEND_PHOTO: &str = "send_photo";
+/// Novel mode: go somewhere else together.
+pub const GO_TO: &str = "go_to";
+/// Novel mode: a Live2D motion or expression.
+pub const ACT: &str = "act";
 /// Sticker emoji offered in the tool at most; long lists confuse small models.
 pub const MAX_STICKERS_IN_TOOL: usize = 50;
 
@@ -164,14 +169,46 @@ pub(crate) async fn media_tools(
     out
 }
 
-/// Every tool she has in a chat on `platform`, given the user's features.
+/// Novel chats while she is with the user: `go_to`, and `act` when the
+/// user has `live2d` on and a model is active. Elsewhere none.
+pub(crate) async fn novel_tools(
+    engine: &crate::Engine,
+    chat: &Chat,
+    enabled: &(dyn Fn(&str) -> bool + Sync),
+) -> Vec<ToolSpec> {
+    if !crate::novel::is_novel(&chat.platform) || !enabled(feature::NOVEL) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    if let Some(t) = engine.go_to_tool(chat).await {
+        out.push(t);
+    }
+    let present = match chat.user_id {
+        Some(u) => engine.colocated(u).await.unwrap_or(false),
+        None => false,
+    };
+    if present
+        && enabled(feature::LIVE2D)
+        && let Some(t) = engine.act_tool()
+    {
+        out.push(t);
+    }
+    out
+}
+
+/// Every tool she has in a chat, given the user's features.
 pub(crate) async fn for_chat(
     engine: &crate::Engine,
-    platform: &Platform,
+    chat: &Chat,
     enabled: &(dyn Fn(&str) -> bool + Sync),
 ) -> Vec<ToolSpec> {
     let mut tools = engine.inner.tools.available(enabled);
-    tools.extend(media_tools(engine, platform, enabled).await);
+    if crate::novel::is_novel(&chat.platform) {
+        // Face to face there is no other app to write on.
+        tools.retain(|t| t.name != SEND_MESSAGE);
+    }
+    tools.extend(media_tools(engine, &chat.platform, enabled).await);
+    tools.extend(novel_tools(engine, chat, enabled).await);
     tools
 }
 
@@ -192,7 +229,7 @@ impl crate::Engine {
             None => None,
         };
         let enabled = |f: &str| user.as_ref().is_some_and(|u| self.feature_enabled(u, f));
-        Ok(for_chat(self, &c.platform, &enabled).await)
+        Ok(for_chat(self, &c, &enabled).await)
     }
 }
 

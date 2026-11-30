@@ -60,7 +60,8 @@ pub struct Field {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unit: Option<&'static str>,
     /// Text format: `url`, `origin`, `address`, `timezone`, `locale`,
-    /// `language`, `provider`, `profile`, `env_var`, `repo`, `log_filter`.
+    /// `language`, `provider`, `profile`, `env_var`, `repo`, `log_filter`,
+    /// `live2d_model`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub format: Option<&'static str>,
     /// The value may be null (unset).
@@ -353,16 +354,25 @@ pub fn settings_schema() -> BTreeMap<String, Field> {
     s.add("media.max_upload_mb", int().min(1.0).unit("megabytes"));
     s.add("media.retention_days", int().unit("days"));
 
+    let emotions: Vec<String> = Emotion::ALL
+        .iter()
+        .map(|e| e.as_str().to_string())
+        .collect();
+    s.add("live2d", section());
+    s.add("live2d.model", text().format("live2d_model").optional());
+    s.add("live2d.scale", float().range(0.1, 5.0));
+    s.add("live2d.idle_motion_group", text());
+    s.add("live2d.emotion_expressions", map().keys(emotions.clone()));
+    s.add("live2d.emotion_expressions.*", text());
+    s.add("live2d.max_model_mb", int().min(1.0).unit("megabytes"));
+    s.add("live2d.core_url", url());
+
     s.add("emotion", section());
     s.add(
         "emotion.half_life_minutes",
         float().min(1.0).unit("minutes"),
     );
     s.add("emotion.appraisal", boolean());
-    let emotions: Vec<String> = Emotion::ALL
-        .iter()
-        .map(|e| e.as_str().to_string())
-        .collect();
     s.add("emotion.baseline", map().keys(emotions));
     s.add("emotion.baseline.*", ratio());
 

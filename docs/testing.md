@@ -6,8 +6,8 @@ Tests live outside this repository in `../oshi-engine-harness`, a separate Cargo
 |---|---|
 | `algorithms` | oshi-emotion, oshi-life, oshi-stance |
 | `llm` | oshi-llm, oshi-watcher; a local axum server speaking the OpenAI wire format |
-| `system` | oshi-modules, oshi-update and the update routes of oshi-api; local registry and GitHub-shaped release servers, real `/bin/sh` modules; `[ui]` manifests and UI-only modules (`ui_modules.rs`) |
-| `engine` | oshi-store, oshi-auth, oshi-i18n, oshi-memory, env and config layering, live settings and CORS through oshi-runtime and oshi-api, `.env.example` coverage, media, album, link codes and the sticker and photo tools (`media.rs`, with a scripted chat endpoint), UI serving through the router (`ui_serving.rs`), logins and the setup code (`logins.rs`), the settings schema (`settings_schema.rs`), the queue (`queue.rs`), and live turns |
+| `system` | oshi-modules, oshi-update and the update routes of oshi-api; local registry and GitHub-shaped release servers, real `/bin/sh` modules; `[ui]` manifests, UI-only modules and their platforms (`ui_modules.rs`) |
+| `engine` | oshi-store, oshi-auth, oshi-i18n, oshi-memory, env and config layering, live settings and CORS through oshi-runtime and oshi-api, `.env.example` coverage, media, album, link codes and the sticker and photo tools (`media.rs`, with a scripted chat endpoint), UI serving through the router (`ui_serving.rs`), logins and the setup code (`logins.rs`), the settings schema (`settings_schema.rs`), the queue (`queue.rs`), novel mode with a scripted chat endpoint (`novel.rs`: scenes, her place over a day, user moves, messages left while she is away, `go_to`, `act`), event visibility per key over a real WebSocket (`novel_events.rs`), the Live2D store, signed files and Cubism Core upload (`live2d.rs`), and live turns |
 
 ```
 cd ../oshi-engine-harness
@@ -41,7 +41,11 @@ OSHI_LIVE_TTS_MODEL=hexgrad/kokoro-82m \
 
 (cd ../oshi-engine && cargo build -p oshi-telegram)
 OSHI_LIVE_TELEGRAM_TOKEN=... cargo test -p harness-engine --test live_telegram -- --nocapture
+
+OSHI_LIVE_NET=1 cargo test -p harness-engine --test live_live2d -- --nocapture
 ```
+
+`live_live2d` downloads Cubism Core from the official Live2D URL through `POST /v1/live2d/core/fetch` and checks that `/v1/live2d/core.js` serves it.
 
 `live_media` draws a sign with ffmpeg and checks that the description copies its text, makes a speech clip with the TTS model (Opus in Ogg, like a Telegram voice note) and checks the transcript, then runs both through `Engine::receive`. `live_telegram` runs the real module binary against an engine on a local port and checks its hello: `link_url` from `getMe`, stickers from `getStickerSet`, and the link URL and `send_sticker` tool the engine builds from them.
 

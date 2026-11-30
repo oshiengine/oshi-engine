@@ -120,7 +120,7 @@ pub struct MediaInfo {
 }
 
 /// Sender as identified by the platform.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct ExternalUser {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -130,7 +130,7 @@ pub struct ExternalUser {
 }
 
 /// Chat as identified by the platform.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct ExternalChat {
     pub id: String,
     #[serde(default)]
@@ -143,7 +143,11 @@ pub struct ExternalChat {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InboundMessage {
     pub platform: Platform,
+    /// Required from modules. Novel clients leave it out: the engine knows the chat.
+    #[serde(default)]
     pub chat: ExternalChat,
+    /// Required from modules. Clients signed in as a user leave it out.
+    #[serde(default)]
     pub sender: ExternalUser,
     #[serde(default)]
     pub text: String,

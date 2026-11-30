@@ -41,6 +41,7 @@ pub struct ApiState {
 
 impl ApiState {
     pub fn new(engine: Engine, modules: Arc<ModuleManager>, updater: Arc<Updater>) -> Self {
+        follow_ui_platforms(&engine, &modules);
         Self {
             engine,
             modules,
@@ -51,6 +52,23 @@ impl ApiState {
             limiter: Arc::new(RateLimiter::new()),
         }
     }
+}
+
+/// Tells the engine which platforms enabled UI-only modules serve, now
+/// and after every module change. Their browser clients post as users.
+fn follow_ui_platforms(engine: &Engine, modules: &Arc<ModuleManager>) {
+    engine.set_ui_platforms(modules.ui_platforms());
+    let Ok(rt) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    let mut rx = modules.subscribe_changes();
+    let (engine, modules) = (engine.clone(), Arc::downgrade(modules));
+    rt.spawn(async move {
+        while rx.changed().await.is_ok() {
+            let Some(m) = modules.upgrade() else { break };
+            engine.set_ui_platforms(m.ui_platforms());
+        }
+    });
 }
 
 /// Whether a browser origin may call the API under the current config:

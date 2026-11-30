@@ -6,6 +6,7 @@
 //! 1. engine rules (`core.md`)
 //! 2. personality (owner-written)
 //! 3. right now: time, place, activity (life simulation)
+//!    and in novel chats: where you are, the scene
 //! 4. how she feels (emotion)
 //! 5. recent days (short memory)
 //! 6. the person she is talking with (profile + relationship)
@@ -33,6 +34,8 @@ pub(crate) struct PromptInput<'a> {
     pub user: Option<&'a User>,
     pub relationship: Option<&'a Relationship>,
     pub now_block: String,
+    /// Novel mode: the scene she shares with the user.
+    pub place: String,
     pub emotion_block: String,
     pub short_memory: String,
     pub profile: String,
@@ -141,6 +144,7 @@ pub(crate) fn build(input: PromptInput<'_>, core: String) -> Vec<ChatMessage> {
     let mut system = core;
     section(&mut system, "Who you are", input.personality);
     section(&mut system, "Right now", &input.now_block);
+    section(&mut system, "Where you are", &input.place);
     section(&mut system, "How you feel", &input.emotion_block);
     section(&mut system, "Your recent days", &input.short_memory);
     if let Some(u) = input.user {

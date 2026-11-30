@@ -52,17 +52,40 @@ pub enum EngineEvent {
     EmotionChanged {
         state: EmotionState,
     },
-    /// Novel mode: the scene moved to another location.
+    /// Novel mode: what the user sees changed. Sent to that user when they
+    /// move, when she moves, and when the background switches to night.
     SceneChanged {
         chat_id: ChatId,
+        /// Scene id where the user is.
         location: String,
+        /// Media id of the background in use (the night one at night).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         background: Option<String>,
         /// Whether the character is in the same virtual space as the user.
         character_present: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scene_name: Option<String>,
+        /// Signed URL of `background`, usable in `<img>` and CSS.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        background_url: Option<String>,
+        /// The night background is in use.
+        #[serde(default)]
+        night: bool,
+        /// Scene id where she is; `None` while she is away from the shared world.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        her_location: Option<String>,
+        /// What she is doing, e.g. "free time".
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        activity: Option<String>,
+        #[serde(default)]
+        asleep: bool,
+        /// `user_moved`, `she_moved`, `together`, `scene_edited`, `time` or `sync`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
     },
     /// Novel mode: play a Live2D motion/expression. Clients start it at
     /// `start_at` (server clock) so every open instance stays in sync.
+    /// `motion` is `<group>:<index>`.
     Animation {
         chat_id: ChatId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -107,6 +130,13 @@ pub enum EngineEvent {
     ModuleSettingsChanged {
         module_id: String,
     },
+    /// Novel mode: the Live2D setup changed (`live2d.*`, the active model,
+    /// its notes, Cubism Core). Clients fetch `GET /v1/live2d/active` again.
+    Live2dChanged {
+        /// The active model id now.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
 }
 
 impl EngineEvent {
@@ -123,6 +153,7 @@ impl EngineEvent {
             EngineEvent::ModuleStatus { .. } => "module_status",
             EngineEvent::UpdateStatus { .. } => "update_status",
             EngineEvent::ModuleSettingsChanged { .. } => "module_settings_changed",
+            EngineEvent::Live2dChanged { .. } => "live2d_changed",
         }
     }
 }

@@ -14,10 +14,14 @@ pub mod bus;
 mod inbound;
 mod life;
 mod link;
+pub mod live2d;
 mod media;
+pub mod novel;
 mod prompt;
+pub mod scenes;
 pub mod scheduler;
 pub mod session;
+pub mod signing;
 mod stance_pass;
 pub mod tools;
 mod turn;
@@ -151,6 +155,12 @@ pub(crate) struct Inner {
     pub media: media::MediaState,
     /// The background worker has a job running or queued.
     pub background_active: std::sync::atomic::AtomicBool,
+    /// Platforms of enabled modules without a process, by module id.
+    pub ui_platforms: RwLock<HashMap<String, Vec<Platform>>>,
+    /// Where she and the users are in novel mode.
+    pub novel: novel::NovelState,
+    /// Key for signed file URLs, read once.
+    pub signing_key: Mutex<Option<Vec<u8>>>,
     pub shutdown: watch::Sender<bool>,
     pub started_at: DateTime<Utc>,
 }
@@ -249,10 +259,19 @@ impl Engine {
             background: bg_tx,
             media: Default::default(),
             background_active: std::sync::atomic::AtomicBool::new(false),
+            ui_platforms: RwLock::new(HashMap::new()),
+            novel: Default::default(),
+            signing_key: Mutex::new(None),
             shutdown,
             started_at: now,
         });
         let engine = Engine { inner };
+        match scenes::seed_defaults(&engine.inner.paths) {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(n, "default scenes added"),
+            Err(e) => tracing::warn!(error = %e, "could not add the default scenes"),
+        }
+        engine.load_her().await?;
         tokio::spawn(turn::worker(engine.clone()));
         tokio::spawn(life::ticker(engine.clone()));
         tokio::spawn(background::worker(engine.clone(), bg_rx));
@@ -349,8 +368,17 @@ impl Engine {
             .profiles
             .set_max_chars(cfg.memory.profile_max_chars);
         let restart_required = cfg.server.bind.trim() != self.inner.start_bind;
+        let live2d = !same(&old.live2d, &cfg.live2d);
+        let world = !same(&old.character, &cfg.character) || !same(&old.life, &cfg.life);
         self.inner.cfg_tx.send_replace(cfg);
         self.inner.scheduler.wake();
+        if live2d {
+            self.live2d_changed();
+        }
+        // Her day may look different now; move her at once.
+        if world && let Err(e) = self.novel_sync().await {
+            tracing::warn!(error = %e, "novel sync failed");
+        }
         Ok(ConfigApplied {
             restart_required,
             locked_ignored: plan.locked_ignored,
@@ -523,7 +551,9 @@ impl Engine {
             .unwrap_or_default()
     }
 
-    pub(crate) fn set_emotion_state(&self, state: EmotionState) {
+    /// Replaces how she feels. When her strongest emotion changes, admins
+    /// get `emotion_changed` and novel clients the mapped expression.
+    pub fn set_emotion_state(&self, state: EmotionState) {
         let changed = {
             let Ok(mut e) = self.inner.emotion.write() else {
                 return;
@@ -539,6 +569,7 @@ impl Engine {
                     state: state.clone(),
                 },
             );
+            self.novel_emotion_expression(&state);
         }
         let db = self.inner.db.clone();
         tokio::spawn(async move {
@@ -575,7 +606,9 @@ impl Engine {
             .into_iter()
             .map(|p| {
                 let mut state = life.presence(now, p.as_str(), &mood);
-                if let Ok(map) = self.inner.presence.lock()
+                if novel::is_novel(&p) {
+                    state.online = self.is_online(&p);
+                } else if let Ok(map) = self.inner.presence.lock()
                     && let Some(t) = map.get(&p)
                 {
                     state.online = t.online;
@@ -585,8 +618,9 @@ impl Engine {
             .collect()
     }
 
-    /// Platforms served by connected modules, plus always-online ones.
-    pub(crate) fn active_platforms(&self) -> Vec<Platform> {
+    /// Platforms served by connected modules and by enabled UI-only
+    /// modules, plus always-online ones.
+    pub fn active_platforms(&self) -> Vec<Platform> {
         let mut out: Vec<Platform> = self
             .inner
             .modules
@@ -597,6 +631,9 @@ impl Engine {
                     .collect()
             })
             .unwrap_or_default();
+        if let Ok(ui) = self.inner.ui_platforms.read() {
+            out.extend(ui.values().flatten().cloned());
+        }
         for p in self.config().life.always_online {
             out.push(Platform::new(p));
         }
@@ -605,7 +642,45 @@ impl Engine {
         out
     }
 
+    /// Platforms of enabled modules without a process (the novel part,
+    /// later the web chat). Their browser clients post as users; the module
+    /// manager reports them here whenever modules change.
+    pub fn set_ui_platforms(&self, list: Vec<(String, Vec<String>)>) {
+        let map: HashMap<String, Vec<Platform>> = list
+            .into_iter()
+            .map(|(id, ps)| (id, ps.into_iter().map(Platform::new).collect()))
+            .collect();
+        if let Ok(mut ui) = self.inner.ui_platforms.write() {
+            *ui = map;
+        }
+        self.inner.scheduler.wake();
+    }
+
+    /// Platforms of enabled UI-only modules, by module id.
+    pub fn ui_platforms(&self) -> HashMap<String, Vec<Platform>> {
+        self.inner
+            .ui_platforms
+            .read()
+            .map(|m| m.clone())
+            .unwrap_or_default()
+    }
+
+    /// Whether messages on `platform` come from browser clients signed in
+    /// as a user rather than from a module process.
+    pub fn is_client_platform(&self, platform: &Platform) -> bool {
+        novel::is_novel(platform)
+            || self
+                .inner
+                .ui_platforms
+                .read()
+                .is_ok_and(|m| m.values().any(|ps| ps.contains(platform)))
+    }
+
     pub(crate) fn is_online(&self, platform: &Platform) -> bool {
+        // Novel mode: online while she is somewhere in the shared world and awake.
+        if novel::is_novel(platform) {
+            return self.her_scene().is_some() && !self.her_asleep(self.now());
+        }
         if self.is_always_online(platform) {
             return true;
         }

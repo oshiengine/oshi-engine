@@ -16,6 +16,7 @@ use oshi_store::{chats, users};
 
 use crate::Engine;
 use crate::media::{PendingAttachments, attachments_meta, render_content};
+use crate::novel::is_novel;
 use crate::scheduler::{Job, JobKind};
 
 /// Who handed the message to the engine.
@@ -41,9 +42,28 @@ fn ignored(notice: Option<String>) -> Receipt {
 }
 
 impl Engine {
-    pub async fn receive(&self, sender: Sender, msg: InboundMessage) -> Result<Receipt> {
+    pub async fn receive(&self, sender: Sender, mut msg: InboundMessage) -> Result<Receipt> {
         if msg.text.trim().is_empty() && msg.attachments.is_empty() {
             return Err(Error::invalid("empty message"));
+        }
+        let novel = is_novel(&msg.platform);
+        if novel {
+            // Novel chats are in person: one private chat per signed-in user.
+            let Sender::User(uid) = &sender else {
+                return Err(Error::invalid(
+                    "novel messages come from a client signed in as a user",
+                ));
+            };
+            msg.chat.id = uid.to_string();
+            msg.chat.kind = ChatKind::Private;
+            msg.chat.title = None;
+            msg.addressed = true;
+        }
+        if msg.chat.id.trim().is_empty() {
+            return Err(Error::invalid("chat.id is required"));
+        }
+        if !matches!(sender, Sender::User(_)) && msg.sender.id.trim().is_empty() {
+            return Err(Error::invalid("sender.id is required"));
         }
         // `/link <code>` from a platform account; never stored.
         if !matches!(sender, Sender::User(_))
@@ -138,7 +158,9 @@ impl Engine {
         if !user.enabled {
             return Ok(ignored(None));
         }
-        if !self.feature_enabled(&user, feature::CHAT) {
+        if !self.feature_enabled(&user, feature::CHAT)
+            || (novel && !self.feature_enabled(&user, feature::NOVEL))
+        {
             return Ok(ignored(Some(
                 i18n.t(Some(&user.locale), "engine-feature-disabled"),
             )));
@@ -209,7 +231,7 @@ impl Engine {
             .call(move |c| chats::insert_message(c, &row))
             .await?;
         self.claim_media(&attachments, user.id, chat.id).await;
-        let accepted = Receipt {
+        let mut accepted = Receipt {
             status: ReceiptStatus::Accepted,
             chat_id: Some(chat.id),
             message_id: Some(stored.id),
@@ -221,6 +243,28 @@ impl Engine {
         let addressed = chat.kind == ChatKind::Private || msg.addressed;
         if !addressed {
             return Ok(accepted);
+        }
+
+        // Novel mode: she hears it only when she is here and awake. What is
+        // said meanwhile gets an answer when they meet.
+        let mut reply = true;
+        if novel {
+            self.novel_touch(chat.id, now);
+            // Where she is may have changed since the last life tick.
+            self.novel_sync().await?;
+            let here = self.colocated(uid).await?;
+            let asleep = here && self.her_asleep(now);
+            if !here || asleep {
+                reply = false;
+                let key = if asleep {
+                    "engine-novel-asleep"
+                } else {
+                    "engine-novel-not-here"
+                };
+                let name = cfg.character.name.clone();
+                accepted.notice =
+                    Some(i18n.t_args(Some(&user.locale), key, &[("name", name.as_str())]));
+            }
         }
 
         // 4. photos and voice messages are read first; the reply waits
@@ -236,12 +280,12 @@ impl Engine {
                 text: msg.text.clone(),
                 attachments,
                 meta,
-                reply: true,
+                reply,
             };
             tokio::spawn(async move { engine.finish_attachments(job).await });
             return Ok(accepted);
         }
-        if self.attachments_pending(&chat.id) {
+        if !reply || self.attachments_pending(&chat.id) {
             // An earlier photo is still being looked at; its task schedules the reply.
             return Ok(accepted);
         }
@@ -266,8 +310,22 @@ impl Engine {
             .db
             .call(move |c| users::relationship(c, &uid))
             .await?;
-        let online = self.is_online(platform);
         let roll = (stable_hash(&[message_id.to_string().as_bytes()]) % 10_000) as f64 / 10_000.0;
+        if is_novel(platform) {
+            // Face to face: a moment to take it in, then she answers.
+            let ms = 800.0 + roll * 2200.0;
+            self.inner.scheduler.push(Job {
+                chat_id: Some(chat_id),
+                platform: Some(platform.clone()),
+                kind: JobKind::Reply,
+                priority: rel.preference() + 1.0,
+                created_at: now,
+                not_before: now + chrono::Duration::milliseconds(ms as i64),
+                on_presence: false,
+            });
+            return Ok(());
+        }
+        let online = self.is_online(platform);
         let delay = self
             .life()
             .reply_delay(now, &rel, &self.emotion(), online, roll);

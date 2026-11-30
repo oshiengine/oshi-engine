@@ -22,6 +22,8 @@ There are three kinds of prompt text.
 | `short_memory.md` | rewrite of the short memory; `{{today}}` is the local date |
 | `user_profile.md` | update of a user profile; also gets `{{calendar}}` |
 | `describe_image.md` | description of a photo sent to her, for `llm.vision` |
+| `novel.md` | novel chats: the scene she shares with the user, face to face, spoken lines (`{{user}}`, `{{scene}}`, `{{description}}`) |
+| `novel_meet.md` | novel chats: first reply of a meeting, after time apart, with words said before she was there |
 
 The appraisal and stance extraction instructions live in `oshi-emotion` and `oshi-stance`. A `stance_extract.md` file in `prompts/engine/` overrides the stance one.
 
@@ -32,7 +34,8 @@ One system message, in this order (`oshi-runtime/src/prompt.rs`); empty sections
 1. model profile prompt (prepended by `ModelHandle::build_request`)
 2. `core.md`
 3. Who you are: personality
-4. Right now: local date, time, season, current activity and what comes next; a warning when she has to stop soon
+4. Right now: local date, time, season, current activity and what comes next; a warning when she has to stop soon (in novel chats: when she has to go, and nothing about her phone)
+   Where you are: novel chats only, `novel.md` with the scene name and description (`novel.md` in docs)
 5. How you feel: emotion description and guidance
 6. Your recent days: short memory
 7. About <user>: user profile and relationship description
@@ -41,7 +44,7 @@ One system message, in this order (`oshi-runtime/src/prompt.rs`); empty sections
 10. Elsewhere: the last messages with the same person on other apps in the last two hours
 11. Your positions: related stances, plus the pushback reminder
 12. Tool use: correction reminders from the watcher
-13. Now: activation, returning, busy, goodbye, initiative or flush cue, then `reply.md` or `language.md`
+13. Now: activation, returning, busy, goodbye, initiative or flush cue (novel chats: `novel_meet.md` instead of activation and returning), then `reply.md` or `language.md`
 
 The closing line names the language. `prompt::chat_language` guesses it with whatlang from the person's last messages (6, then 20, then the chat log). Unsure guesses only count when they match the user's `locale`; otherwise the line says "the language of the newest message". Small models follow the end of the prompt much better than the top, and without it 8B models drift into the persona's home language.
 

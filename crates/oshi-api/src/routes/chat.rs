@@ -33,7 +33,10 @@ pub async fn inbound(
             }
             Sender::Module(module_id.clone())
         }
-        (_, _, Some(user_id)) if p.level == AccessLevel::User => {
+        // Browser clients of UI parts (novel) post as their user, admins too.
+        (_, _, Some(user_id))
+            if p.level == AccessLevel::User || s.engine.is_client_platform(&msg.platform) =>
+        {
             msg.sender.id = user_id.to_string();
             Sender::User(user_id)
         }

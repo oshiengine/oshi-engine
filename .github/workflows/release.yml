@@ -48,18 +48,16 @@ jobs:
           cp target/${{ matrix.target }}/release/oshi stage/engine/
           tar -C stage/engine -czf "dist/oshi-${{ matrix.name }}.tar.gz" .
           (cd dist && sha256sum "oshi-${{ matrix.name }}.tar.gz" > "oshi-${{ matrix.name }}.tar.gz.sha256")
-      # The settings UI is a module without a binary: build it once, on the
-      # runner that packages the `any` modules.
+      # UI modules have no binary: build them once, on the runner that
+      # packages the `any` modules. frontend/ is the settings UI; every
+      # modules/<id>/web is the UI of that module (novel, ...).
       - uses: actions/setup-node@v4
         if: matrix.any
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: build the settings UI
+      - name: build the web UIs
         if: matrix.any
-        working-directory: frontend
-        run: npm ci && npm run build
+        run: bash .github/scripts/build_uis.sh
       - name: package modules
         run: |
           flag=--native-only

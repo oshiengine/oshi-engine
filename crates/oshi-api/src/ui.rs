@@ -121,13 +121,20 @@ pub async fn info(State(s): State<ApiState>) -> Json<Value> {
     }))
 }
 
-fn csp(host: Option<&str>) -> String {
+/// `wasm` allows WebAssembly to compile (no JS eval): the novel part needs
+/// it for Cubism Core, which carries its runtime as WebAssembly.
+fn csp(host: Option<&str>, wasm: bool) -> String {
     let connect = match host {
         Some(h) => format!("'self' ws://{h} wss://{h}"),
         None => "'self'".into(),
     };
+    let script = if wasm {
+        "'self' 'wasm-unsafe-eval'"
+    } else {
+        "'self'"
+    };
     format!(
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+        "default-src 'self'; script-src {script}; style-src 'self' 'unsafe-inline'; \
          img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; \
          connect-src {connect}; worker-src 'self' blob:; frame-src 'self'; \
          frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'"
@@ -135,7 +142,16 @@ fn csp(host: Option<&str>) -> String {
 }
 
 /// Security and cache headers on every UI response.
-fn finish(mut resp: Response, host: Option<&str>, immutable: bool) -> Response {
+fn finish(resp: Response, host: Option<&str>, immutable: bool) -> Response {
+    finish_with(resp, host, immutable, false)
+}
+
+/// Like [`finish`], for a page of `part`.
+fn finish_part(resp: Response, host: Option<&str>, immutable: bool, part: &str) -> Response {
+    finish_with(resp, host, immutable, part == "novel")
+}
+
+fn finish_with(mut resp: Response, host: Option<&str>, immutable: bool, wasm: bool) -> Response {
     let ok = resp.status().is_success();
     let h = resp.headers_mut();
     let set = |h: &mut HeaderMap, k: HeaderName, v: &str| {
@@ -146,7 +162,7 @@ fn finish(mut resp: Response, host: Option<&str>, immutable: bool) -> Response {
     set(h, header::X_CONTENT_TYPE_OPTIONS, "nosniff");
     set(h, header::REFERRER_POLICY, "same-origin");
     set(h, header::X_FRAME_OPTIONS, "SAMEORIGIN");
-    set(h, header::CONTENT_SECURITY_POLICY, &csp(host));
+    set(h, header::CONTENT_SECURITY_POLICY, &csp(host, wasm));
     let cache = if immutable && ok {
         "public, max-age=31536000, immutable"
     } else {
@@ -248,7 +264,7 @@ pub async fn serve(State(s): State<ApiState>, req: Request) -> Response {
     // A part on its own domain is served alone, at the root.
     if let Some(p) = own_domain_part(&cfg, &parts, host) {
         let (resp, immutable) = serve_part(p, "", &path, &method, &headers).await;
-        return finish(resp, host, immutable);
+        return finish_part(resp, host, immutable, &p.part);
     }
 
     // Old bookmarks of the settings UI.
@@ -267,12 +283,12 @@ pub async fn serve(State(s): State<ApiState>, req: Request) -> Response {
         }
         if let Some(rest) = path.strip_prefix(&format!("{}/", p.route)) {
             let (resp, immutable) = serve_part(p, &p.route, rest, &method, &headers).await;
-            return finish(resp, host, immutable);
+            return finish_part(resp, host, immutable, &p.part);
         }
     }
     if let Some(chat) = parts.iter().find(|p| p.route == "/") {
         let (resp, immutable) = serve_part(chat, "", &path, &method, &headers).await;
-        return finish(resp, host, immutable);
+        return finish_part(resp, host, immutable, &chat.part);
     }
     if path == "/" {
         let target = parts

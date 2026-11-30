@@ -2,8 +2,10 @@ pub mod auth;
 mod character;
 mod chat;
 mod events;
+mod live2d;
 mod media;
 mod modules;
+mod novel;
 mod people;
 mod system;
 pub mod updates;
@@ -117,6 +119,36 @@ pub fn all() -> Router<ApiState> {
         .route("/v1/memory/{id}", delete(character::forget))
         .route("/v1/stances", get(character::stances))
         .route("/v1/stances/{id}", delete(character::delete_stance))
+        // novel mode
+        .route("/v1/scenes", get(novel::list).post(novel::create))
+        .route(
+            "/v1/scenes/{id}",
+            get(novel::get_one).put(novel::update).delete(novel::remove),
+        )
+        .route("/v1/novel/state", get(novel::state))
+        .route("/v1/novel/move", post(novel::move_to))
+        .route("/v1/novel/background/{token}", get(novel::background))
+        // Live2D; the upload limit is live2d.max_model_mb, checked per request
+        .route(
+            "/v1/live2d/models",
+            get(live2d::list).merge(post(live2d::upload).layer(DefaultBodyLimit::disable())),
+        )
+        .route(
+            "/v1/live2d/models/{id}",
+            get(live2d::get_one)
+                .patch(live2d::patch)
+                .delete(live2d::remove),
+        )
+        .route("/v1/live2d/active", get(live2d::active))
+        .route("/v1/live2d/files/{token}/{*path}", get(live2d::file))
+        .route(
+            "/v1/live2d/core",
+            get(live2d::core_status)
+                .delete(live2d::core_delete)
+                .merge(put(live2d::core_put).layer(DefaultBodyLimit::disable())),
+        )
+        .route("/v1/live2d/core/fetch", post(live2d::core_fetch))
+        .route("/v1/live2d/core.js", get(live2d::core_js))
         // module management and store
         .route("/v1/modules", get(modules::list))
         .route("/v1/store", get(modules::store))

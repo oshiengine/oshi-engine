@@ -4,9 +4,13 @@
 //! Client → server: `{"type":"ping","t":<client ms>}` is answered with
 //! `{"type":"pong","t":<client ms>,"server":<server ms>}` so clients can
 //! estimate their clock offset (Live2D animations start on server time).
+//!
+//! `?mine=true` limits a key bound to a user to what that user's own
+//! clients get, also for admin and owner keys. Novel and chat clients
+//! signed in as the owner use it.
 
-use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Query, State};
 use axum::response::Response;
 use oshi_auth::Principal;
 use oshi_core::event::{Audience, EngineEvent, EventEnvelope};
@@ -15,13 +19,23 @@ use serde_json::json;
 
 use crate::{ApiResult, ApiState, Auth};
 
+#[derive(serde::Deserialize)]
+pub struct StreamQuery {
+    #[serde(default)]
+    mine: bool,
+}
+
 pub async fn stream(
     State(s): State<ApiState>,
     auth: Auth,
+    Query(q): Query<StreamQuery>,
     ws: WebSocketUpgrade,
 ) -> ApiResult<Response> {
     auth.require(Scope::EventsSubscribe)?;
-    let principal = auth.0;
+    let mut principal = auth.0;
+    if q.mine && principal.user_id.is_some() && principal.level != AccessLevel::Module {
+        principal.level = AccessLevel::User;
+    }
     Ok(ws.on_upgrade(move |socket| run(s, principal, socket)))
 }
 
@@ -41,6 +55,9 @@ fn visible(s: &ApiState, p: &Principal, env: &EventEnvelope) -> bool {
                     .iter()
                     .any(|m| &m.hello.module_id == mid && m.hello.platforms.contains(platform))
             }),
+            // A user's clients see what is sent to them, typing in their
+            // private chats (the external id is theirs on client
+            // platforms) and her presence.
             AccessLevel::User => match &env.event {
                 EngineEvent::MessageOutbound { user_id, .. } => {
                     user_id.is_some() && *user_id == p.user_id

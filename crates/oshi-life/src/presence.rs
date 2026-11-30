@@ -359,8 +359,13 @@ impl LifeSim {
         end + minutes_f(routine * (0.2 + 0.8 * u.clamp(0.0, 1.0)))
     }
 
+    /// A short reason for leaving when `next` starts, e.g. "work starts".
+    pub fn leave_reason(&self, next: &Block) -> String {
+        transition_reason(next)
+    }
+
     /// The next block with a different activity or label.
-    pub(crate) fn next_distinct(&self, b: &Block) -> Option<Block> {
+    pub fn next_distinct(&self, b: &Block) -> Option<Block> {
         let mut cur = b.clone();
         for _ in 0..8 {
             let n = self.block_at(cur.end);

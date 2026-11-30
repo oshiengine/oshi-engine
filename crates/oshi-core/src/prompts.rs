@@ -66,6 +66,14 @@ const EMBEDDED: &[(&str, &str)] = &[
         "describe_image",
         include_str!("../../../assets/prompts/engine/describe_image.md"),
     ),
+    (
+        "novel",
+        include_str!("../../../assets/prompts/engine/novel.md"),
+    ),
+    (
+        "novel_meet",
+        include_str!("../../../assets/prompts/engine/novel_meet.md"),
+    ),
 ];
 
 #[derive(Debug, Clone)]

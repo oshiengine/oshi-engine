@@ -66,6 +66,18 @@ pub struct ModuleManager {
     supervisor: RwLock<Option<Arc<Supervisor>>>,
     op: tokio::sync::Mutex<()>,
     clock: SharedClock,
+    /// Bumped whenever modules may have changed on disk.
+    changes: tokio::sync::watch::Sender<u64>,
+}
+
+/// Bumps the change counter when dropped, so every exit path of a
+/// mutating call counts.
+struct ChangeGuard<'a>(&'a tokio::sync::watch::Sender<u64>);
+
+impl Drop for ChangeGuard<'_> {
+    fn drop(&mut self) {
+        self.0.send_modify(|n| *n = n.wrapping_add(1));
+    }
 }
 
 impl ModuleManager {
@@ -80,6 +92,7 @@ impl ModuleManager {
             supervisor: RwLock::new(None),
             op: tokio::sync::Mutex::new(()),
             clock: system_clock(),
+            changes: tokio::sync::watch::channel(0).0,
         };
         m.recover();
         Ok(m)
@@ -103,6 +116,16 @@ impl ModuleManager {
 
     pub fn engine_version(&self) -> &Version {
         &self.engine
+    }
+
+    /// Yields after every install, removal, enable, disable, update, hold
+    /// and rollback, e.g. to refresh [`ModuleManager::ui_platforms`].
+    pub fn subscribe_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+
+    fn change(&self) -> ChangeGuard<'_> {
+        ChangeGuard(&self.changes)
     }
 
     /// Without a supervisor, install and enable only change state on disk.
@@ -396,6 +419,32 @@ impl ModuleManager {
         out
     }
 
+    /// Platforms of enabled modules without a process, by module id. Such a
+    /// module never says hello; its browser clients post as users, so its
+    /// manifest `platforms` count as active while it is enabled.
+    pub fn ui_platforms(&self) -> Vec<(String, Vec<String>)> {
+        let mut out = Vec::new();
+        for id in installed_ids(&self.paths) {
+            let Ok(Some(st)) = load_state(&self.paths, &id) else {
+                continue;
+            };
+            if !st.enabled || st.held.is_some() {
+                continue;
+            }
+            let Ok(man) = Manifest::load(&st.dir(&self.paths)) else {
+                continue;
+            };
+            if man.has_process() || man.validate(&self.engine).is_err() {
+                continue;
+            }
+            let platforms = man.module.platforms.clone();
+            if !platforms.is_empty() {
+                out.push((id, platforms));
+            }
+        }
+        out
+    }
+
     /// The enabled module other than `except` that serves `route`.
     fn route_owner(&self, route: &str, except: &str) -> Option<String> {
         self.ui_parts()
@@ -512,6 +561,7 @@ impl ModuleManager {
     /// are already disabled or linked are skipped. Returns the ids held.
     pub async fn hold(&self, ids: &[String], core: &Version) -> Result<Vec<String>> {
         let _g = self.op.lock().await;
+        let _c = self.change();
         let mut out = Vec::new();
         for id in ids {
             check_id(id)?;
@@ -540,6 +590,7 @@ impl ModuleManager {
     /// failed before the binary was replaced.
     pub async fn unhold(&self, ids: &[String], core: &Version) -> Result<()> {
         let _g = self.op.lock().await;
+        let _c = self.change();
         for id in ids {
             check_id(id)?;
             let Some(mut st) = load_state(&self.paths, id)? else {
@@ -589,6 +640,7 @@ impl ModuleManager {
     pub async fn install(&self, id: &str, version: Option<Version>) -> Result<InstalledModule> {
         check_id(id)?;
         let _g = self.op.lock().await;
+        let _c = self.change();
         let registry = self.config().registry_url;
         let existing = load_state(&self.paths, id)?;
         let idx = self.registry.fetch(&registry).await?;
@@ -641,6 +693,7 @@ impl ModuleManager {
     /// case the module runs from `dir`.
     pub async fn install_path(&self, dir: &Path, link: bool) -> Result<InstalledModule> {
         let _g = self.op.lock().await;
+        let _c = self.change();
         let src = dir
             .canonicalize()
             .map_err(|e| Error::from(e).context(dir.display()))?;
@@ -688,6 +741,7 @@ impl ModuleManager {
     pub async fn remove(&self, id: &str) -> Result<()> {
         check_id(id)?;
         let _g = self.op.lock().await;
+        let _c = self.change();
         let root = module_root(&self.paths, id);
         if !root.exists() {
             return Err(Error::not_found(format!("module `{id}` is not installed")));
@@ -703,6 +757,7 @@ impl ModuleManager {
     /// Enables and starts a module. Fails when required settings are missing.
     pub async fn enable(&self, id: &str) -> Result<()> {
         let _g = self.op.lock().await;
+        let _c = self.change();
         let mut st = self.require(id)?;
         let dir = st.dir(&self.paths);
         let man = Manifest::load(&dir)?;
@@ -739,6 +794,7 @@ impl ModuleManager {
     /// not enabled again by an update.
     pub async fn disable(&self, id: &str) -> Result<()> {
         let _g = self.op.lock().await;
+        let _c = self.change();
         let mut st = self.require(id)?;
         st.enabled = false;
         st.held = None;
@@ -754,6 +810,7 @@ impl ModuleManager {
     /// a release for this core is started and enabled again.
     pub async fn update(&self, id: &str) -> Result<Option<Version>> {
         let _g = self.op.lock().await;
+        let _c = self.change();
         let st = self.require(id)?;
         let Source::Store { registry } = st.source.clone() else {
             return Ok(None);
@@ -814,6 +871,7 @@ impl ModuleManager {
     /// Switches to the previous version and restarts the module.
     pub async fn rollback(&self, id: &str) -> Result<Version> {
         let _g = self.op.lock().await;
+        let _c = self.change();
         let mut st = self.require(id)?;
         if st.source.is_link() {
             return Err(Error::invalid(format!(

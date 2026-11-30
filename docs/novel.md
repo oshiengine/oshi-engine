@@ -1,0 +1,272 @@
+# Novel mode
+
+In novel mode a user meets her in person. The world is a set of scenes (her room, a café, a park). She is in one of them, or away, depending on her day plan. Each user is in one scene too. They can talk only while they are in the same place; she answers in spoken lines, can suggest going somewhere else with `go_to`, and, with a Live2D model, moves and changes expression with `act`.
+
+The engine holds all of this. The novel UI part (`modules/novel`, route `/novel`) draws it and posts what the user says. Code: `crates/oshi-runtime/src/novel.rs`, `scenes.rs`, `live2d.rs`, `signing.rs`; routes in `crates/oshi-api/src/routes/novel.rs` and `live2d.rs`.
+
+## Scenes
+
+One TOML file per scene in `<data>/character/scenes/<id>.toml`. The id is the file name: lowercase letters, digits and `-`, at most 40 characters.
+
+```toml
+name = "Café"
+kind = "cafe"            # home | her_home | cafe | park | street | work | school | shop | other
+description = "A small café on the corner of your street: ..."
+background = "0193…"     # media id of an image, optional
+background_night = "0193…"   # optional; used at night instead of background
+activities = ["social:coffee", "social:drinks"]
+public = true            # users can walk here on their own
+order = 20               # lower first, in pickers and when two scenes match
+```
+
+`description` is prompt text: she reads it while she is there, written to her ("your room"). `kind` is for the UI (icon, fallback colours); the engine does not use it.
+
+`activities` says when she is here on her own. An entry is an activity of her day plan (`sleep`, `morning_routine`, `commute`, `work`, `study`, `meal`, `chores`, `exercise`, `hobby`, `social`, `free`, `wind_down`), optionally followed by `:` and words of the block label: `social:coffee` matches "meeting friends for coffee", `meal:dinner` matches "dinner". An entry with words beats a plain one, so `meal:lunch at home` in her room and `meal` at the office work together. When two scenes match equally, the lower `order` wins.
+
+The first start (and `oshi init`) puts three scenes in place when the directory has none: her room (private, holds her through sleep, routine, chores, hobbies, free time, wind-down and meals at home), a café and a park (public). None has a background, so the UI draws a gradient. A `.seeded` marker keeps deleted defaults from coming back.
+
+Backgrounds are uploaded with `POST /v1/media` and set by id. They must be images. A scene pins its background files so retention never removes them; changing or deleting the scene unpins files no other scene uses (album photos stay pinned).
+
+The CLI: `oshi scene list | show | add | edit | background <id> <file> [--night] | remove`.
+
+## Where she is
+
+Her place follows her day plan at `now`: the block she is in picks the scene (above). When no scene matches she is away from the shared world, for example at work when there is no work scene. Same seed and date, same places: it is all computed from the plan.
+
+Three things change that for a while:
+
+- `go_to`: she goes with the user to another scene. She stays there until that conversation has been quiet for `memory.session_idle_minutes` or the plan block ends, whichever comes first. Then her plan takes over again and the user stays where they are.
+- `leave_conversation` in a novel chat: after `life.goodbye_grace_seconds` she is away for 45 minutes.
+- Goodbyes: when her plan moves her while someone in her scene talked to her in the last 5 minutes, she says goodbye first (the `goodbye` prompt, with when she will be back there) and goes once the goodbye grace has passed, at most 10 minutes later.
+
+The life tick moves her (every `life.tick_seconds`, also with `life.enabled = false`), and so do moves, scene edits and new messages. Where she is survives restarts (settings table, `novel.her`).
+
+`GET /v1/character/presence` shows platform `novel` online while she is in a scene and awake.
+
+## Where the user is
+
+Each user is in one scene, kept in the settings table (`novel.place.<user id>`). A new user starts in the first public scene. `POST /v1/novel/move` walks them to:
+
+- any public scene;
+- a private scene while she is there and awake (her room while she is home).
+
+A user left in a private scene after she went (or after the scene stopped being public) is put back in the first public scene. `go_to` moves the user with her, to any scene.
+
+She is present for a user when both are in the same scene.
+
+## Talking
+
+Every user has one novel chat (platform `novel`, private, external id = user id). The client posts `{"platform": "novel", "text": "..."}` to `POST /v1/messages` with its user key; the engine ignores `chat` and `sender` for this platform.
+
+- She is present and awake: the reply job starts 0.8 to 3 seconds later. No phone availability, no "stolen moments".
+- She is elsewhere, or asleep: the message is stored, no reply is scheduled, and the receipt carries a `notice` in the user's language ("Mika is not here. Your words wait until you meet." / "... until Mika wakes up."). When they later end up in the same place, she wakes up, or the user walks in, and the last thing in the chat is from the user, she answers.
+
+She writes one line per reply (no bubble splitting). `message_outbound.typing_ms` in novel chats is how long the line takes to say, at 12 to 16 characters a second, so the UI can pace a typewriter effect.
+
+What changes in her prompt for novel chats:
+
+- "Right now" leaves out how often she can look at her phone, and says when she will have to go ("You will have to go around 18:30 (work starts)").
+- A "Where you are" section (template `novel`): the scene name and description, that she is face to face with the user, spoken lines with small actions in `*asterisks*`, no emoji or texting habits.
+- On the first reply of a meeting (template `novel_meet`): that they meet after some time apart, and that the last lines were said before she was there.
+- `send_message` (writing on another app) is not offered, and other chats cannot send into novel chats.
+- She starts conversations here (initiative) only with a user who is with her and while she is awake; then novel is the channel she prefers.
+
+Memory works as everywhere else: what the user says and her lines are memorable; engine notices and events are not.
+
+## Tools
+
+`go_to {scene}` is offered in novel chats while she is with the user and awake, when there is another scene. The enum lists every other scene, with names and short descriptions. It moves both, sends `scene_changed` (reason `together`), and tells her "You and Ana are now at Park. Carry on talking there." This is how the conversation changes the scene.
+
+`act {motion?, expression?}` is offered in novel chats while she is with the user, the user has the `live2d` feature on, and an active model exists. `motion` is a motion group of the model (the idle group is left out) or `group:index` for a motion that has a note; `expression` is an expression name. She gets "Done. It shows while you say your line." The engine sends one `animation` right after her line goes out, with the motion resolved to `group:index` (a bare group picks one motion from the call id) and `duration_ms` from the motion's `Meta.Duration`. Several `act` calls in one reply merge; the last one for each part wins.
+
+Text-tool profiles (`native_tools = false`) get both tools in the prompt as text, like every other tool.
+
+When her strongest emotion changes and `live2d.emotion_expressions` maps it to an expression of the active model, every user who is with her in a running novel conversation gets an `animation` with only `expression`.
+
+Both tools belong to feature `novel` / `live2d` and are engine tools; they do not appear for modules.
+
+## Live2D
+
+There is no separate Live2D module. The engine keeps the models, Cubism Core, the `act` tool and the animation events. The novel part renders the model, and the `live2d` feature switches it per user. The renderer needs the scene, her presence and the clock sync the novel page already has, and the engine needs the model's motion names to build the tool, so a third process would only pass data between the two.
+
+### Models
+
+The owner uploads a model as one zip: `POST /v1/live2d/models?name=Mika` (admin, raw body, `Content-Type: application/zip`), or `oshi live2d add model.zip`. Cubism 3 and later only: the archive needs one `*.model3.json` at its top level (a single folder is fine) with the `.moc3`, textures, and the physics, pose, expression and motion files it names. A Cubism 2 model (`.model.json`, `.moc`) gets a clear 400.
+
+The upload is unpacked to `<data>/live2d/models/<id>/files/`, rooted at the folder of the `model3.json`, with `info.json` next to it. Rules:
+
+- entries with `..`, absolute paths, drive letters or links reject the whole upload; nothing is left behind;
+- only `json`, `moc3`, `png`, `jpg`, `jpeg`, `webp`, `wav`, `mp3`, `ogg`, `m4a` are kept; other files are skipped and listed in `skipped`; `__MACOSX`, `.DS_Store` and `._*` are dropped silently;
+- the body and the unpacked size are limited by `live2d.max_model_mb` (100); at most 4000 entries; encrypted archives are refused;
+- every file the `model3.json` names must be present.
+
+The engine reads motion groups (with counts and durations) and expression names from it. `PATCH /v1/live2d/models/{id}` sets `name` and `notes`: a short text per expression, group or `group:index` ("a small bow") that she sees in the `act` description.
+
+`live2d.model` selects the active model (`oshi live2d use <id>`, or the settings UI). Deleting the active model clears it. Other settings: `live2d.scale`, `live2d.idle_motion_group` (default `Idle`, played by the client when nothing else plays), `live2d.emotion_expressions` (emotion → expression name). All apply live; clients hear `live2d_changed`.
+
+### Files for the browser
+
+The renderer loads `model3.json` and resolves the paths inside it, so it cannot send an API key. `GET /v1/live2d/active` (any key with `character:read`) returns a signed base URL; everything under it is served without a key:
+
+```
+/v1/live2d/files/<model id>.<expires unix>.<mac>/<path inside the model>
+```
+
+The MAC is the first 16 bytes of HMAC-SHA256 over `live2d:<id>:<expires>` with a key made once and kept in the settings table. Expiry is rounded up to six-hour steps, so a URL stays the same for a while (browsers cache the files) and lives 12 to 18 hours. Only plain paths inside `files/` are served, with their content type, `nosniff` and `Cache-Control: private, max-age=43200`. Scene backgrounds use the same scheme (`/v1/novel/background/<media id>.<expires>.<mac>`).
+
+### Cubism Core
+
+`live2dcubismcore.min.js` is proprietary Live2D software. It is not in the repository, the release or the Docker image. The owner gets it once:
+
+- `POST /v1/live2d/core/fetch {"accept_license": true}` (admin) downloads it from `live2d.core_url`, by default `https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js`. Without `accept_license: true` the call is refused with the license link (`https://www.live2d.com/eula/live2d-proprietary-software-license-agreement_en.html`). CLI: `oshi live2d core --fetch --accept-license`.
+- Or, offline: `PUT /v1/live2d/core` with the file as the raw body (`oshi live2d core --file live2dcubismcore.min.js`).
+
+The engine checks it looks like Cubism Core (text, names `Live2DCubismCore`, at most 8 MB), stores it in `<data>/live2d/core/` and serves it at `GET /v1/live2d/core.js` without a key (`text/javascript`, cached a day). `GET /v1/live2d/core` reports `installed`, `size`, `sha256`, `installed_at`, `source_url`. The license allows redistributing this file with a product; the owner accepts it on their own install, and the novel UI should show the license link next to the fetch button.
+
+Cubism Core compiles WebAssembly, so pages of the novel part get `script-src 'self' 'wasm-unsafe-eval'`. Other parts keep `script-src 'self'`.
+
+## Events
+
+The novel client opens `GET /v1/events?token=<user key>` (WebSocket). A user key gets its own `message_outbound` and `typing`, `presence`, and the `scene_changed` and `animation` events sent to its user, nothing about other users. An owner or admin login that plays adds `&mine=true` to get only its own user's events.
+
+`scene_changed` goes to a user whenever what they see changes: they moved, she moved, the scene was edited, night started, she fell asleep or her block changed. The first `GET /v1/novel/state` of a user sends one too (reason `sync`).
+
+```json
+{"type": "scene_changed",
+ "chat_id": "0193…", "location": "cafe", "scene_name": "Café",
+ "background": "0193…", "background_url": "/v1/novel/background/…", "night": false,
+ "character_present": true, "her_location": "cafe",
+ "activity": "meeting friends for coffee", "asleep": false,
+ "reason": "user_moved"}
+```
+
+`reason` is `user_moved`, `she_moved`, `together` (`go_to`), `scene_edited`, `time` (night, sleep, next block) or `sync`. `background` and `background_url` are the image in use, the night one at night. `her_location` is null while she is away. Older clients that read only `chat_id`, `location`, `background` and `character_present` keep working.
+
+```json
+{"type": "animation", "chat_id": "0193…", "motion": "Tap:1", "expression": "smile",
+ "start_at": "2026-11-30T15:00:00.600Z", "duration_ms": 1200}
+```
+
+`motion` and `expression` can each be null. `start_at` is 600 ms after the engine sent it, on the engine clock.
+
+```json
+{"type": "live2d_changed", "model": "hiyori"}
+```
+
+Sent to every client when `live2d.*` is saved, the active model is renamed, gets notes or is deleted, or Cubism Core is installed or removed. `model` is the active model id, left out when there is none. Fetch `GET /v1/live2d/active` again and reload the model if it changed.
+
+### Starting animations together
+
+Every open tab of a user should start a motion at the same moment. The client keeps an estimate of the server clock:
+
+1. Every 10 to 30 seconds (and three times right after connecting), send `{"type": "ping", "t": Date.now()}` on the socket.
+2. On `{"type": "pong", "t", "server"}`: `rtt = Date.now() - t`, `offset = server + rtt / 2 - Date.now()`. Keep the last 5 samples and use the offset of the one with the smallest `rtt`.
+3. Server time is `Date.now() + offset`. For an animation, wait `Date.parse(start_at) - (Date.now() + offset)` ms; if that is below zero (a late event), start at once and skip that far into the motion when the renderer allows it, or skip a motion that is already over by `duration_ms`.
+4. After a motion ends, go back to a random motion of `idle_motion_group`.
+
+The engine clock is the one pong reports (a manual clock in tests), so use `server`, never the HTTP `Date` header.
+
+## API
+
+All routes are JSON; errors as in [api.md](api.md).
+
+### Scenes
+
+```
+GET    /v1/scenes              character:read   [SceneOut] by order
+GET    /v1/scenes/{id}         character:read   SceneOut
+POST   /v1/scenes              character:write  SceneInput → SceneOut     409 when the id exists
+PUT    /v1/scenes/{id}         character:write  SceneInput → SceneOut     the id cannot change
+DELETE /v1/scenes/{id}         character:write  {"deleted": true}
+```
+
+`SceneInput` is the TOML above as JSON, plus `id` (create only; made from the name when missing, `-2`, `-3`... when taken). `order` defaults to after the last scene on create and to the old value on update. `SceneOut` adds signed `background_url` and `background_night_url` (null without an image). A full `PUT` replaces the scene, so send every field (the UI can send back what it got; the URL fields are ignored).
+
+### State and moving
+
+```
+GET  /v1/novel/state           chat:read   NovelView   (user key; admins add ?user=<id>)
+POST /v1/novel/move            chat:send   {"scene": "park"} → NovelView   (admins may add "user")
+```
+
+```json
+{"server_now": "2026-11-30T15:00:00Z",
+ "user_id": "0193…", "chat_id": "0193…",
+ "scene": SceneOut,
+ "night": false,
+ "background_url": "/v1/novel/background/…",
+ "her": {"present": true, "scene_id": "her-room", "scene_name": "Her room",
+         "reason": "plan", "activity": "free time", "activity_kind": "free",
+         "asleep": false, "until": "2026-11-30T17:30:00Z",
+         "mood": {"dominant": "joy", "level": 0.42, "energy": 0.7, "valence": 0.39}},
+ "scenes": [SceneOut + {"here": true, "her_here": false}]}
+```
+
+- `scene` is where the user is (null only when there is no public scene and she is not with them).
+- `her.reason`: `plan`, `together`, `leaving` (saying goodbye before her plan moves her), `left` (she left a conversation), `away` (no scene for her block).
+- `her.until`: when that can change next (end of the plan block or of the walk together).
+- `scenes` is the picker: public scenes, plus her scene while she is there and awake (or the user is already in it).
+
+Errors: 403 when the user has `novel` off or the scene is private and she is not there awake; 404 for an unknown scene; 400 for an admin key without a user and without `?user=`.
+
+### Messages
+
+```
+POST /v1/messages   chat:send   {"platform": "novel", "text": "hi"} → Receipt
+GET  /v1/chats/{chat_id}/messages?before=&limit=   chat:read   history for the novel chat
+```
+
+Receipt: `{"status": "accepted", "chat_id", "message_id", "user_id", "notice"}`. `notice` is set when she cannot hear it; show it in the scene. `ignored` with a notice means `chat` or `novel` is off for the user.
+
+### Live2D
+
+```
+GET    /v1/live2d/models               character:read   [Live2dModel + {"active"}]
+GET    /v1/live2d/models/{id}          character:read   Live2dModel
+POST   /v1/live2d/models?name=         admin   raw zip → 201 Live2dModel   (413 over the size limit)
+PATCH  /v1/live2d/models/{id}          admin   {"name"?, "notes"?} → Live2dModel
+DELETE /v1/live2d/models/{id}          admin   {"deleted": true}
+GET    /v1/live2d/active               character:read   ActiveModel
+GET    /v1/live2d/files/{token}/{*path}   public, signed
+GET    /v1/live2d/core                 character:read   CoreStatus
+POST   /v1/live2d/core/fetch           admin   {"accept_license": true} → CoreStatus
+PUT    /v1/live2d/core                 admin   raw file → CoreStatus
+DELETE /v1/live2d/core                 admin   {"deleted": bool}
+GET    /v1/live2d/core.js              public
+```
+
+```json
+Live2dModel:
+{"id": "hiyori", "name": "Hiyori", "model_file": "Hiyori.model3.json",
+ "motions": [{"group": "Idle", "count": 1, "durations_ms": [4000]},
+             {"group": "Tap", "count": 2, "durations_ms": [2500, 1200]}],
+ "expressions": ["smile", "angry"], "notes": {"Tap": "a small bow"},
+ "size": 1834201, "files": 9, "skipped": ["Hiyori/readme.txt"],
+ "created_at": "2026-11-30T10:00:00Z"}
+
+ActiveModel:
+{"model": Live2dModel | null,
+ "url": "/v1/live2d/files/hiyori.1796061600.9efb…/Hiyori.model3.json",
+ "base_url": "/v1/live2d/files/hiyori.1796061600.9efb…/",
+ "expires_at": "2026-11-30T18:00:00Z",
+ "scale": 1.0, "idle_motion_group": "Idle", "emotion_expressions": {"joy": "smile"},
+ "enabled": true,
+ "core": {"installed": true, "url": "/v1/live2d/core.js"}}
+
+CoreStatus:
+{"installed": true, "size": 207155, "sha256": "25ae…", "installed_at": "…",
+ "source_url": "https://cubism.live2d.com/…", "url": "/v1/live2d/core.js",
+ "fetch_url": "https://cubism.live2d.com/…", "license_url": "https://www.live2d.com/eula/…"}
+```
+
+Without an active model `/v1/live2d/active` answers `{"model": null, "enabled", "core"}`. `enabled` is the `live2d` feature of the key's user (true for admin keys without a user).
+
+## What the novel client does
+
+1. Sign in (`POST /v1/auth/login`) and keep the session key. Members get user keys; an owner login is bound to the owner user.
+2. `GET /v1/novel/state`, draw `scene` with `background_url` (a gradient by `scene.kind` without one), the picker from `scenes`, and her when `her.present`. When she is not there, show where she is or that she is away, with `her.activity`.
+3. Open `/v1/events?token=…` (`&mine=true` for owner and admin logins), start the clock sync, and handle `scene_changed` (redraw; animate the change by `reason`), `message_outbound` for `chat_id` (show her line, paced by `typing_ms`), `typing`, `animation` and `live2d_changed`. After a reconnect, or a `lagged` frame, fetch the state again.
+4. Send what the user says with `POST /v1/messages` `{"platform": "novel", "text"}`; show `notice` when it is set.
+5. Move with `POST /v1/novel/move`; the answer is the new state.
+6. When `her.present` and `GET /v1/live2d/active` has a model with `enabled` and `core.installed`: load `/v1/live2d/core.js` with a script tag, then the model from `url`; play `idle_motion_group`; play `animation` events at `start_at`. Call `/v1/live2d/active` again on `live2d_changed`, before `expires_at`, and after a failed file load.
+7. Load history with `GET /v1/chats/{chat_id}/messages`.

@@ -325,6 +325,18 @@ impl Manifest {
         if let Some(ui) = &self.ui {
             ui.validate(&m.id)?;
         }
+        for p in &m.platforms {
+            let ok = !p.is_empty()
+                && p.len() <= 32
+                && p.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
+            if !ok {
+                return Err(Error::invalid(format!(
+                    "{}: platform `{p}` must be lowercase letters, digits, _ or -",
+                    m.id
+                )));
+            }
+        }
         for (key, spec) in &self.settings {
             let ok_key = !key.is_empty()
                 && key.len() <= 64

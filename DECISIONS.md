@@ -72,6 +72,21 @@ Choices made while working through the roadmap without the owner at hand. Each e
 - Backups have no restore endpoint: restoring needs the engine stopped, so the UI shows the `oshi update restore <path>` command with a copy button.
 - The theme follows the browser's light or dark preference until one is picked.
 
+## Novel mode backend (0.4)
+
+- Live2D has no module process of its own. The engine keeps the models, Cubism Core and the `act` tool; the novel UI part renders. A separate process would only pass data between the two. The roadmap's "Live2D module" is delivered this way, behind the `live2d` feature.
+- UI-only modules may declare `platforms`. While enabled, those platforms count as active, and their browser clients post as signed-in users. Web chat reuses this in 0.5.
+- Scenes are TOML files under `<data>/character/scenes/`. `kind` is a fixed list; an unknown kind is refused. Three default scenes (her room, a café, a park) are seeded on init.
+- Where she is comes from her day plan: the first scene whose activities match the current block, with entries like `social:coffee` beating a plain `social`. `go_to` overrides it until the conversation is quiet for `session_idle_minutes` or her plan block ends.
+- Users can walk to public scenes, and into her private scene only while she is there and awake.
+- When she is elsewhere or asleep, a novel message is stored with no reply and a notice ("not here"); she answers when they meet. In person, replies start 0.8 to 3 seconds later.
+- Novel mode has no phone: `send_message` is not offered there, and other chats cannot write into it.
+- Positions are stored in the settings table, so no migration step was needed.
+- Files the browser loads by URL (scene backgrounds, Live2D model files) use HMAC-signed URLs valid 12 to 18 hours, because `<img>` and the Live2D loader cannot send an API key.
+- Cubism Core is proprietary and never bundled. The owner fetches it once from the official URL after accepting the license (`accept_license: true`), or uploads it. The engine serves it same-origin.
+- `/novel` pages get `script-src 'self' 'wasm-unsafe-eval'`: Cubism Core compiles WebAssembly, which browsers refuse without it. It does not allow JavaScript `eval`; the other UI parts keep `script-src 'self'`.
+- Cubism 2 models are refused. Uploads with links or `..` entries are refused whole; unknown file types are skipped and listed.
+
 ## Core updates and module compatibility (0.1)
 
 - Linked dev modules (`--link`) count as compatible and are never held: no store release will ever arrive for them. On an incompatible core they stay enabled, do not start, and `last_error` says why.

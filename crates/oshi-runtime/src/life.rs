@@ -139,6 +139,10 @@ async fn tick(engine: &Engine, tick_secs: u64, n: u64) -> Result<TickReport> {
         engine.set_emotion_state(s);
     }
 
+    // Novel mode: where she is follows her day even with life off.
+    if let Err(e) = engine.novel_sync().await {
+        tracing::warn!(error = %e, "novel sync failed");
+    }
     if cfg.life.enabled {
         presence(engine, now, &mut report.scheduled).await?;
         if cfg.life.initiative {
@@ -180,7 +184,8 @@ async fn presence(engine: &Engine, now: DateTime<Utc>, scheduled: &mut Vec<Job>)
     let mood = engine.emotion();
     let busy = engine.inner.scheduler.is_busy();
     for platform in engine.active_platforms() {
-        if engine.is_always_online(&platform) {
+        // Novel presence is where she is; `novel_sync` handles it.
+        if engine.is_always_online(&platform) || crate::novel::is_novel(&platform) {
             continue;
         }
         let planned = life.presence(now, platform.as_str(), &mood);

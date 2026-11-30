@@ -72,6 +72,7 @@ cargo run -p oshi-cli -- serve --home /tmp/oshi
 | Memory | `docs/memory.md`, `crates/oshi-memory` |
 | Schedule, presence, spontaneous messages | `docs/life.md`, `crates/oshi-life` |
 | Opinions and pushback | `docs/stance.md`, `crates/oshi-stance` |
+| Novel mode: scenes, positions, Live2D | `docs/novel.md`, `crates/oshi-runtime/src/novel.rs`, `scenes.rs`, `live2d.rs`, `crates/oshi-api/src/routes/novel.rs`, `routes/live2d.rs`, `modules/novel` |
 | Guardrails | `docs/watcher.md`, `crates/oshi-watcher` |
 | Writing a module | `docs/modules.md`, `crates/oshi-module-sdk`, `modules/telegram` |
 | Web UI serving, logins, first-start setup | `docs/frontend.md`, `crates/oshi-api/src/ui.rs`, `crates/oshi-api/src/routes/auth.rs`, `modules/settings` |

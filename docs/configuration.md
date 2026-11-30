@@ -23,6 +23,7 @@ What a save does to work that is already running:
 - `llm.embedding`: memories embedded with another model, or with another `dimensions`, drop out of vector search and are embedded again in the background. Vectors from two models are never compared.
 - `llm.vision`, `llm.transcription`: the next photo or voice message uses the new model. Removing one leaves photos as `[photo]` and voice messages untranscribed.
 - `media`: the next upload checks the new size limit; the next hourly pass uses the new retention.
+- `live2d`: the next `GET /v1/live2d/active` returns the new model and settings, and the next turn offers `act` with that model's motions. Open novel pages pick it up when they reload the model. `max_model_mb` applies to the next upload.
 - `watcher`: new checks use the new limits at once, open chats included. Incidents and correction stats stay.
 - `stance`: new ratings use the new lock times. Opinions that are already locked keep their end time.
 - `logging`: the level and the log file switch at once. `RUST_LOG`, when set, wins over `logging.level`.
@@ -186,6 +187,14 @@ keep_after_compaction = 4
 max_upload_mb = 25               # largest file for POST /v1/media and the album
 retention_days = 30              # uploaded files older than this are removed; album photos stay; 0 keeps all
 
+[live2d]                         # novel mode, see novel.md
+# model = "hiyori"               # active model id from GET /v1/live2d/models; unset: none
+scale = 1.0                      # 0.1..5; 1 fits the model to the scene height
+idle_motion_group = "Idle"       # plays when nothing else does; not offered to her
+emotion_expressions = {}         # e.g. { joy = "smile", anger = "angry" }
+max_model_mb = 100               # largest model, unpacked
+core_url = "https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js"
+
 [emotion]
 half_life_minutes = 90
 appraisal = true                 # LLM appraisal after each exchange; false uses a word list
@@ -244,7 +253,7 @@ file = true
 
 ## Per-user features
 
-Features are switches checked per user: `chat`, `initiative`, `memory`, `stance`, `novel`, `live2d`, `browser`, `calendar`, `attachments`, plus any a module declares. `attachments` covers reading photos and voice messages and the `send_sticker` and `send_photo` tools. Resolution order: the user's override, `users.default_features`, then the built-in or module default. Guests get only `users.guest_features`.
+Features are switches checked per user: `chat`, `initiative`, `memory`, `stance`, `novel`, `live2d`, `browser`, `calendar`, `attachments`, plus any a module declares. `attachments` covers reading photos and voice messages and the `send_sticker` and `send_photo` tools. `novel` lets the user into novel mode and gives her `go_to` there; `live2d` adds the model and the `act` tool on top. Resolution order: the user's override, `users.default_features`, then the built-in or module default. Guests get only `users.guest_features`.
 
 ```
 oshi user feature <id> initiative off

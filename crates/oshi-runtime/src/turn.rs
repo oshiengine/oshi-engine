@@ -88,6 +88,19 @@ pub(crate) enum Situation {
     },
 }
 
+/// In a novel chat she answers only while she is with the user and awake.
+/// Messages left meanwhile get their reply when they meet.
+async fn novel_away(engine: &Engine, chat_id: ChatId) -> Result<bool> {
+    let chat = load_chat(engine, chat_id).await?;
+    if !crate::novel::is_novel(&chat.platform) {
+        return Ok(false);
+    }
+    let Some(uid) = chat.user_id else {
+        return Ok(true);
+    };
+    Ok(!engine.colocated(uid).await? || engine.her_asleep(engine.now()))
+}
+
 async fn run_job(engine: &Engine, job: Job) -> Result<()> {
     match job.kind {
         JobKind::Reply => {
@@ -98,12 +111,18 @@ async fn run_job(engine: &Engine, job: Job) -> Result<()> {
             if engine.attachments_pending(&chat_id) {
                 return Ok(());
             }
+            if novel_away(engine, chat_id).await? {
+                return Ok(());
+            }
             run_turn(engine, chat_id, Situation::Reply).await
         }
         JobKind::Goodbye { reason, back } => {
             let chat_id = job
                 .chat_id
                 .ok_or_else(|| Error::internal("goodbye job without chat"))?;
+            if novel_away(engine, chat_id).await? {
+                return Ok(());
+            }
             run_turn(engine, chat_id, Situation::Goodbye { reason, back }).await
         }
         JobKind::Initiative { user_id, reason } => run_initiative(engine, user_id, reason).await,
@@ -290,9 +309,11 @@ async fn elsewhere(engine: &Engine, user: &User, chat: &Chat, tz: chrono_tz::Tz)
     Ok(text)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn situation_text(
     engine: &Engine,
     s: &Situation,
+    in_person: bool,
     fresh: bool,
     gap: Option<Duration>,
     first_unread: Option<DateTime<Utc>>,
@@ -302,6 +323,27 @@ fn situation_text(
     let p = &engine.inner.prompts;
     let now = engine.now();
     match s {
+        Situation::Reply if in_person => {
+            if !fresh {
+                return String::new();
+            }
+            let name = user.map(|u| u.display_name.as_str()).unwrap_or("them");
+            let gap = gap
+                .map(|g| format!(" after {} apart", human_gap(g)))
+                .unwrap_or_default();
+            // Words said to an empty room, heard only now.
+            let waiting = match first_unread {
+                Some(first) if now - first >= Duration::minutes(1) => format!(
+                    " {name} said the last lines before you were here, {} ago.",
+                    human_gap(now - first)
+                ),
+                _ => String::new(),
+            };
+            p.render(
+                "novel_meet",
+                &[("user", name), ("gap", &gap), ("waiting", &waiting)],
+            )
+        }
         Situation::Reply => {
             let mut parts = Vec::new();
             if fresh {
@@ -354,6 +396,8 @@ struct TurnContext {
     stolen_moment: bool,
     /// Stickers and photos her tools picked for the reply.
     outgoing: std::sync::Mutex<Vec<Attachment>>,
+    /// Live2D motion and expression from `act`, sent with the reply.
+    animation: std::sync::Mutex<Option<crate::live2d::Act>>,
 }
 
 pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situation) -> Result<()> {
@@ -389,13 +433,15 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
         None => None,
     };
     let enabled = |f: &str| user.as_ref().is_some_and(|u| engine.feature_enabled(u, f));
-    let tools = tools::for_chat(engine, &chat.platform, &enabled).await;
+    let tools = tools::for_chat(engine, &chat, &enabled).await;
+    let in_person = crate::novel::is_novel(&chat.platform);
 
     // Answering while her schedule says offline: a quick look at the phone.
     let planned = engine
         .life()
         .presence(engine.now(), chat.platform.as_str(), &engine.emotion());
     let stolen_moment = matches!(situation, Situation::Reply)
+        && !in_person
         && !engine.is_always_online(&chat.platform)
         && !planned.online;
 
@@ -483,15 +529,37 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
             None => (String::new(), String::new(), None),
         };
         let life = engine.life();
-        let mut now_block = life.describe_now(now);
-        if let Some((at, why)) = life.next_offline(now, chat.platform.as_str(), &engine.emotion())
-            && at - now < Duration::minutes(45)
-        {
-            now_block.push_str(&format!(
-                "\nYou will have to stop chatting around {} ({why}).",
-                at.with_timezone(&tz).format("%H:%M")
-            ));
-        }
+        let mut now_block = life.describe_now_with(now, !in_person);
+        let place = if in_person {
+            if let Some((at, why)) = engine.leaving_soon(now) {
+                now_block.push_str(&format!(
+                    "\nYou will have to go around {} ({why}).",
+                    at.with_timezone(&tz).format("%H:%M")
+                ));
+            }
+            match (engine.her_scene().and_then(|id| engine.scene(&id)), &user) {
+                (Some(scene), Some(u)) => engine.inner.prompts.render(
+                    "novel",
+                    &[
+                        ("user", &u.display_name),
+                        ("scene", &scene.name),
+                        ("description", scene.description.trim()),
+                    ],
+                ),
+                _ => String::new(),
+            }
+        } else {
+            if let Some((at, why)) =
+                life.next_offline(now, chat.platform.as_str(), &engine.emotion())
+                && at - now < Duration::minutes(45)
+            {
+                now_block.push_str(&format!(
+                    "\nYou will have to stop chatting around {} ({why}).",
+                    at.with_timezone(&tz).format("%H:%M")
+                ));
+            }
+            String::new()
+        };
         let emotion_block = engine
             .inner
             .emotion_engine
@@ -517,6 +585,7 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
         let mut situation_block = situation_text(
             engine,
             &situation,
+            in_person,
             fresh,
             gap,
             first_unread,
@@ -566,6 +635,7 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
             user: user.as_ref(),
             relationship: relationship.as_ref(),
             now_block,
+            place,
             emotion_block,
             short_memory: engine.inner.short.read().unwrap_or_default(),
             profile,
@@ -586,6 +656,7 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
             tools,
             stolen_moment,
             outgoing: Default::default(),
+            animation: Default::default(),
         };
         generate_and_deliver(engine, &ctx, messages, &situation).await
     }
@@ -781,8 +852,12 @@ async fn generate_and_deliver(
                             );
                         }
                         let mut out = execute_tool(engine, ctx, &call, &mut leave_reason).await;
-                        // Sending is an action: the same sticker may go out again later.
-                        if matches!(call.name.as_str(), tools::SEND_STICKER | tools::SEND_PHOTO) {
+                        // Sending, acting and walking are actions: the same
+                        // call may come again later.
+                        if matches!(
+                            call.name.as_str(),
+                            tools::SEND_STICKER | tools::SEND_PHOTO | tools::ACT | tools::GO_TO
+                        ) {
                             guard.forget(&call);
                         }
                         if let Some(n) = notice {
@@ -905,6 +980,11 @@ async fn generate_and_deliver(
         attachments,
     )
     .await?;
+    // Sent right after the line, so both start together on the client.
+    let animation = ctx.animation.lock().ok().and_then(|mut a| a.take());
+    if let (Some(a), Some(uid)) = (animation, ctx.chat.user_id) {
+        engine.publish_animation(ctx.chat.id, uid, a.motion, a.expression, a.duration_ms);
+    }
     after_turn(engine, ctx, situation, &sent, leave_reason).await
 }
 
@@ -1073,6 +1153,31 @@ async fn execute_tool(
                 *leave = Some(arg("reason"));
                 "Okay. Say goodbye in your reply.".into()
             }
+            tools::GO_TO => match &ctx.user {
+                Some(u) if spec.is_some() => {
+                    engine
+                        .novel_go_together(&ctx.chat, u, arg("scene").trim())
+                        .await
+                }
+                _ => "You cannot do that here.".into(),
+            },
+            tools::ACT if spec.is_some() => match engine.act_args(&call.arguments, &call.id) {
+                Ok(act) => {
+                    if let Ok(mut slot) = ctx.animation.lock() {
+                        // One per reply; a later call replaces what it names.
+                        let a = slot.get_or_insert_with(Default::default);
+                        if act.motion.is_some() {
+                            a.motion = act.motion;
+                            a.duration_ms = act.duration_ms;
+                        }
+                        if act.expression.is_some() {
+                            a.expression = act.expression;
+                        }
+                    }
+                    "Done. It shows while you say your line.".into()
+                }
+                Err(e) => e,
+            },
             other => format!("There is no tool called `{other}`."),
         },
     }
@@ -1092,7 +1197,12 @@ async fn send_elsewhere(engine: &Engine, ctx: &TurnContext, platform: &str, text
         .call(move |c| chats::private_chats_of(c, &uid))
         .await
         .unwrap_or_default();
-    let active = engine.active_platforms();
+    // Novel chats are in person: nothing can be sent there from afar.
+    let active: Vec<Platform> = engine
+        .active_platforms()
+        .into_iter()
+        .filter(|p| !crate::novel::is_novel(p))
+        .collect();
     let target = chats.iter().find(|c| {
         c.platform.as_str().eq_ignore_ascii_case(platform.trim()) && active.contains(&c.platform)
     });
@@ -1157,7 +1267,12 @@ pub(crate) async fn deliver(
         };
         let now = engine.now() + Duration::milliseconds(i as i64);
         // About 5-8 characters per second on a phone, slower when tired.
-        let cps = 5.0 + 3.0 * energy as f64;
+        // Novel mode: how long she speaks, about 12-16 per second.
+        let cps = if crate::novel::is_novel(&chat.platform) {
+            12.0 + 4.0 * energy as f64
+        } else {
+            5.0 + 3.0 * energy as f64
+        };
         let typing_ms = ((part.chars().count() as f64 / cps) * 1000.0).clamp(600.0, 9000.0) as u64;
         let stored = StoredMessage {
             id: MessageId::new(),
@@ -1228,7 +1343,8 @@ pub(crate) fn request_compaction(engine: &Engine, chat: ChatId, reason: &str) {
 }
 
 pub(crate) fn set_online(engine: &Engine, platform: &Platform, online: bool) {
-    if engine.is_always_online(platform) {
+    // In novel mode presence is where she is, kept by `novel_sync`.
+    if engine.is_always_online(platform) || crate::novel::is_novel(platform) {
         return;
     }
     let now = engine.now();
@@ -1276,6 +1392,9 @@ async fn after_turn(
 ) -> Result<()> {
     let cfg = engine.config();
     let now = engine.now();
+    if crate::novel::is_novel(&ctx.chat.platform) {
+        engine.novel_touch(ctx.chat.id, now);
+    }
     let reply: String = sent
         .iter()
         .map(|m| m.content.as_str())
@@ -1335,7 +1454,9 @@ async fn after_turn(
                 offline_at: now + grace,
             });
         }
-        if leave.is_some()
+        if leave.is_some() && crate::novel::is_novel(&ctx.chat.platform) {
+            engine.novel_left(now, grace);
+        } else if leave.is_some()
             && let Ok(mut m) = engine.inner.presence.lock()
         {
             let t = m
@@ -1365,7 +1486,12 @@ async fn run_initiative(engine: &Engine, user_id: UserId, reason: InitiativeReas
         .db
         .call(move |c| chats::private_chats_of(c, &uid))
         .await?;
-    let active = engine.active_platforms();
+    let mut active = engine.active_platforms();
+    // In novel mode she speaks first only to someone who is with her.
+    let with_her = engine.colocated(user_id).await? && !engine.her_asleep(engine.now());
+    if !with_her {
+        active.retain(|p| !crate::novel::is_novel(p));
+    }
     let mut candidates: Vec<Chat> = chats_of
         .into_iter()
         .filter(|c| active.contains(&c.platform))
@@ -1375,6 +1501,7 @@ async fn run_initiative(engine: &Engine, user_id: UserId, reason: InitiativeReas
     }
     candidates.sort_by_key(|c| {
         (
+            !crate::novel::is_novel(&c.platform),
             cfg.character.platform_rank(c.platform.as_str()),
             std::cmp::Reverse(c.last_message_at),
         )

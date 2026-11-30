@@ -22,7 +22,7 @@
 
 Modules are separate processes. The supervisor gives each one `OSHI_API_URL`, a fresh module-level `OSHI_API_KEY`, `OSHI_MODULE_ID` and a data directory. A module calls `POST /v1/modules/hello`, opens `GET /v1/events` (WebSocket), forwards platform messages to `POST /v1/messages` and delivers `message_outbound` events.
 
-The same HTTP server serves the web UI on one domain: chat at `/`, novel mode at `/novel`, settings at `/settings`, the API at `/v1`. Each part is the `[ui]` of an enabled module, and each of the three can also run on its own domain (`frontend.md`). The UI is optional; the lite deployment runs without it. People sign in with a username and password; a login hands out an ordinary API key that expires (`api.md`).
+The same HTTP server serves the web UI on one domain: chat at `/`, novel mode at `/novel`, settings at `/settings`, the API at `/v1`. Each part is the `[ui]` of an enabled module, and each of the three can also run on its own domain (`frontend.md`). A UI module without a process can list platforms (novel lists `novel`); while it is enabled they count as active, and its browser clients post and listen as signed-in users (`modules.md`). The UI is optional; the lite deployment runs without it. People sign in with a username and password; a login hands out an ordinary API key that expires (`api.md`).
 
 The engine restarts in two cases only: the env file changed, or the software was updated. Settings changed in the UI apply live (`configuration.md`).
 
@@ -40,11 +40,13 @@ oshi.toml                 settings saved by the UI, the API and the CLI
 oshi.db                   SQLite: users, identities, chats, messages, memories, keys, logins, settings, incidents
 cli.key                   owner key for the local CLI (0600)
 character/personality.md  personality prompt, written by the owner
-character/scenes/         novel mode locations
+character/scenes/         novel mode locations, one <id>.toml each (novel.md)
 memory/short.md           short memory note
 memory/users/<id>.md      her notes about each user
 memory/stances.json       stance ledger
-media/<id>                photos and voice messages sent to her, her album photos
+media/<id>                photos and voice messages sent to her, her album photos, scene backgrounds
+live2d/models/<id>/       uploaded Live2D models: info.json and files/
+live2d/core/              Cubism Core, fetched or uploaded by the owner (never shipped)
 prompts/engine/*.md       overrides for assets/prompts/engine
 prompts/models/*.toml     overrides and additions for model profiles
 modules/<id>/             installed versions (UI parts included), state.json, settings.json, data/
@@ -65,10 +67,12 @@ bin/oshi                  Docker only: core binary written by the updater
 7. The reply is stored with `Origin::Character`, split into chat bubbles where natural, and published as `message_outbound` with a typing delay.
 8. Background jobs are queued: emotion appraisal, topic tracking, and memory consolidation every 20 messages.
 
+In novel chats (`novel.md`) step 1 also checks that she is in the same scene as the user and awake. If not, the message is stored without a reply job and the receipt carries a notice; the reply comes when they meet. Otherwise the delay is a second or two. The prompt gets a "Where you are" section, and she has `go_to` and, with a Live2D model, `act`; `act` turns into an `animation` event sent right after her line.
+
 ## Loops inside the engine
 
 - Reply worker (`turn::worker`): one turn at a time, so she never writes to two people at once.
-- Life tick (`life::ticker`, every `life.tick_seconds`): emotion decay and loneliness, online/offline per platform, goodbyes, spontaneous messages, session expiry, periodic state saves.
+- Life tick (`life::ticker`, every `life.tick_seconds`): emotion decay and loneliness, where she is in novel mode, online/offline per platform, goodbyes, spontaneous messages, session expiry, periodic state saves.
 - Background worker (`background::worker`): appraisal, compaction, consolidation, embedding backfill. It waits while a reply is running so a single local GPU is not shared.
 
 ## Crate dependencies

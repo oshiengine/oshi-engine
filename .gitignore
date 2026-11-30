@@ -7,5 +7,6 @@
 *.db-shm
 /frontend/node_modules
 /frontend/dist
-/modules/settings/ui
+/modules/*/ui/
+/modules/*/web/node_modules
 .env

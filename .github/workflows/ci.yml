@@ -23,15 +23,12 @@ jobs:
 
   frontend:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm ci
-      # Builds into modules/settings/ui, the settings module.
-      - run: npm run build
-      - run: test -f ../modules/settings/ui/index.html
+      # frontend/ builds the settings module; every modules/<id>/web builds
+      # its own module. Each one fills the module's ui/.
+      - name: build the web UIs
+        run: bash .github/scripts/build_uis.sh

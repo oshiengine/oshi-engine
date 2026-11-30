@@ -29,6 +29,8 @@ The life tick compares the planned presence with the current one:
 
 She can also leave on her own with the `leave_conversation` tool. If she answers during a planned offline period (a quick look at the phone at work), the `busy.md` cue asks her to keep it short and she leaves right after.
 
+Novel mode has no phone. Each block puts her in a scene, or away, and on platform `novel` she is online while she is in a scene and awake (`novel.md`).
+
 ## Reply delay
 
 `LifeSim::reply_delay`: online, 3 to 60 seconds; offline but awake, minutes to hours depending on availability, capped near the next online window, shorter for people she likes; asleep, until she wakes up, with a small chance that a notification from someone she adores wakes her.

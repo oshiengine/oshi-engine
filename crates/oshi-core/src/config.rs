@@ -23,6 +23,7 @@ pub struct EngineConfig {
     pub auth: AuthConfig,
     pub memory: MemoryConfig,
     pub media: MediaConfig,
+    pub live2d: Live2dConfig,
     pub emotion: EmotionConfig,
     pub life: LifeConfig,
     pub stance: StanceConfig,
@@ -61,6 +62,7 @@ impl EngineConfig {
             )));
         }
         self.server.validate()?;
+        self.live2d.validate()?;
         for (name, p) in &self.llm.providers {
             if p.base_url.trim().is_empty() {
                 return Err(Error::config(format!(
@@ -401,6 +403,82 @@ impl Default for MediaConfig {
             max_upload_mb: 25,
             retention_days: 30,
         }
+    }
+}
+
+/// Official download of Cubism Core for Web. The file is proprietary, so
+/// the engine never ships it; the owner fetches it once.
+pub const CUBISM_CORE_URL: &str =
+    "https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js";
+
+/// Live2D in novel mode: the model she uses and how it reacts.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Live2dConfig {
+    /// Id of the active model (`GET /v1/live2d/models`). Unset: no model.
+    pub model: Option<String>,
+    /// Size on screen; 1.0 fits the model to the scene height.
+    pub scale: f32,
+    /// Motion group that plays while nothing else does.
+    pub idle_motion_group: String,
+    /// Expression shown for her strongest emotion, e.g. `{ joy = "smile" }`.
+    pub emotion_expressions: BTreeMap<String, String>,
+    /// Largest unpacked model accepted, in megabytes.
+    pub max_model_mb: u64,
+    /// Where `POST /v1/live2d/core/fetch` downloads Cubism Core from.
+    pub core_url: String,
+}
+
+impl Default for Live2dConfig {
+    fn default() -> Self {
+        Self {
+            model: None,
+            scale: 1.0,
+            idle_motion_group: "Idle".into(),
+            emotion_expressions: BTreeMap::new(),
+            max_model_mb: 100,
+            core_url: CUBISM_CORE_URL.into(),
+        }
+    }
+}
+
+impl Live2dConfig {
+    /// The active model id, when one is set.
+    pub fn active_model(&self) -> Option<&str> {
+        self.model
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+    }
+
+    fn validate(&self) -> Result<()> {
+        if !(self.scale.is_finite() && (0.1..=5.0).contains(&self.scale)) {
+            return Err(Error::config("live2d.scale must be between 0.1 and 5"));
+        }
+        if let Some(id) = self.active_model()
+            && !crate::text::is_slug(id)
+        {
+            return Err(Error::config(format!(
+                "live2d.model `{id}` is not a model id (lowercase letters, digits and -)"
+            )));
+        }
+        for key in self.emotion_expressions.keys() {
+            if crate::emotion::Emotion::parse(key).is_none() {
+                return Err(Error::config(format!(
+                    "live2d.emotion_expressions: `{key}` is not an emotion"
+                )));
+            }
+        }
+        if self.max_model_mb == 0 {
+            return Err(Error::config("live2d.max_model_mb must be at least 1"));
+        }
+        let url = self.core_url.trim();
+        if !url.is_empty() && origin_of(url).is_none() {
+            return Err(Error::config(format!(
+                "live2d.core_url `{url}` is not an http or https URL"
+            )));
+        }
+        Ok(())
     }
 }
 

@@ -28,6 +28,12 @@ sha2.workspace = true
 hex.workspace = true
 getrandom.workspace = true
 whatlang.workspace = true
+hmac.workspace = true
+zip.workspace = true
+# The deflate backend zip uses (the pure Rust default of flate2).
+flate2.workspace = true
+reqwest.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true

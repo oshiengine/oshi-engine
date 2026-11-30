@@ -115,6 +115,18 @@ impl DataPaths {
     pub fn media_file(&self, id: &MediaId) -> PathBuf {
         self.media_dir().join(id.to_string())
     }
+    /// Live2D models and Cubism Core.
+    pub fn live2d_dir(&self) -> PathBuf {
+        self.root.join("live2d")
+    }
+    /// One directory per model: `<id>/info.json` and `<id>/files/`.
+    pub fn live2d_models_dir(&self) -> PathBuf {
+        self.live2d_dir().join("models")
+    }
+    /// Cubism Core for Web, fetched or uploaded by the owner. Never shipped.
+    pub fn live2d_core_dir(&self) -> PathBuf {
+        self.live2d_dir().join("core")
+    }
 
     /// Creates every directory the engine writes to.
     pub fn ensure(&self) -> std::io::Result<()> {
@@ -131,6 +143,8 @@ impl DataPaths {
             self.logs_dir(),
             self.run_dir(),
             self.media_dir(),
+            self.live2d_models_dir(),
+            self.live2d_core_dir(),
         ] {
             std::fs::create_dir_all(d)?;
         }

@@ -35,6 +35,28 @@ impl Activity {
         Activity::WindDown,
     ];
 
+    /// Name as written in config and scenes, e.g. `morning_routine`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Activity::Sleep => "sleep",
+            Activity::MorningRoutine => "morning_routine",
+            Activity::Commute => "commute",
+            Activity::Work => "work",
+            Activity::Study => "study",
+            Activity::Meal => "meal",
+            Activity::Chores => "chores",
+            Activity::Exercise => "exercise",
+            Activity::Hobby => "hobby",
+            Activity::Social => "social",
+            Activity::Free => "free",
+            Activity::WindDown => "wind_down",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.as_str() == s.trim())
+    }
+
     /// Generic label, e.g. "at work".
     pub fn label(self) -> &'static str {
         match self {

@@ -18,7 +18,7 @@ Each part is a module with a `[ui]` section in its manifest: route, entry file, 
 - Route on the client with the hash (`#users`, `#memory/123`). Paths without a file extension fall back to `index.html`, but a part cannot know whether it sits at `/settings/` or `/`, so the hash is the reliable way.
 - Call the API same-origin at `/v1/...` (an absolute path). The event stream is `ws(s)://<location.host>/v1/events`.
 - Find the other parts with `GET /v1/ui` and link to their `url`.
-- Content Security Policy: scripts and styles from the same origin only (inline styles are allowed, inline scripts are not), images from the same origin, `data:` and `blob:`, WebSocket to the same host.
+- Content Security Policy: scripts and styles from the same origin only (inline styles are allowed, inline scripts are not), images from the same origin, `data:` and `blob:`, WebSocket to the same host. The novel part may also compile WebAssembly (`'wasm-unsafe-eval'`) for Cubism Core, which it loads from `/v1/live2d/core.js`.
 - Files under `assets/` are cached for a year, so their names must carry a content hash (Vite does this). `index.html` is never cached.
 
 The settings UI lives in `frontend/`. `npm run build` writes it to `modules/settings/ui/`, next to `modules/settings/oshi-module.toml`. For development, build once and link the module, so every later build shows up on reload:
@@ -29,6 +29,8 @@ oshi module install ./modules/settings --link
 ```
 
 `npm run dev` serves it with hot reload on port 5173 and proxies `/v1` to the engine on 7420. The release builds the same files and packs them as `settings-<version>-any.tar.gz` for the store.
+
+The novel part keeps its source in `modules/novel/web/`; its `npm run build` writes `modules/novel/ui/` (not in git). `.github/scripts/build_uis.sh` builds `frontend/` and every `modules/*/web` that has a `package.json`, in CI and in the release. What the novel client reads and sends is in `novel.md`.
 
 Everything the UI does goes through the public API, so anything in the UI can also be done with the CLI. `frontend/` is Vite + TypeScript with no framework.
 

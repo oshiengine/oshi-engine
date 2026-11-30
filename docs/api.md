@@ -42,7 +42,7 @@ POST /v1/auth/password                         session keys: {current, new}
 GET  /v1/auth/setup | POST /v1/auth/setup      public: first-start setup of the owner login
 GET/POST /v1/logins | PATCH/DELETE /v1/logins/{id}   keys:manage
 
-POST /v1/messages                              chat:send   InboundMessage → Receipt
+POST /v1/messages                              chat:send   InboundMessage → Receipt (novel clients: {"platform": "novel", "text"})
 POST /v1/media?name=                           chat:send   raw file body → MediaInfo
 GET  /v1/media/{id}                            module keys, admins, the user it belongs to
 GET  /v1/chats                                 chat:read   (user keys see their own chats)
@@ -75,6 +75,21 @@ GET      /v1/memory?user=&kind=&q=&limit=&offset=
 GET      /v1/memory/recall?q=&user=&k=
 DELETE   /v1/memory/{id}
 GET      /v1/stances?user= | DELETE /v1/stances/{id}
+
+GET      /v1/scenes | /v1/scenes/{id}          character:read   novel mode places
+POST     /v1/scenes | PUT/DELETE /v1/scenes/{id}   character:write
+GET      /v1/novel/state?user=                 chat:read   what a novel client draws (user key, or admin with ?user=)
+POST     /v1/novel/move                        chat:send   {"scene", "user"?} the user walks somewhere
+GET      /v1/novel/background/{token}          public, signed: a scene background
+GET      /v1/live2d/models | /v1/live2d/models/{id}   character:read
+POST     /v1/live2d/models?name=               admin: raw zip body → model
+PATCH/DELETE /v1/live2d/models/{id}            admin
+GET      /v1/live2d/active                     character:read   the active model with signed URLs
+GET      /v1/live2d/files/{token}/{*path}      public, signed: files of the active model
+GET      /v1/live2d/core                       character:read   Cubism Core status
+POST     /v1/live2d/core/fetch                 admin: {"accept_license": true}
+PUT/DELETE /v1/live2d/core                     admin: raw live2dcubismcore.min.js body
+GET      /v1/live2d/core.js                    public: Cubism Core for the browser
 
 GET  /v1/modules | /v1/store?q=                modules:read
 POST /v1/modules/install                       {"id", "version"} or {"path", "link"}
@@ -109,6 +124,8 @@ Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'
   connect-src 'self' ws://<host> wss://<host>; worker-src 'self' blob:; frame-src 'self';
   frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'
 ```
+
+Pages of the novel part get `script-src 'self' 'wasm-unsafe-eval'`. Cubism Core carries its runtime as WebAssembly, and browsers only compile it with that keyword. It allows WebAssembly, not JS `eval`, and scripts still have to come from the same origin.
 
 Files under `assets/` get `Cache-Control: public, max-age=31536000, immutable`, so their names must change with their content (Vite does this). Everything else, `index.html` included, gets `no-cache`.
 
@@ -277,7 +294,7 @@ Browsers may call the API from `server.public_url`, `server.chat_url`, `server.n
  "reply_to_external_id": null, "sent_at": "2026-11-29T20:14:00Z", "addressed": true}
 ```
 
-`addressed` is false for group messages that do not mention her; they are stored for context but get no reply. The receipt status is `accepted`, `duplicate` (same `external_id`), `ignored` (unknown sender, disabled user or feature, a `/link` message; `notice` holds text the module may show) or `pending` (waiting for owner approval).
+`addressed` is false for group messages that do not mention her; they are stored for context but get no reply. On a platform served by a UI part (`novel`, later `webchat`), a user key, or an admin key bound to a user, posts as its own user: the engine ignores `sender` and, for `novel`, also `chat` (every user has one novel chat), so both can be left out. Modules must send `chat.id` and `sender.id`. For `novel` the receipt is `accepted` with a `notice` such as "Mika is not here. Your words wait until you meet." when she is elsewhere or asleep; see [novel.md](novel.md). The receipt status is `accepted`, `duplicate` (same `external_id`), `ignored` (unknown sender, disabled user or feature, a `/link` message; `notice` holds text the module may show) or `pending` (waiting for owner approval).
 
 An attachment can carry a `media_id` from `POST /v1/media`: `{"kind": "image", "media_id": "0193…"}`. Kinds are `image`, `audio`, `video`, `file` and `sticker` (`name` holds the emoji). The sender must have uploaded the file and it must not belong to another message yet; otherwise the id is dropped. The message is stored at once and the receipt comes back before anything is read. When the user has `attachments` on, photos are described by `llm.vision` and audio is transcribed by `llm.transcription` in the background, then the stored text becomes e.g.
 
@@ -317,6 +334,22 @@ The engine handles `/link <code>` (any case, `/link@bot <code>` too) before the 
 
 ## Events
 
-Each WebSocket text frame is an envelope `{"seq", "at", "audience", "event"}`. `event.type` is one of `message_outbound`, `typing`, `presence`, `emotion_changed`, `scene_changed`, `animation`, `tool_invoke`, `watcher_incident`, `module_status`, `update_status`, `module_settings_changed`. Each key only gets the events meant for it: a module key sees events for its own platforms and module, a user key sees its own messages and presence, admins see everything.
+Each WebSocket text frame is an envelope `{"seq", "at", "audience", "event"}`. `event.type` is one of `message_outbound`, `typing`, `presence`, `emotion_changed`, `scene_changed`, `animation`, `live2d_changed`, `tool_invoke`, `watcher_incident`, `module_status`, `update_status`, `module_settings_changed`. Each key only gets the events meant for it: a module key sees events for its own platforms and module; a user key sees `message_outbound` addressed to its user, `typing` in its private chats on client platforms, `presence`, and the `scene_changed` and `animation` sent to its user; admins see everything. With `?mine=true` a key bound to a user (an owner or admin login playing in novel mode) gets only what a user key of that user gets.
 
 `animation` carries `start_at` on the server clock. Clients send `{"type": "ping", "t": <ms>}` and get `{"type": "pong", "t", "server"}` to estimate the clock offset, so every open instance starts the motion at the same moment.
+
+Novel events (shapes in [novel.md](novel.md#events)):
+
+```json
+{"type": "scene_changed", "chat_id": "0193…", "location": "cafe", "background": "0193…",
+ "character_present": true, "scene_name": "Café", "background_url": "/v1/novel/background/…",
+ "night": false, "her_location": "cafe", "activity": "meeting friends for coffee",
+ "asleep": false, "reason": "she_moved"}
+{"type": "animation", "chat_id": "0193…", "motion": "Tap:1", "expression": "smile",
+ "start_at": "2026-11-30T15:00:00.600Z", "duration_ms": 1200}
+{"type": "live2d_changed", "model": "hiyori"}
+```
+
+## Novel mode
+
+Scenes, positions, the novel state and Live2D are described in [novel.md](novel.md), with request and response shapes.

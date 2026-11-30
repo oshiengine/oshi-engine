@@ -1,0 +1,7 @@
+# Default scene. Edit it in the settings UI or with `oshi scene`.
+name = "Café"
+kind = "cafe"
+description = "A small café on the corner of your street: a few wooden tables, big windows, the smell of coffee and pastries, quiet music and the noise of the espresso machine."
+activities = ["social:coffee", "social:drinks", "social:dinner"]
+public = true
+order = 20

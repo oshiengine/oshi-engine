@@ -112,6 +112,8 @@ pub fn run(paths: &DataPaths, a: InitArgs) -> anyhow::Result<()> {
     if !paths.personality().exists() {
         write_atomic(&paths.personality(), PERSONALITY_TEMPLATE.as_bytes())?;
     }
+    // Her room, a café and a park, so novel mode works out of the box.
+    oshi_runtime::scenes::seed_defaults(paths)?;
 
     // Owner user, terminal identity and owner key.
     let db = Db::open(&paths.database())?;

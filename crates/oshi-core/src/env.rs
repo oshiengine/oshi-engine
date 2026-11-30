@@ -57,6 +57,7 @@ const SECTION_ORDER: &[&str] = &[
     "auth",
     "memory",
     "media",
+    "live2d",
     "emotion",
     "life",
     "stance",

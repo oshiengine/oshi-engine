@@ -5,6 +5,7 @@ mod client;
 mod commands;
 mod init;
 mod logging;
+mod novel;
 mod serve;
 
 use std::path::PathBuf;
@@ -69,6 +70,12 @@ enum Command {
     /// Her simulated day
     #[command(subcommand)]
     Life(commands::LifeCmd),
+    /// Novel mode places
+    #[command(subcommand)]
+    Scene(novel::SceneCmd),
+    /// Live2D models and Cubism Core for novel mode
+    #[command(subcommand)]
+    Live2d(novel::Live2dCmd),
     /// Install and manage modules from the store
     #[command(subcommand)]
     Module(commands::ModuleCmd),
@@ -131,6 +138,8 @@ async fn run(cli: Cli, paths: DataPaths) -> anyhow::Result<u8> {
         Command::Character(c) => commands::character(&paths, &api()?, c).await.map(|_| 0),
         Command::Memory(c) => commands::memory(&paths, &api()?, c).await.map(|_| 0),
         Command::Life(c) => commands::life(&api()?, c).await.map(|_| 0),
+        Command::Scene(c) => novel::scene(&api()?, c).await.map(|_| 0),
+        Command::Live2d(c) => novel::live2d(&api()?, c).await.map(|_| 0),
         Command::Module(c) => commands::module(&api()?, c).await.map(|_| 0),
         Command::Update(c) => commands::update(&paths, &api()?, c).await.map(|_| 0),
         Command::Config(c) => commands::config(&paths, c).map(|_| 0),

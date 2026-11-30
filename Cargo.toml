@@ -18,10 +18,11 @@ members = [
     "crates/oshi-module-sdk",
     "crates/oshi-cli",
     "modules/telegram",
+    "modules/browser",
 ]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.88"
 license = "GPL-3.0-only"
@@ -79,6 +80,8 @@ base64 = "0.23"
 getrandom = "0.4"
 flate2 = "1.1"
 tar = "0.4"
+zip = { version = "9.7", default-features = false, features = ["deflate-flate2"] }
+hmac = "0.13"
 
 # text
 fluent-bundle = "0.16"
@@ -86,6 +89,9 @@ unic-langid = { version = "0.9", features = ["macros"] }
 strsim = "0.11"
 regex = "1.13"
 whatlang = "0.18"
+dom_smoothie = "0.20"
+encoding_rs = "0.8"
+url = "2.5"
 
 # cli and diagnostics
 clap = { version = "4.6", features = ["derive", "env"] }

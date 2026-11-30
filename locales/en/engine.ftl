@@ -10,6 +10,10 @@ engine-link-invalid = That code is not valid or has expired.
 engine-link-too-many = Too many wrong codes. Try again in an hour.
 engine-error-generic = Something went wrong on the server. Try again in a moment.
 
+# Novel mode: what someone sees after speaking when she cannot hear them
+engine-novel-not-here = { $name } is not here. Your words wait until you meet.
+engine-novel-asleep = { $name } is asleep. Your words wait until { $name } wakes up.
+
 # First start and web UI serving
 engine-setup-code = No login exists yet. Open the settings UI and enter this setup code to create the owner login: { $code }
 engine-ui-none = No web UI is installed. Install the settings UI with `oshi module install settings`.

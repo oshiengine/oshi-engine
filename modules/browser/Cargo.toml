@@ -1,0 +1,36 @@
+[package]
+name = "oshi-browser"
+description = "Web search and page reading tools for Oshi Engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "oshi_browser"
+path = "src/lib.rs"
+
+[[bin]]
+name = "oshi-browser"
+path = "src/main.rs"
+
+[dependencies]
+oshi-core.workspace = true
+oshi-module-sdk.workspace = true
+reqwest = { workspace = true, features = ["gzip", "brotli", "deflate"] }
+tokio-tungstenite.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+dom_smoothie.workspace = true
+encoding_rs.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true
