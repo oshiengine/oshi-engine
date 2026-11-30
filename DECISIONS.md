@@ -123,6 +123,11 @@ Choices made while working through the roadmap without the owner at hand. Each e
 - The personality template's instructions were sent to the model as her personality. Template guidance is now in `<!-- -->` notes, which are never sent, and headings with nothing under them are dropped. The unedited template sends nothing.
 - `oshi module config <id> <key> <value>` took `<key>` as the global `--key` API key and failed with 401. Fixed.
 
+## For the owner to do by hand
+
+- Make the Docker image public: github.com/orgs/oshiengine/packages, oshi-engine, Package settings, Change visibility, Public. GitHub has no API for package visibility, so the release workflow pushes it private. Until then `docker pull ghcr.io/oshiengine/oshi-engine` and the compose files only work for accounts with access.
+- Open the pull request that adds `dokploy/oshi-engine/` to `Dokploy/templates`, if you want the template in the Dokploy store.
+
 ## Docker and Dokploy (0.6)
 
 - The image is built from the release archives, not from source, so the binary in the image is byte for byte the one on the release page and the one the updater installs. Base image `debian:trixie-slim` with `tini` and `ca-certificates`; it runs as uid 1000.
