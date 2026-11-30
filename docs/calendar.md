@@ -56,6 +56,10 @@ She asks about one event per person at a time and about each event once. All-day
 
 `her_feed` decides what it shows: `full` names what she does ("At the office", "Yoga class", "Sleeping"), `busy` says only "Busy", `off` turns every feed off. A feed stops working when it is deleted, or the person is disabled or loses the `calendar` feature; it answers 404 then.
 
+## In the UIs
+
+The web chat's account menu has a Calendars section when the feature is on: the person's sources with their state, adding a link or an account, what she knows of the next seven days, and a link to her schedule with an "add to calendar app" button. In the settings UI, a person's page in Users has a Calendars card where admins see, read, remove and add sources, including ones on a private address.
+
 ## API
 
 ```

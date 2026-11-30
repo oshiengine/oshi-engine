@@ -8,7 +8,7 @@ export interface Me {
   expires_at: string | null;
   session: boolean;
   login: { id: string; username: string } | null;
-  user: { id: string; display_name: string; role: string; enabled?: boolean } | null;
+  user: { id: string; display_name: string; role: string; enabled?: boolean; features?: Record<string, boolean> } | null;
 }
 
 export interface UiPart {
@@ -111,4 +111,39 @@ export interface LinkCode {
   code: string;
   expires_at: string;
   links: Record<string, string>;
+}
+
+/** A calendar connected by the person (`GET /v1/calendars`). */
+export interface CalendarSource {
+  id: string;
+  kind: "ics" | "caldav";
+  name: string;
+  url: string;
+  username: string;
+  calendars: { url: string; name: string; enabled: boolean }[];
+  enabled: boolean;
+  last_sync_at: string | null;
+  last_error: string | null;
+  event_count: number;
+}
+
+/** What she knows of the person's plans (`GET /v1/calendars/events`). */
+export interface CalendarEvent {
+  uid: string;
+  start: string;
+  end: string;
+  all_day: boolean;
+  recurring: boolean;
+  summary: string;
+  location: string;
+}
+
+/** A link to her schedule (`POST /v1/calendar/feeds`). */
+export interface Feed {
+  id: string;
+  created_at: string;
+  last_fetch_at: string | null;
+  path?: string;
+  url?: string | null;
+  webcal?: string | null;
 }

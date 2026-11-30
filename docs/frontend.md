@@ -84,7 +84,7 @@ For each screen, the design answers four questions without words: what can I do 
 |---|---|---|
 | Overview | `#overview` | mood face and emotion bars, what she is doing with a countdown, presence per platform, connected modules, the reply queue with countdowns, recent watcher incidents, the day timeline with a now marker |
 | Character | `#character` | personality editor, profile form (`character.*` from the schema), day plan for any date, photo album |
-| Users | `#users/<id>` | people with role and linked platforms, pending users with approve and deny, one person's linked accounts, link codes, features, relationship and her notes |
+| Users | `#users/<id>` | people with role and linked platforms, pending users with approve and deny, one person's linked accounts, link codes, features, calendars (state, read now, remove, add one, also on a private address), relationship and her notes |
 | Memory | `#memory` | short memory editor, long memory search with kind filters and a recall test, opinions with score bars and lock timers |
 | Models | `#models` | providers with status lights, the five model routes, the profiles in use |
 | Modules | `#modules/<id>` | installed modules with status, switches, update, rollback and remove, settings from the module schema, the store; an extension module shows what it adds (theme swatches, its stickers, attachment kinds) |
@@ -115,6 +115,7 @@ Invites (Access) are made for a new person or for someone she already knows (a u
 | `her.ts` | monogram avatar, presence line, her local time |
 | `account.ts`, `sheet.ts` | the account menu as a popover (16:9) or bottom sheet (1:2) |
 | `ext.ts`, `theme.ts`, `media.ts` | extensions, themes, media blobs and the lightbox |
+| `calendar.ts` | calendars in the account menu: connected sources, adding one, what she knows, the link to her schedule |
 
 What it reads and sends:
 
@@ -126,6 +127,7 @@ What it reads and sends:
 - `GET /v1/ui/webchat/extensions` once at start. Without extensions the composer is text only. With them: theme CSS loads with a `<link>` and adds swatches to the picker; stickers add a sticker button and a grid; `image` adds the photo button, `audio` the mic.
 - Media by id with the key (`GET /v1/media/{id}`), kept as blob URLs per id.
 - `POST /v1/users/{me}/link-codes` for "link Telegram or another app", `POST /v1/auth/password`, `POST /v1/auth/logout`.
+- With the `calendar` feature on (`user.features` in `GET /v1/auth/me`), a Calendars section: `GET`/`POST /v1/calendars`, `POST /v1/calendars/{id}/sync`, `DELETE /v1/calendars/{id}`, `GET /v1/calendars/events?days=7`, and `POST /v1/calendar/feeds` for her schedule (the old link is deleted first, so there is one at a time).
 - Events with `mine=true` for owner and admin logins; after a reconnect the newest page is fetched again.
 
 Themes set `--bubble-her`, `--bubble-me`, `--on-bubble-me` and `--chat-bg` besides the shared tokens; the built-in three define them too. A swatch in the picker is a small preview of the theme: background, her bubble, yours.
@@ -146,6 +148,10 @@ Themes set `--bubble-her`, `--bubble-me`, `--on-bubble-me` and `--chat-bg` besid
 | Link code | the code in large type with a copy button, the app links, a strip that runs out; when it does, the code fades and "new code" appears |
 | Empty chat | her monogram, name and presence, and a wave button that says hi |
 | Event stream down | the dot on your avatar turns grey |
+| Calendar connected | a row with a green edge, the number of events and when it was read; what she now knows fills the list under it |
+| Calendar not readable | the row has a red edge and the reason (private address, wrong password, no calendar there) |
+| Removing a calendar | the trash turns into a check; a second tap within 3 s removes it and the row slides away |
+| Her schedule link | the link with a copy button and "add to calendar app" (a `webcal://` link); a note that it shows only now |
 
 Timestamps appear next to a bubble on hover, or on tap on touch screens. Day separators stay pinned at the top while their day scrolls past. A photo opens in a lightbox that grows from the thumbnail; her latest photos also sit in the side card on 16:9.
 

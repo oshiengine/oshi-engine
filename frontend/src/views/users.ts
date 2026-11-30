@@ -5,6 +5,7 @@ import { api } from "../api";
 import { act, avatar, badge, btn, card, chip, empty, errorLine, segmented, toggle, tristate } from "../components/controls";
 import { textEditor } from "../components/editor";
 import { meterRow } from "../components/meters";
+import { calendarsCard } from "../components/calendars";
 import { ago, countdown } from "../components/time";
 import { undoable } from "../components/undo";
 import { copyText, expand, fill, flash, h, input } from "../dom";
@@ -263,6 +264,9 @@ async function detail(entry: Json, ctx: ViewCtx, profileMax: number | undefined,
       }).el
     : empty(t("ui-error-forbidden"), "lock");
 
+  const calOn = features.some((f: Json) => f.feature === "calendar" && f.enabled);
+  const calendars = await calendarsCard(id, calOn);
+
   void ctx;
   return h(
     "div.ud",
@@ -273,6 +277,7 @@ async function detail(entry: Json, ctx: ViewCtx, profileMax: number | undefined,
         "div.ud-col",
         card(t("ui-users-identities"), { icon: "link", actions: [linkBtn] }, accounts, linkHost),
         card(t("ui-users-features"), { icon: "sliders", cls: "feat-card" }, h("div.tri-legend", icon("x"), h("span", t("ui-feature-default")), icon("check")), featList),
+        calendars,
       ),
       h("div.ud-col", card(t("ui-users-relationship"), { icon: "heart" }, relEl), card(t("ui-users-notes"), { icon: "edit", cls: "grow-card" }, notes)),
     ),

@@ -169,10 +169,11 @@ The token is a normal API key: send it as `Authorization: Bearer` (or `?token=` 
 ```json
 {"key_id": "…", "name": "session admin", "level": "owner", "scopes": ["…"], "user_id": "…",
  "module_id": null, "expires_at": "…", "session": true,
- "login": {"id": "…", "username": "admin"}, "user": {"id": "…", "display_name": "Filip", "role": "owner", "enabled": true}}
+ "login": {"id": "…", "username": "admin"}, "user": {"id": "…", "display_name": "Filip", "role": "owner", "enabled": true,
+          "features": {"chat": true, "calendar": false, "…": true}}}
 ```
 
-`login` is null for plain keys, `user` when the key has no user. `user.enabled` is false while a sign-up waits for approval.
+`login` is null for plain keys, `user` when the key has no user. `user.enabled` is false while a sign-up waits for approval. `user.features` are the built-in features in effect for that user, so a client knows what to show (the web chat shows calendars only with `calendar` on).
 
 `POST /v1/auth/password` with `{"current", "new"}` changes the password of the calling session's login. The session stays signed in and the login's other sessions are revoked: `{"changed": true, "revoked_sessions": 1}`. Plain keys get 400; a wrong current password is 401 and counts as a failed login.
 

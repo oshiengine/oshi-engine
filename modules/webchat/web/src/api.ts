@@ -70,6 +70,7 @@ export interface MediaInfo {
 export const api = {
   get: <T>(p: string) => call<T>("GET", p),
   post: <T>(p: string, b: unknown = {}) => call<T>("POST", p, b),
+  del: <T>(p: string) => call<T>("DELETE", p),
   publicGet: <T>(p: string) => call<T>("GET", p, undefined, true),
   publicPost: <T>(p: string, b: unknown) => call<T>("POST", p, b, true),
 

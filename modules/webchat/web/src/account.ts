@@ -10,6 +10,7 @@ import { icon, platformIcon } from "./icons";
 import { monogram } from "./her";
 import { closeMenus } from "./sheet";
 import { themePicker } from "./theme";
+import { calendarAllowed, calendarPanel } from "./calendar";
 import type { LinkCode, Me, UiInfo, UiPart } from "./types";
 
 const PART_ICON: Record<string, string> = { chat: "chat", settings: "settings", novel: "novel" };
@@ -162,6 +163,7 @@ export function accountMenu(me: Me, ui: UiInfo | null, onLogout: () => void): HT
     ),
     h("div.acct-sec", h("div.acct-label", icon("palette"), h("span", t("ui-theme"))), themePicker()),
     me.user_id ? expander(t("chat-link-app"), "link", (host) => void linkCode(host, me)) : null,
+    calendarAllowed(me) ? expander(t("chat-cal-title"), "calendar", (host) => void calendarPanel(host)) : null,
     me.session ? expander(t("chat-password-change"), "key", passwordForm) : null,
     parts.length
       ? h("nav.acct-parts", ...parts.map((p) => h("a.acct-row", { href: p.url }, icon(PART_ICON[p.id] ?? "part"), h("span", partLabel(p)), icon("external", "chev"))))

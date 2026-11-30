@@ -227,8 +227,15 @@ pub async fn me(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>>
         "expires_at": p.expires_at,
         "session": p.login_id.is_some(),
         "login": login.map(|l| json!({ "id": l.id, "username": l.username })),
-        // `enabled` is false while a sign-up waits for approval.
-        "user": user.map(|u| json!({ "id": u.id, "display_name": u.display_name, "role": u.role, "enabled": u.enabled })),
+        // `enabled` is false while a sign-up waits for approval; `features`
+        // are the built-in ones in effect for this user.
+        "user": user.map(|u| {
+            let features: serde_json::Map<String, Value> = oshi_core::feature::BUILTIN
+                .iter()
+                .map(|(name, _)| (name.to_string(), json!(s.engine.feature_enabled(&u, name))))
+                .collect();
+            json!({ "id": u.id, "display_name": u.display_name, "role": u.role, "enabled": u.enabled, "features": features })
+        }),
     }))
 }
 

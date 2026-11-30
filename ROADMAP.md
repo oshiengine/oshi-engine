@@ -103,9 +103,9 @@ Every milestone follows these rules:
 
 ## 0.8 Calendar
 
-- [ ] Connect a user's calendar (CalDAV, Google Calendar)
-- [ ] She knows the user's plans and can follow up on them
-- [ ] Her own schedule exported as a read-only calendar
+- [x] Connect a user's calendar (CalDAV, Google Calendar)
+- [x] She knows the user's plans and can follow up on them
+- [x] Her own schedule exported as a read-only calendar
 
 ## Later modules
 

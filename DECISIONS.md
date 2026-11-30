@@ -97,6 +97,10 @@ Choices made while working through the roadmap without the owner at hand. Each e
 - Follow-ups are initiatives: they share the daily maximum, quiet hours and gaps of writing first, with no random roll. One per event, only for timed events of 15 minutes or more that are not repeating (setting), and not when the person wrote after the event ended. She is told not to mention the calendar.
 - Her feed shows stretches where she is hard to reach (availability under 0.8), not free time. `busy` hides what she does; sleep shows as "Sleeping" in `full`. Feed links are bearer tokens in the URL because calendar apps cannot send headers; only their hash is stored, and each can be deleted.
 - Calendars are read in a background task from the life tick so a slow server never delays replies.
+- Google Calendar is tested against Google's real public iCal endpoint (a holiday calendar), the same server and format as a personal secret iCal address. A personal secret address was not tested: no Google account was available.
+- `GET /v1/auth/me` lists the built-in features in effect for the user, so the web chat shows the Calendars section only when `calendar` is on.
+- In the web chat, a person has one link to her schedule at a time: making a new one deletes the old one, so a leaked link can be replaced without help.
+- Removing a calendar in the web chat takes a second tap on the same button instead of an undo timer, because the account menu is a sheet that closes easily.
 - In live runs (Mistral Small 3.2 and Llama 3.1 8B against a real Radicale server) both asked how the interview went about an hour after it ended. Llama 8B wished luck in the morning unprompted; Mistral asked what the nervousness was about.
 
 ## Web chat (0.5)

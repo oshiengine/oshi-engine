@@ -4438,3 +4438,72 @@ label.in > .pw {
     display: none;
   }
 }
+
+/* ---- calendars in a user page ---- */
+.cal-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cal-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 6px 8px 10px;
+  border-radius: 10px;
+  background: var(--raised);
+  border-left: 3px solid var(--ok);
+}
+.cal-row[data-state="error"] {
+  border-left-color: var(--bad);
+}
+.cal-row[data-state="busy"] {
+  border-left-color: var(--warn);
+}
+.cal-row-main {
+  flex: 1;
+  min-width: 0;
+}
+.cal-row-main b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cal-row-main small {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.cal-row-main small .icon {
+  width: 13px;
+  height: 13px;
+}
+.cal-row-main small.bad {
+  color: var(--bad);
+}
+.cal-add {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.cal-acct {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.cal-priv {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+.cal-off {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
