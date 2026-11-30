@@ -352,6 +352,36 @@ pub fn settings_schema() -> BTreeMap<String, Field> {
     s.add("memory.context_budget_ratio", float().range(0.1, 1.0));
     s.add("memory.keep_after_compaction", int());
 
+    s.add("calendar", section());
+    s.add("calendar.enabled", boolean());
+    s.add(
+        "calendar.sync_minutes",
+        int().range(5.0, 1440.0).unit("minutes"),
+    );
+    s.add("calendar.days_ahead", int().range(1.0, 365.0).unit("days"));
+    s.add("calendar.days_back", int().range(0.0, 30.0).unit("days"));
+    s.add(
+        "calendar.prompt_hours",
+        int().range(0.0, 336.0).unit("hours"),
+    );
+    s.add("calendar.max_in_prompt", int().range(0.0, 50.0));
+    s.add("calendar.follow_ups", boolean());
+    s.add(
+        "calendar.follow_up_delay_minutes",
+        int().range(0.0, 1440.0).unit("minutes"),
+    );
+    s.add(
+        "calendar.follow_up_window_hours",
+        int().range(1.0, 72.0).unit("hours"),
+    );
+    s.add("calendar.follow_up_repeating", boolean());
+    s.add("calendar.her_feed", one_of(&["off", "busy", "full"]));
+    s.add("calendar.feed_days", int().range(1.0, 365.0).unit("days"));
+    s.add(
+        "calendar.fetch_timeout_secs",
+        int().range(5.0, 120.0).unit("seconds"),
+    );
+
     s.add("media", section());
     s.add("media.max_upload_mb", int().min(1.0).unit("megabytes"));
     s.add("media.retention_days", int().unit("days"));

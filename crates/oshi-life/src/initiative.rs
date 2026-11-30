@@ -34,6 +34,8 @@ pub enum InitiativeReason {
     ShareSomething,
     FollowUp,
     Bored,
+    /// Something in their calendar just ended; she asks how it went.
+    CalendarFollowUp,
 }
 
 impl InitiativeReason {
@@ -45,6 +47,7 @@ impl InitiativeReason {
             InitiativeReason::ShareSomething => "share_something",
             InitiativeReason::FollowUp => "follow_up",
             InitiativeReason::Bored => "bored",
+            InitiativeReason::CalendarFollowUp => "calendar_follow_up",
         }
     }
 
@@ -63,6 +66,9 @@ impl InitiativeReason {
                 "You are still thinking about your last conversation and want to follow up on it."
             }
             InitiativeReason::Bored => "You are bored and feel like chatting.",
+            InitiativeReason::CalendarFollowUp => {
+                "Something they had planned just ended, and you want to ask how it went."
+            }
         }
     }
 }
@@ -158,6 +164,23 @@ impl LifeSim {
             return InitiativeReason::FollowUp;
         }
         InitiativeReason::ShareSomething
+    }
+
+    /// Whether she may ask now about something in their calendar. The same
+    /// limits as writing first apply (initiative on, daily maximum, quiet
+    /// hours, the gap after the last message either way), and she must be
+    /// able to look at her phone. Unlike other initiatives there is no roll:
+    /// the event is the reason.
+    pub fn may_follow_up(&self, ctx: &InitiativeContext) -> bool {
+        if !self.cfg.initiative || ctx.initiatives_today >= self.cfg.max_initiatives_per_day {
+            return false;
+        }
+        let gap = Duration::minutes(self.cfg.min_initiative_gap_minutes.min(10_000_000) as i64);
+        let recent = |t: Option<DateTime<Utc>>| t.is_some_and(|t| ctx.now - t < gap);
+        if recent(ctx.last_initiative) || recent(ctx.last_interaction) || self.in_quiet_hours(ctx) {
+            return false;
+        }
+        self.block_at(ctx.now).availability > 0.25
     }
 
     /// During her morning routine or up to an hour after it.

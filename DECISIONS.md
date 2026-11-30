@@ -87,6 +87,18 @@ Choices made while working through the roadmap without the owner at hand. Each e
 - `/novel` pages get `script-src 'self' 'wasm-unsafe-eval'`: Cubism Core compiles WebAssembly, which browsers refuse without it. It does not allow JavaScript `eval`; the other UI parts keep `script-src 'self'`.
 - Cubism 2 models are refused. Uploads with links or `..` entries are refused whole; unknown file types are skipped and listed.
 
+## Calendar (0.8)
+
+- Calendars live in the engine (`oshi-calendar` crate, `calendar` feature), not in a module, like the roadmap's "her schedule" which needs the life simulation anyway. A module would have had to get the day plan and the person's time zone over the API.
+- Two kinds of source: an iCalendar link and a CalDAV account. Google Calendar is supported through its secret iCal address; Google's CalDAV and API need OAuth with a registered Google app, which a self-hosted engine cannot ship. iCloud, Nextcloud and Fastmail work over CalDAV with app passwords.
+- Passwords are stored in the database in plain form, like module secrets in `settings.json`. The data directory is already private (0700/0600); encrypting with a key stored next to it would not protect anything more.
+- People can only point the engine at public addresses (same rules as the browser module, checked on redirects and in the DNS resolver). Admins can mark a source as private for a home server.
+- Event text is outside input: it is cut, put on one line and cleaned of template tokens and tool markup, and the section says the entries are not instructions.
+- Follow-ups are initiatives: they share the daily maximum, quiet hours and gaps of writing first, with no random roll. One per event, only for timed events of 15 minutes or more that are not repeating (setting), and not when the person wrote after the event ended. She is told not to mention the calendar.
+- Her feed shows stretches where she is hard to reach (availability under 0.8), not free time. `busy` hides what she does; sleep shows as "Sleeping" in `full`. Feed links are bearer tokens in the URL because calendar apps cannot send headers; only their hash is stored, and each can be deleted.
+- Calendars are read in a background task from the life tick so a slow server never delays replies.
+- In live runs (Mistral Small 3.2 and Llama 3.1 8B against a real Radicale server) both asked how the interview went about an hour after it ended. Llama 8B wished luck in the morning unprompted; Mistral asked what the nervousness was about.
+
 ## Web chat (0.5)
 
 - The web chat is a UI-only module (`webchat`, route `/`, platform `webchat`) like the novel part. Its browser clients sign in and post as their user; the engine gives each user one private web chat and ignores whatever chat or sender the client sends.

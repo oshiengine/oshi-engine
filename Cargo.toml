@@ -9,6 +9,7 @@ members = [
     "crates/oshi-memory",
     "crates/oshi-emotion",
     "crates/oshi-life",
+    "crates/oshi-calendar",
     "crates/oshi-stance",
     "crates/oshi-watcher",
     "crates/oshi-modules",
@@ -39,6 +40,7 @@ oshi-llm = { path = "crates/oshi-llm" }
 oshi-memory = { path = "crates/oshi-memory" }
 oshi-emotion = { path = "crates/oshi-emotion" }
 oshi-life = { path = "crates/oshi-life" }
+oshi-calendar = { path = "crates/oshi-calendar" }
 oshi-stance = { path = "crates/oshi-stance" }
 oshi-watcher = { path = "crates/oshi-watcher" }
 oshi-modules = { path = "crates/oshi-modules" }
@@ -92,6 +94,8 @@ whatlang = "0.18"
 dom_smoothie = "0.20"
 encoding_rs = "0.8"
 url = "2.5"
+rrule = "0.14"
+roxmltree = "0.21"
 
 # cli and diagnostics
 clap = { version = "4.6", features = ["derive", "env"] }

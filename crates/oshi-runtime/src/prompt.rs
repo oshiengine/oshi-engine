@@ -13,9 +13,10 @@
 //! 7. earlier in this conversation (compaction summary)
 //! 8. recalled memories
 //! 9. elsewhere: the same person on other apps in the last hours
-//! 10. her positions (stance ledger)
-//! 11. learned tool-call reminders (watcher)
-//! 12. the situation: activation, returning, goodbye, initiative, flush
+//! 10. their plans: the person's calendar, in private chats
+//! 11. her positions (stance ledger)
+//! 12. learned tool-call reminders (watcher)
+//! 13. the situation: activation, returning, goodbye, initiative, flush
 //!
 //! Then the conversation: user messages tagged with app and local time,
 //! her own messages untagged.
@@ -42,6 +43,8 @@ pub(crate) struct PromptInput<'a> {
     pub summary: &'a str,
     pub recalled: String,
     pub elsewhere: String,
+    /// What is in the person's calendar (private chats only).
+    pub plans: String,
     pub stance: String,
     pub reminders: Vec<String>,
     pub situation: String,
@@ -160,6 +163,13 @@ pub(crate) fn build(input: PromptInput<'_>, core: String) -> Vec<ChatMessage> {
     section(&mut system, "Earlier in this conversation", input.summary);
     section(&mut system, "Memories", &input.recalled);
     section(&mut system, "Elsewhere", &input.elsewhere);
+    if let Some(u) = input.user {
+        section(
+            &mut system,
+            &format!("{}'s plans", u.display_name),
+            &input.plans,
+        );
+    }
     section(&mut system, "Your positions", &input.stance);
     if !input.reminders.is_empty() {
         section(&mut system, "Tool use", &input.reminders.join("\n"));

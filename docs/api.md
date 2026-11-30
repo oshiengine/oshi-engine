@@ -80,6 +80,11 @@ GET      /v1/memory/recall?q=&user=&k=
 DELETE   /v1/memory/{id}
 GET      /v1/stances?user= | DELETE /v1/stances/{id}
 
+GET/POST /v1/calendars | GET/PATCH/DELETE /v1/calendars/{id} | POST /v1/calendars/{id}/sync   own key, or users:read/write (calendar.md)
+GET      /v1/calendars/events?user=&days=
+GET/POST /v1/calendar/feeds | DELETE /v1/calendar/feeds/{id}
+GET      /v1/calendar/her/{token}.ics          public, by token: her schedule
+
 GET      /v1/scenes | /v1/scenes/{id}          character:read   novel mode places
 POST     /v1/scenes | PUT/DELETE /v1/scenes/{id}   character:write
 GET      /v1/novel/state?user=                 chat:read   what a novel client draws (user key, or admin with ?user=)

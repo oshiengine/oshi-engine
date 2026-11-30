@@ -190,6 +190,21 @@ session_idle_minutes = 30
 context_budget_ratio = 0.7
 keep_after_compaction = 4
 
+[calendar]                       # see calendar.md; each person also needs the `calendar` feature
+enabled = true
+sync_minutes = 30                # minutes between two reads of one calendar
+days_ahead = 30                  # days of events kept ahead...
+days_back = 2                    # ...and behind
+prompt_hours = 72                # hours ahead she sees in a chat
+max_in_prompt = 8                # entries at most in the prompt
+follow_ups = true                # she asks how something went (counts as writing first)
+follow_up_delay_minutes = 45     # after the end
+follow_up_window_hours = 6       # no longer asks after this
+follow_up_repeating = false      # also ask about repeating events
+her_feed = "full"                # her schedule for calendar apps: off | busy | full
+feed_days = 30
+fetch_timeout_secs = 20
+
 [media]
 max_upload_mb = 25               # largest file for POST /v1/media and the album
 retention_days = 30              # uploaded files older than this are removed; album photos stay; 0 keeps all

@@ -599,6 +599,28 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
                 .render("busy", &[("activity", &planned.activity_label)]);
             situation_block = format!("{situation_block}\n\n{busy}").trim().to_string();
         }
+        // A calendar follow-up says what she wants to ask about.
+        if let (
+            Situation::Initiative {
+                reason: oshi_life::InitiativeReason::CalendarFollowUp,
+                user_id,
+                ..
+            },
+            Some(u),
+        ) = (&situation, &user)
+            && let Some(f) = engine.pending_followup(*user_id, now).await
+        {
+            let ago = human_gap(now - f.ended_at);
+            let text = engine.inner.prompts.render(
+                "calendar_follow_up",
+                &[
+                    ("user", &u.display_name),
+                    ("event", &f.summary),
+                    ("ago", &ago),
+                ],
+            );
+            situation_block = format!("{situation_block}\n\n{text}").trim().to_string();
+        }
         // Small models follow the end of the prompt best.
         let locale = user.as_ref().map(|u| u.locale.as_str());
         let mut language = prompt::chat_language(&context, locale);
@@ -633,6 +655,10 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
             situation_block = format!("{situation_block}\n{close}").trim().to_string();
         }
         let personality = engine.personality_for_prompt();
+        let plans = match (&user, chat.kind) {
+            (Some(u), ChatKind::Private) => engine.calendar_block(u, now).await,
+            _ => String::new(),
+        };
         let input = PromptInput {
             personality: &personality,
             chat: &chat,
@@ -646,6 +672,7 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
             summary: &summary,
             recalled,
             elsewhere: elsewhere_text,
+            plans,
             stance,
             reminders: engine.inner.watcher.reminders(),
             situation: situation_block,

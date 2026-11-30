@@ -143,9 +143,26 @@ async fn tick(engine: &Engine, tick_secs: u64, n: u64) -> Result<TickReport> {
     if let Err(e) = engine.novel_sync().await {
         tracing::warn!(error = %e, "novel sync failed");
     }
+    // Calendars are read in the background so a slow server never holds
+    // up the tick.
+    if cfg.calendar.enabled
+        && !engine
+            .inner
+            .calendar_busy
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
+    {
+        let e = engine.clone();
+        tokio::spawn(async move {
+            e.sync_due_calendars(now).await;
+            e.inner
+                .calendar_busy
+                .store(false, std::sync::atomic::Ordering::SeqCst);
+        });
+    }
     if cfg.life.enabled {
         presence(engine, now, &mut report.scheduled).await?;
         if cfg.life.initiative {
+            calendar_followups(engine, now, &mut report.scheduled).await?;
             initiative(engine, now, tick_secs, &mut report.scheduled).await?;
         }
     }
@@ -328,6 +345,101 @@ fn go_offline(engine: &Engine, platform: &Platform, until: DateTime<Utc>, activi
             s.goodbye = None;
         }
     }
+}
+
+/// She asks how something in a person's calendar went, once per event,
+/// within the same limits as writing first.
+async fn calendar_followups(
+    engine: &Engine,
+    now: DateTime<Utc>,
+    scheduled: &mut Vec<Job>,
+) -> Result<()> {
+    let due = engine.due_followups(now).await;
+    if due.is_empty() {
+        return Ok(());
+    }
+    let life = engine.life();
+    let cfg = engine.config();
+    let today = now
+        .with_timezone(&cfg.character.tz())
+        .format("%Y-%m-%d")
+        .to_string();
+    let open: Vec<UserId> = engine
+        .inner
+        .sessions
+        .lock()
+        .map(|s| s.values().filter_map(|s| s.chat.user_id).collect())
+        .unwrap_or_default();
+    let pending = engine.inner.scheduler.pending();
+    for (u, event) in due {
+        tracing::debug!(user = %u.display_name, event = %event.summary, "calendar follow-up due");
+        // Talking right now: the calendar is in the prompt anyway.
+        if u.role == UserRole::Guest
+            || !engine.feature_enabled(&u, feature::INITIATIVE)
+            || open.contains(&u.id)
+            || pending
+                .iter()
+                .any(|j| matches!(&j.kind, JobKind::Initiative { user_id, .. } if *user_id == u.id))
+        {
+            continue;
+        }
+        let uid = u.id;
+        let key = initiative_key(&uid);
+        let (rel, last_interaction, log, has_chat) = engine
+            .inner
+            .db
+            .call(move |c| {
+                Ok((
+                    users::relationship(c, &uid)?,
+                    chats::last_interaction(c, &uid)?,
+                    settings::get::<InitiativeLog>(c, &key)?.unwrap_or_default(),
+                    !chats::private_chats_of(c, &uid)?.is_empty(),
+                ))
+            })
+            .await?;
+        if !has_chat {
+            continue;
+        }
+        // Talked since it ended: they may have told her already.
+        if last_interaction.is_some_and(|t| t > event.end) {
+            engine.claim_followup(&event, now).await;
+            continue;
+        }
+        let ctx = InitiativeContext {
+            now,
+            user_timezone: u.timezone.as_deref().and_then(|t| t.parse().ok()),
+            relationship: rel.clone(),
+            emotion: engine.emotion(),
+            last_interaction,
+            last_initiative: log.last,
+            initiatives_today: if log.day == today { log.count } else { 0 },
+            tick: Duration::zero(),
+            roll: 0.0,
+        };
+        if !life.may_follow_up(&ctx) {
+            tracing::debug!(user = %u.display_name, event = %event.summary, "calendar follow-up waits");
+            continue;
+        }
+        if !engine.claim_followup(&event, now).await {
+            continue;
+        }
+        tracing::info!(user = %u.display_name, event = %event.summary, "she will ask how it went");
+        let job = Job {
+            chat_id: None,
+            platform: None,
+            kind: JobKind::Initiative {
+                user_id: u.id,
+                reason: oshi_life::InitiativeReason::CalendarFollowUp,
+            },
+            priority: rel.preference(),
+            created_at: now,
+            not_before: now,
+            on_presence: false,
+        };
+        scheduled.push(job.clone());
+        engine.inner.scheduler.push(job);
+    }
+    Ok(())
 }
 
 async fn initiative(

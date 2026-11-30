@@ -14,6 +14,7 @@ oshi-llm.workspace = true
 oshi-memory.workspace = true
 oshi-emotion.workspace = true
 oshi-life.workspace = true
+oshi-calendar.workspace = true
 oshi-stance.workspace = true
 oshi-watcher.workspace = true
 oshi-i18n.workspace = true

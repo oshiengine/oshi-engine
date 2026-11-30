@@ -1,4 +1,5 @@
 pub mod auth;
+mod calendar;
 mod character;
 mod chat;
 mod events;
@@ -129,6 +130,21 @@ pub fn all() -> Router<ApiState> {
         .route("/v1/stances", get(character::stances))
         .route("/v1/stances/{id}", delete(character::delete_stance))
         // novel mode
+        .route("/v1/calendars", get(calendar::list).post(calendar::add))
+        .route("/v1/calendars/events", get(calendar::events))
+        .route(
+            "/v1/calendars/{id}",
+            get(calendar::get)
+                .patch(calendar::patch)
+                .delete(calendar::remove),
+        )
+        .route("/v1/calendars/{id}/sync", post(calendar::sync))
+        .route(
+            "/v1/calendar/feeds",
+            get(calendar::feeds).post(calendar::create_feed),
+        )
+        .route("/v1/calendar/feeds/{id}", delete(calendar::delete_feed))
+        .route("/v1/calendar/her/{file}", get(calendar::her_ics))
         .route("/v1/scenes", get(novel::list).post(novel::create))
         .route(
             "/v1/scenes/{id}",

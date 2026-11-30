@@ -1,0 +1,23 @@
+[package]
+name = "oshi-calendar"
+description = "Calendars: iCalendar parsing, recurrence, CalDAV and her schedule as a feed"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+oshi-core.workspace = true
+serde.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+rrule.workspace = true
+roxmltree.workspace = true
+reqwest.workspace = true
+url.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

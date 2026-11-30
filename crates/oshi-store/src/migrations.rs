@@ -207,6 +207,58 @@ CREATE TABLE invites (
     login_id TEXT REFERENCES logins(id) ON DELETE SET NULL
 );
 "#,
+    // 5: calendars people connect, their events, follow-ups, and feeds of her schedule
+    r#"
+CREATE TABLE calendar_sources (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    username TEXT NOT NULL DEFAULT '',
+    secret TEXT NOT NULL DEFAULT '',
+    calendars TEXT NOT NULL DEFAULT '[]',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    allow_private INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    last_sync_at TEXT,
+    last_error TEXT,
+    event_count INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX calendar_sources_user ON calendar_sources(user_id);
+
+CREATE TABLE calendar_events (
+    source_id TEXT NOT NULL REFERENCES calendar_sources(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    uid TEXT NOT NULL,
+    start_at TEXT NOT NULL,
+    end_at TEXT NOT NULL,
+    all_day INTEGER NOT NULL,
+    recurring INTEGER NOT NULL,
+    summary TEXT NOT NULL,
+    location TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (source_id, uid, start_at)
+);
+CREATE INDEX calendar_events_user ON calendar_events(user_id, start_at);
+
+CREATE TABLE calendar_followups (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    event_key TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    ended_at TEXT NOT NULL,
+    at TEXT NOT NULL,
+    PRIMARY KEY (user_id, event_key)
+);
+
+CREATE TABLE calendar_feeds (
+    id TEXT PRIMARY KEY,
+    hash TEXT NOT NULL UNIQUE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    last_fetch_at TEXT
+);
+"#,
 ];
 
 pub(crate) fn apply(conn: &mut Connection) -> Result<()> {

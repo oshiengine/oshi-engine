@@ -94,6 +94,7 @@ const SECTION_ORDER: &[&str] = &[
     "auth",
     "memory",
     "media",
+    "calendar",
     "live2d",
     "emotion",
     "life",

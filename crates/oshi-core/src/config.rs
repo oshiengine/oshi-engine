@@ -23,6 +23,7 @@ pub struct EngineConfig {
     pub auth: AuthConfig,
     pub memory: MemoryConfig,
     pub media: MediaConfig,
+    pub calendar: CalendarConfig,
     pub live2d: Live2dConfig,
     pub emotion: EmotionConfig,
     pub life: LifeConfig,
@@ -404,6 +405,67 @@ impl Default for MediaConfig {
             retention_days: 30,
         }
     }
+}
+
+/// Calendars people connect, and her own schedule as a feed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CalendarConfig {
+    /// Read connected calendars at all.
+    pub enabled: bool,
+    /// Minutes between two reads of one calendar.
+    pub sync_minutes: u32,
+    /// Days ahead and behind kept from each calendar.
+    pub days_ahead: u32,
+    pub days_back: u32,
+    /// Hours ahead she sees in a chat, and how many entries at most.
+    pub prompt_hours: u32,
+    pub max_in_prompt: usize,
+    /// She writes first to ask how something in their calendar went.
+    pub follow_ups: bool,
+    /// Minutes after the end before she asks, and hours after which she no
+    /// longer does.
+    pub follow_up_delay_minutes: u32,
+    pub follow_up_window_hours: u32,
+    /// Also ask about repeating events (gym every Monday).
+    pub follow_up_repeating: bool,
+    /// Her schedule as a calendar feed: off, busy (times only) or full.
+    pub her_feed: HerFeed,
+    /// Days ahead in her feed.
+    pub feed_days: u32,
+    /// Seconds one calendar read may take.
+    pub fetch_timeout_secs: u32,
+}
+
+impl Default for CalendarConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            sync_minutes: 30,
+            days_ahead: 30,
+            days_back: 2,
+            prompt_hours: 72,
+            max_in_prompt: 8,
+            follow_ups: true,
+            follow_up_delay_minutes: 45,
+            follow_up_window_hours: 6,
+            follow_up_repeating: false,
+            her_feed: HerFeed::Full,
+            feed_days: 30,
+            fetch_timeout_secs: 20,
+        }
+    }
+}
+
+/// `calendar.her_feed`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HerFeed {
+    Off,
+    /// Only when she is busy, without saying what she does.
+    Busy,
+    #[default]
+    Full,
 }
 
 /// Official download of Cubism Core for Web. The file is proprietary, so

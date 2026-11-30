@@ -75,6 +75,10 @@ const EMBEDDED: &[(&str, &str)] = &[
         include_str!("../../../assets/prompts/engine/novel_meet.md"),
     ),
     (
+        "calendar_follow_up",
+        include_str!("../../../assets/prompts/engine/calendar_follow_up.md"),
+    ),
+    (
         "novel_close",
         include_str!("../../../assets/prompts/engine/novel_close.md"),
     ),

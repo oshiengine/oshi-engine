@@ -11,6 +11,7 @@
 
 pub mod background;
 pub mod bus;
+pub mod calendar;
 mod inbound;
 mod life;
 mod link;
@@ -159,6 +160,8 @@ pub(crate) struct Inner {
     pub ui_platforms: RwLock<HashMap<String, Vec<Platform>>>,
     /// Capabilities and sticker emoji of client platforms, by platform.
     pub client_caps: RwLock<HashMap<String, ClientCaps>>,
+    /// A calendar read is running.
+    pub calendar_busy: std::sync::atomic::AtomicBool,
     /// Where she and the users are in novel mode.
     pub novel: novel::NovelState,
     /// Key for signed file URLs, read once.
@@ -305,6 +308,7 @@ impl Engine {
             background_active: std::sync::atomic::AtomicBool::new(false),
             ui_platforms: RwLock::new(HashMap::new()),
             client_caps: RwLock::new(HashMap::new()),
+            calendar_busy: Default::default(),
             novel: Default::default(),
             signing_key: Mutex::new(None),
             shutdown,

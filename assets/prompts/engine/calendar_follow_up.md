@@ -1,0 +1,1 @@
+What you want to ask about: "{{event}}" in {{user}}'s calendar, which ended about {{ago}} ago. Ask how it went, in your own words and in passing, the way a friend who remembered would. Do not mention their calendar or that you saw it there.
