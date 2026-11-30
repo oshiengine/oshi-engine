@@ -26,7 +26,9 @@ for arch in "${arches[@]}"; do
   dir=$out/$docker_arch
   rm -rf "$dir"
   mkdir -p "$dir/store"
-  tar -xzf "$dist/oshi-$arch-linux.tar.gz" -C "$dir" oshi
+  # The archive holds only the binary, as `./oshi` (release) or `oshi`.
+  tar -xzf "$dist/oshi-$arch-linux.tar.gz" -C "$dir"
+  [ -x "$dir/oshi" ] || { echo "no oshi binary in oshi-$arch-linux.tar.gz" >&2; exit 1; }
   for f in "$dist"/*-"$arch"-linux.tar.gz "$dist"/*-any.tar.gz; do
     [ -e "$f" ] || continue
     case $(basename "$f") in oshi-*) continue ;; esac
