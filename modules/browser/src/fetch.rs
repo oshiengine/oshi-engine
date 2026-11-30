@@ -112,6 +112,8 @@ impl Fetcher {
             .user_agent(user_agent())
             .redirect(reqwest::redirect::Policy::none())
             .dns_resolver(Arc::new(GuardedResolver::new(policy.clone())))
+            // Direct only, so the address checks see the real server.
+            .no_proxy()
             .connect_timeout(timeout.min(Duration::from_secs(5)))
             .timeout(timeout)
             .build()?;
