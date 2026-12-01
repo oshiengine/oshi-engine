@@ -693,6 +693,7 @@ ui-set-avatar-idle-motion-group = Live2D idle motion group
 ui-set-avatar-emotion-expressions = Expression for each feeling
 ui-set-avatar-max-model-mb = Largest avatar, unpacked
 ui-set-avatar-core-url = Cubism Core download
+ui-set-avatar-touch-cooldown-seconds = Time between touches she notices
 ui-set-memory = Memory
 ui-set-memory-auto-recall = Recall on her own
 ui-set-memory-context-budget-ratio = Compact at context share

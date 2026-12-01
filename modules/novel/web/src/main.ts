@@ -14,6 +14,7 @@ import type { EngineEvent, Me, Outbound, Receipt, UiInfo } from "@shared/types";
 import { Dock } from "./dock";
 import { icon, kindIcon } from "./icons";
 import { Avatar } from "./avatar";
+import { Toucher } from "./touch";
 import { blocked, signIn } from "./login";
 import { live2dHint, menuButton } from "./menu";
 import { Backlog, Panel, type PanelKind, mapView } from "./panels";
@@ -84,6 +85,16 @@ class Session {
     addEventListener("resize", this.onResize);
     addEventListener("keydown", this.onKey);
 
+    // she reacts in the rig at once; the engine tells her
+    new Toucher(
+      this.stage.el,
+      () => {
+        const m = this.live2d.mounted;
+        const model = this.live2d.info?.model;
+        return m && model && this.live2d.info?.enabled ? { m, model } : null;
+      },
+      (area, gesture) => void api.post("/v1/novel/touch", { area, gesture }).catch(() => undefined),
+    );
     this.render(state, "sync");
     this.drawn = true;
     void this.loadHistory();

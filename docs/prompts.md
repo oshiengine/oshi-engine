@@ -37,6 +37,7 @@ There are three kinds of prompt text.
 | `event_after.md` | initiative to tell someone how one of her events went (`{{ago}}`, `{{outcome}}`, `{{others}}`: who was there) |
 | `event_outcome.md` | how one of her events went, in her words, kept on the event (JSON) |
 | `novel_close.md` | novel chats: last lines, so a walk or a gesture becomes a tool call instead of words |
+| `avatar_touch.md` | novel chats: the user touched her avatar since her last line (`{{touches}}`: "Ana patted your head.") |
 
 The appraisal and stance extraction instructions live in `oshi-emotion` and `oshi-stance`. A `stance_extract.md` file in `prompts/engine/` overrides the stance one.
 
@@ -58,7 +59,7 @@ One system message, in this order (`oshi-runtime/src/prompt.rs`); empty sections
 11. <user>'s plans: entries from their calendar, private chats only, with the `calendar` feature (`calendar.md`)
 12. Your positions: related stances, plus the pushback reminder
 13. Tool use: correction reminders from the watcher
-14. Now: activation, returning, busy, busy later, check back, goodbye, initiative or flush cue (novel chats: `novel_meet.md` instead of activation and returning, `novel_greet.md` for someone who walked in; a calendar follow-up adds `calendar_follow_up.md`; an initiative about one of her events adds `event_invite.md`, `event_before.md` or `event_after.md`; a text from someone in front of her adds `texting_in_person.md`), then `reply.md` or `language.md`, and `novel_close.md` in novel chats
+14. Now: activation, returning, busy, busy later, check back, goodbye, initiative or flush cue (novel chats: `novel_meet.md` instead of activation and returning, `novel_greet.md` for someone who walked in; a calendar follow-up adds `calendar_follow_up.md`; an initiative about one of her events adds `event_invite.md`, `event_before.md` or `event_after.md`; a text from someone in front of her adds `texting_in_person.md`; touches on her avatar add `avatar_touch.md`), then `reply.md` or `language.md`, and `novel_close.md` in novel chats
 
 The closing line names the language. `prompt::chat_language` guesses it with whatlang from the person's last messages (6, then 20, then the chat log). Unsure guesses only count when they match the user's `locale`; otherwise the line says "the language of the newest message". Small models follow the end of the prompt much better than the top, and without it 8B models drift into the persona's home language.
 

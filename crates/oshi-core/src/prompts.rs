@@ -107,6 +107,10 @@ const EMBEDDED: &[(&str, &str)] = &[
         include_str!("../../../assets/prompts/engine/texting_in_person.md"),
     ),
     (
+        "avatar_touch",
+        include_str!("../../../assets/prompts/engine/avatar_touch.md"),
+    ),
+    (
         "event_plan",
         include_str!("../../../assets/prompts/engine/event_plan.md"),
     ),

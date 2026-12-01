@@ -23,7 +23,7 @@ What a save does to work that is already running:
 - `llm.embedding`: memories embedded with another model, or with another `dimensions`, drop out of vector search and are embedded again in the background. Vectors from two models are never compared.
 - `llm.vision`, `llm.transcription`: the next photo or voice message uses the new model. Removing one leaves photos as `[photo]` and voice messages untranscribed.
 - `media`: the next upload checks the new size limit; the next hourly pass uses the new retention.
-- `avatar`: the next `GET /v1/avatars/active` returns the new avatar and settings, and the next turn offers `act` with its motions or animations. Open novel pages hear `avatar_changed` and load it again. `max_model_mb` applies to the next upload.
+- `avatar`: the next `GET /v1/avatars/active` returns the new avatar and settings, and the next turn offers `act` with its motions or animations. Open novel pages hear `avatar_changed` and load it again. `max_model_mb` applies to the next upload, `touch_cooldown_seconds` to the next touch.
 - `watcher`: new checks use the new limits at once, open chats included. Incidents and correction stats stay.
 - `stance`: new ratings use the new lock times. Opinions that are already locked keep their end time.
 - `character`: her plan, presence, availability windows and novel scene follow at once. `character.week` is saved whole: the list in a save replaces the one before, and the routes in `api.md` (Her week) change one block by sending the whole list.
@@ -267,6 +267,7 @@ idle_motion_group = "Idle"       # Live2D idle group unless the avatar names one
 emotion_expressions = {}         # e.g. { joy = "smile", anger = "angry" }
 max_model_mb = 100               # largest avatar, unpacked
 core_url = "https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js"
+touch_cooldown_seconds = 20      # 0..3600; a touch reaches her at most this often per person
 
 [emotion]
 half_life_minutes = 90

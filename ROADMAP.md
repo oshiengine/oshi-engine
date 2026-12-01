@@ -179,12 +179,12 @@ Her model in novel mode can be a Live2D or a Spine rig taken from a gacha game, 
 - [ ] Spine import: a zip or a dropped folder with `.skel` or `.json`, `.atlas` and its texture pages. Unity suffixes (`.skel.bytes`, `.atlas.txt`, `.asset`) are stripped and files are recognised by their content
 - [ ] The Spine version comes from the skeleton (binary header or `skeleton.spine`), premultiplied alpha from the atlas (`pma:`; for 3.x atlases a guess the owner can flip in the preview)
 - [ ] One avatar can hold several skeletons drawn in order: a Blue Archive memorial lobby with its background, Azur Lane's `_T`, `_B` and `_M` parts
-- [ ] Spine 3.6 to 4.2, each version played by its own official `spine-webgl` build, because Spine data only loads in a runtime with the same major and minor version. Newer versions are added when games move to them
-- [ ] The Spine runtime is never shipped. The owner accepts the Spine Runtimes License once, and the engine downloads the builds the imported avatars need and serves them, like Cubism Core
-- [ ] `act` on Spine rigs: animations instead of motion groups, played on their track (Blue Archive pairs `_A` and `_M` animations on two tracks), skins as outfits. Idle and talk animations are found by name and can be changed
-- [ ] Her mouth moves while she speaks: the talk animation or mouth slot on Spine, the lip sync parameters on Live2D
+- [x] Spine 3.6 to 4.2, each version played by its own official `spine-webgl` build, because Spine data only loads in a runtime with the same major and minor version. Newer versions are added when games move to them
+- [x] The Spine runtime is never shipped. The owner accepts the Spine Runtimes License once, and the engine downloads the builds the imported avatars need and serves them, like Cubism Core
+- [x] `act` on Spine rigs: animations instead of motion groups, played on their track (Blue Archive pairs `_A` and `_M` animations on two tracks), skins as outfits. Idle and talk animations are found by name and can be changed
+- [x] Her mouth moves while she speaks: the talk animation or mouth slot on Spine, the lip sync parameters on Live2D
 - [x] Live2D exports from AssetStudioMod (`model3.json` with `motion3.json`) import as they are. Azur Lane and MementoMori keep their motions as Unity AnimationClips, which that export converts
-- [ ] Touch: tap and head-pat areas from the rig (Live2D hit areas, Spine bounding boxes and touch or pat animations). The rig reacts, and she is told what the user did
+- [x] Touch: tap and head-pat areas from the rig (Live2D hit areas, Spine bounding boxes and touch or pat animations). The rig reacts, and she is told what the user did
 - [ ] Head and eyes follow the pointer on both kinds. Parameters or bones the owner marks follow a drag, for rigs like Azur Lane's skins with full parameter control
 - [ ] Preview in the settings UI: the avatar plays right after the import, with its animations, expressions and touch areas to try and to describe for her
 - [ ] Cubism 2 models (`.moc`, `.model.json`) through the legacy Live2D runtime, with the runtime file uploaded by the owner. None of the games above needs it

@@ -503,7 +503,10 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
         })
         .unwrap_or_default();
     let user = chat_user(engine, &chat, &context).await?;
-    if matches!(situation, Situation::Reply) && latest_user_text(&context).trim().is_empty() {
+    if matches!(situation, Situation::Reply)
+        && latest_user_text(&context).trim().is_empty()
+        && !engine.has_touches(&chat_id)
+    {
         // Nothing new to answer (e.g. merged jobs).
         return Ok(());
     }
@@ -894,6 +897,17 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
             && let Some(text) = engine.event_cue(u, *reason, now).await
         {
             situation_block = format!("{situation_block}\n\n{text}").trim().to_string();
+        }
+        // Touches on her avatar since her last line.
+        if in_person {
+            let touches = engine.take_touches(&chat.id);
+            if !touches.is_empty() {
+                let text = engine
+                    .inner
+                    .prompts
+                    .render("avatar_touch", &[("touches", &touches.join(" "))]);
+                situation_block = format!("{situation_block}\n\n{text}").trim().to_string();
+            }
         }
         // Small models follow the end of the prompt best.
         let locale = user.as_ref().map(|u| u.locale.as_str());
@@ -1328,7 +1342,7 @@ async fn generate_and_deliver(
     if final_text.trim().is_empty() && attachments.is_empty() {
         let animation = ctx.animation.lock().ok().and_then(|mut a| a.take());
         if let (Some(a), Some(uid)) = (animation, ctx.chat.user_id) {
-            engine.publish_animation(ctx.chat.id, uid, a.motion, a.expression, a.duration_ms);
+            engine.publish_animation(ctx.chat.id, uid, a);
         }
         return after_turn(engine, ctx, situation, &[], leave_reason).await;
     }
@@ -1358,7 +1372,7 @@ async fn generate_and_deliver(
     // Sent right after the line, so both start together on the client.
     let animation = ctx.animation.lock().ok().and_then(|mut a| a.take());
     if let (Some(a), Some(uid)) = (animation, ctx.chat.user_id) {
-        engine.publish_animation(ctx.chat.id, uid, a.motion, a.expression, a.duration_ms);
+        engine.publish_animation(ctx.chat.id, uid, a);
     }
     after_turn(engine, ctx, situation, &sent, leave_reason).await
 }
@@ -1640,10 +1654,14 @@ async fn execute_tool(
                         let a = slot.get_or_insert_with(Default::default);
                         if act.motion.is_some() {
                             a.motion = act.motion;
+                            a.tracks = act.tracks;
                             a.duration_ms = act.duration_ms;
                         }
                         if act.expression.is_some() {
                             a.expression = act.expression;
+                        }
+                        if act.skin.is_some() {
+                            a.skin = act.skin;
                         }
                     }
                     "Done. It shows while you say your line.".into()

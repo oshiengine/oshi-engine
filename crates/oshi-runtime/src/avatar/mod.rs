@@ -15,6 +15,7 @@ pub(crate) mod archive;
 mod live2d;
 pub mod runtimes;
 pub mod spine;
+pub mod touch;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -85,6 +86,19 @@ pub struct Avatar {
     /// The idle motion group, when it is not `avatar.idle_motion_group`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idle: Option<String>,
+    /// Spine: the animation her mouth plays while she speaks; a pair
+    /// (`Talk_01`) plays its `_M` half.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub talk: Option<String>,
+    /// Spine: the outfit she wears unless she changed with `act`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skin: Option<String>,
+    /// Spine bones or IK constraints that follow the pointer; empty: by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub follow: Vec<String>,
+    /// Spine bones or Live2D parameters that follow a drag.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drag: Vec<String>,
     /// Unpacked size in bytes.
     pub size: u64,
     pub files: usize,
@@ -187,7 +201,16 @@ pub struct AvatarPatch {
     pub idle: Option<String>,
     /// Spine: order, offset, scale, visibility and alpha per skeleton id.
     pub skeletons: Option<BTreeMap<String, SkeletonPatch>>,
+    /// Spine; empty string: none.
+    pub talk: Option<String>,
+    /// Spine; empty string: the default skin.
+    pub skin: Option<String>,
+    pub follow: Option<Vec<String>>,
+    pub drag: Option<Vec<String>>,
 }
+
+/// Longest list of follow or drag names.
+const MAX_FOLLOW: usize = 20;
 
 /// The owner's choices for one skeleton in the preview.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -432,6 +455,54 @@ impl Engine {
                 )));
             }
         }
+        if let Some(talk) = p.talk {
+            let talk = talk.trim();
+            if talk.is_empty() {
+                m.talk = None;
+            } else if m.kind == AvatarKind::Spine && m.spine_acts().iter().any(|a| a.name == talk) {
+                m.talk = Some(talk.to_string());
+            } else {
+                return Err(oshi_core::Error::invalid(format!(
+                    "`{talk}` is not an animation of this avatar"
+                )));
+            }
+        }
+        if let Some(skin) = p.skin {
+            let skin = skin.trim();
+            if skin.is_empty() {
+                m.skin = None;
+            } else if m.spine_skins().iter().any(|k| k == skin) {
+                m.skin = Some(skin.to_string());
+            } else {
+                return Err(oshi_core::Error::invalid(format!(
+                    "`{skin}` is not a skin of this avatar"
+                )));
+            }
+            // A new default replaces what she changed into.
+            self.set_outfit(&m.id, None).await?;
+        }
+        for (list, slot, what) in [
+            (p.follow, &mut m.follow, "follow"),
+            (p.drag, &mut m.drag, "drag"),
+        ] {
+            let Some(list) = list else {
+                continue;
+            };
+            let mut clean: Vec<String> = Vec::new();
+            for n in list {
+                let n = n.trim();
+                if n.is_empty() || clean.iter().any(|x| x == n) {
+                    continue;
+                }
+                if n.chars().count() > 100 || clean.len() >= MAX_FOLLOW {
+                    return Err(oshi_core::Error::invalid(format!(
+                        "{what}: at most {MAX_FOLLOW} names of up to 100 characters"
+                    )));
+                }
+                clean.push(n.to_string());
+            }
+            *slot = clean;
+        }
         if let Some(list) = p.skeletons {
             let mut moved = std::collections::BTreeSet::new();
             for (sid, sp) in list {
@@ -517,6 +588,9 @@ impl Engine {
         if m.idle.is_none() && m.kind == AvatarKind::Spine {
             m.idle = spine_idle(&m.spine_animations());
         }
+        if m.talk.is_none() && m.kind == AvatarKind::Spine {
+            m.talk = spine_talk(&m);
+        }
         self.write_avatar(&m)?;
         if self.config().avatar.active_model() == Some(id) {
             self.avatar_changed();
@@ -531,6 +605,7 @@ impl Engine {
             return Ok(false);
         }
         std::fs::remove_dir_all(self.avatar_dir(id))?;
+        self.set_outfit(id, None).await?;
         let mut cfg = self.config();
         if cfg.avatar.active_model() == Some(id) {
             cfg.avatar.model = None;
@@ -541,12 +616,42 @@ impl Engine {
         Ok(true)
     }
 
+    /// What she changed into with `act`, kept until the owner picks another
+    /// default skin or she changes again.
+    pub(crate) async fn outfit(&self, id: &str) -> Option<String> {
+        let key = format!("avatars.outfit.{id}");
+        self.inner
+            .db
+            .call(move |c| oshi_store::settings::get(c, &key))
+            .await
+            .ok()
+            .flatten()
+    }
+
+    pub(crate) async fn set_outfit(&self, id: &str, skin: Option<&str>) -> Result<()> {
+        let key = format!("avatars.outfit.{id}");
+        let now = self.now();
+        let skin = skin.map(str::to_string);
+        self.inner
+            .db
+            .call(move |c| match skin {
+                Some(s) => oshi_store::settings::set(c, &key, &s, now),
+                None => oshi_store::settings::delete(c, &key),
+            })
+            .await
+    }
+
     /// The active avatar with a signed URL for its files, under `prefix`
     /// (`/v1/avatars/files/` or the old `/v1/live2d/files/`).
     pub async fn avatar_active_view(&self, prefix: &str) -> Result<Option<ActiveAvatar>> {
-        let Some(model) = self.avatar_active() else {
+        let Some(mut model) = self.avatar_active() else {
             return Ok(None);
         };
+        if let Some(o) = self.outfit(&model.id).await
+            && model.spine_skins().contains(&o)
+        {
+            model.skin = Some(o);
+        }
         let (token, expires_at) = self
             .sign_file(crate::signing::FileKind::Avatar, &model.id)
             .await?;
@@ -650,6 +755,10 @@ fn unpack(bytes: &[u8], max: u64, partial: &Path, now: DateTime<Utc>) -> Result<
         skeletons: Vec::new(),
         notes: BTreeMap::new(),
         idle: None,
+        talk: None,
+        skin: None,
+        follow: Vec::new(),
+        drag: Vec::new(),
         size: 0,
         files: 0,
         skipped: Vec::new(),
@@ -696,6 +805,7 @@ fn unpack(bytes: &[u8], max: u64, partial: &Path, now: DateTime<Utc>) -> Result<
                 .unwrap_or_default();
             avatar.skeletons = skeletons;
             avatar.idle = spine_idle(&avatar.spine_animations());
+            avatar.talk = spine_talk(&avatar);
             (avatar.files, avatar.size, avatar.skipped) = (files, size, skipped);
         }
         (None, true) => {
@@ -711,6 +821,22 @@ fn unpack(bytes: &[u8], max: u64, partial: &Path, now: DateTime<Utc>) -> Result<
         }
     }
     Ok(avatar)
+}
+
+/// The talk animation of a Spine rig, found by name: `talk`, a
+/// `Talk_01` pair, or one with talk in its name.
+fn spine_talk(a: &Avatar) -> Option<String> {
+    let acts = a.spine_acts();
+    let lower = |n: &str| n.to_ascii_lowercase();
+    acts.iter()
+        .find(|x| lower(&x.name) == "talk")
+        .or_else(|| {
+            acts.iter()
+                .find(|x| lower(&x.name).starts_with("talk") && x.parts.len() == 2)
+        })
+        .or_else(|| acts.iter().find(|x| lower(&x.name).starts_with("talk")))
+        .or_else(|| acts.iter().find(|x| lower(&x.name).contains("talk")))
+        .map(|x| x.name.clone())
 }
 
 /// The idle animation of a Spine rig, found by name.

@@ -120,11 +120,39 @@ Memory works as everywhere else: what the user says and her lines are memorable;
 
 `act {motion?, expression?}` is offered in novel chats while she is with the user, the user has the `avatar` feature on, and an active avatar exists. `motion` is a motion group of the model (the idle group is left out) or `group:index` for a motion that has a note; `expression` is an expression name. She gets "Done. It shows while you say your line." The engine sends one `animation` right after her line goes out, with the motion resolved to `group:index` (a bare group picks one motion from the call id) and `duration_ms` from the motion's `Meta.Duration`. Several `act` calls in one reply merge; the last one for each part wins.
 
+On a Spine avatar `act` is `{motion?, skin?}`. `motion` is an animation of the skeletons that are shown, the idle left out. Blue Archive pairs (`Talk_01_A` with `Talk_01_M`) are offered once under the name they share (`Talk_01`) and play the `_A` half on track 1 and the `_M` half on track 2; any other animation plays on track 1. The idle stays on track 0 underneath, so she returns to it by herself. `skin` lists the skins as outfits when the rig has more than one; she keeps the outfit she changed into (it is stored per avatar) until she changes again or the owner picks another default. The `animation` event then has `tracks` and `skin`, and `duration_ms` is the longer half of a pair. Names she types as an action (`*Dance_01*`) work the same way. Until the names of a binary skeleton are known (`PUT /v1/avatars/{id}/rig`), `act` offers nothing for it.
+
 Text-tool profiles (`native_tools = false`) get both tools in the prompt as text, like every other tool.
 
 When her strongest emotion changes and `avatar.emotion_expressions` maps it to an expression of the active avatar, every user who is with her in a running novel conversation gets an `animation` with only `expression`.
 
 Both tools belong to feature `novel` / `avatar` and are engine tools; they do not appear for modules.
+
+## Touch
+
+Users can tap or pat her avatar on the novel page. The touch areas are the Live2D `HitAreas` of the model and the bounding box attachments of the Spine skeletons that are shown. The cursor turns into a hand over one. A pat is a stroke back and forth over an area (two changes of direction); a tap is a press that barely moves. A ring shows where it landed, two for a pat.
+
+The rig reacts at once in the page: the motion group or animation whose name has a touch verb (`pat`, `stroke`, `touch`, `tap`, `poke`) and, best, the body part of the area (`Touch_Head` and `Pat_Head`, `HitAreaHead` and `TapHead`). Then the page calls `POST /v1/novel/touch {"area", "gesture": "tap" | "pat"}` (`chat:send`, a user key, or `"user"` for admin keys). The engine checks the area belongs to the active avatar and the user has `novel` and `avatar` on. When the user is with her and she is awake, and their last touch that reached her is older than `avatar.touch_cooldown_seconds` (20), it:
+
+- stores "Ana patted your head." in the novel chat as an engine note (`Origin::Engine`, `meta.touch` with the area and gesture). Engine notes never reach memory, never leave the server (`GET /v1/chats/{id}/messages` leaves them out), and are not in her context as something the user said;
+- puts the touch into the "Now" section of her next turn ("Just now: Ana patted your head. React to it as you would if it happened to you in person…", `assets/prompts/engine/avatar_touch.md`);
+- queues a reply as for a message.
+
+The answer is `{"told": true, "note"}`, or `{"told": false, "wait_secs"?}` when the touch only played on the page (not together, asleep, or within the cooldown). The body part comes from the area name: `Touch_Head` and `head_box` say "your head"; a name that says nothing (`Touch_Point`, `Body`) gives "Ana tapped you.".
+
+## Talking and following
+
+While her line is typed, her mouth moves:
+
+- Live2D: the lip sync parameters of the model (`ParamMouthOpenY` when it lists none) follow a loose syllable rhythm.
+- Spine: the talk animation loops on track 2. It is found by name at import (`talk`, a `Talk_01` pair, then any name with talk) and can be changed in the preview (`PATCH /v1/avatars/{id}` with `"talk"`). A pair plays its `_M` half. A rig with no talk animation gets its mouth slot (a slot named like mouth) flipped between its closed and another attachment to the same rhythm.
+
+Her head and eyes follow the pointer:
+
+- Live2D: the model's focus parameters, through the library.
+- Spine: the bones or IK constraints in `follow` (`PATCH /v1/avatars/{id}`). Empty means found by name: IK constraints named like look, aim, eye or head move their target bone; otherwise bones named `head` or `neck` lean a little and bones named like eye shift. The movement is small and eased, and returns when the pointer leaves.
+
+Parts the owner lists in `drag` follow a drag on her instead, for rigs made for it (Azur Lane skins with full parameter control): Live2D parameter ids (the first moves with sideways drags, the next with up and down drags, and so on, across their range) or Spine bones (moved towards the drag). They ease back when it ends. A drag that starts on a touch area and barely moves is still a tap.
 
 ## Avatars
 
@@ -214,7 +242,13 @@ The novel client opens `GET /v1/events?token=<user key>` (WebSocket). A user key
  "start_at": "2026-11-30T15:00:00.600Z", "duration_ms": 1200}
 ```
 
-`motion` and `expression` can each be null. `start_at` is 600 ms after the engine sent it, on the engine clock.
+`motion` and `expression` can each be null. `start_at` is 600 ms after the engine sent it, on the engine clock. On a Spine avatar the event has `tracks` and maybe `skin`:
+
+```json
+{"type": "animation", "chat_id": "0193…", "motion": "Talk_01",
+ "tracks": [{"track": 1, "animation": "Talk_01_A"}, {"track": 2, "animation": "Talk_01_M"}],
+ "skin": "swimsuit", "start_at": "…", "duration_ms": 2500}
+```
 
 ```json
 {"type": "avatar_changed", "model": "hiyori", "kind": "live2d"}
@@ -293,7 +327,7 @@ Receipt: `{"status": "accepted", "chat_id", "message_id", "user_id", "notice"}`.
 GET    /v1/avatars                     character:read   [Avatar + {"active"}]
 GET    /v1/avatars/{id}                character:read   Avatar
 POST   /v1/avatars?name=               admin   raw zip → 201 Avatar   (413 over the size limit)
-PATCH  /v1/avatars/{id}                admin   {"name"?, "notes"?, "idle"?, "skeletons"?} → Avatar
+PATCH  /v1/avatars/{id}                admin   {"name"?, "notes"?, "idle"?, "talk"?, "skin"?, "follow"?, "drag"?, "skeletons"?} → Avatar
 PUT    /v1/avatars/{id}/rig            admin   {"skeletons": {id: Rig}} → Avatar
 DELETE /v1/avatars/{id}                admin   {"deleted": true}
 GET    /v1/avatars/active              character:read   ActiveAvatar
@@ -412,6 +446,7 @@ Avatar details:
 - Spine avatars draw with the official spine-webgl build of each skeleton's version. Each build is loaded once with a script tag from `/v1/avatars/runtimes/spine-<version>.js`; the `spine` global it defines is taken right after it loads and cleared, so the next version gets a clean one and several versions can share the page. Scripts load one after the other for that reason. All skeletons draw into one WebGL canvas, behind each other in their order, with their premultiplied alpha, offset and scale. The renderer chunk is about 9 KB. Without WebGL the placeholder stays.
 - The idle plays on track 0. Without a known idle the renderer looks for one by name in the skeletons. Avatars are fitted by the bounds of their shown skeletons in the idle pose, like Live2D models.
 - When an owner or admin page loads a binary skeleton whose names the engine does not have yet, it posts them (`PUT /v1/avatars/{id}/rig`), as the preview does.
+- Touches, the talk animation and following are described in Touch and Talking and following above.
 - She is asked to show gestures with `act`. When a model writes motion or expression names as an action instead (`*exp_01, TapBody*`), the engine plays them and takes them out of the line; other actions (`*laughs*`) stay.
 - All motions and expressions are loaded with the model, because the signed file URLs run out after some hours. `/v1/avatars/active` is asked again 30 minutes before `expires_at`, on `avatar_changed`, and once after a failed load.
 - The model is scaled to the stage height times `avatar.scale` (larger in portrait) and follows the free centre when a side panel opens. Her eyes follow the pointer.

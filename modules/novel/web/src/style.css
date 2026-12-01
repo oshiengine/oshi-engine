@@ -82,6 +82,34 @@ button {
   inset: 0;
   --cx: 50%;
 }
+/* she can be touched here */
+.stage[data-touch="true"] {
+  cursor: pointer;
+}
+.touch-fx {
+  position: absolute;
+  z-index: 3;
+  width: 56px;
+  height: 56px;
+  margin: -28px 0 0 -28px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  pointer-events: none;
+  animation: touch-ring 520ms ease-out both;
+}
+.touch-fx[data-g="pat"] {
+  border-style: dashed;
+}
+@keyframes touch-ring {
+  from {
+    transform: scale(0.3);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(1.4);
+    opacity: 0;
+  }
+}
 .scene {
   position: absolute;
   inset: 0;
@@ -351,6 +379,9 @@ button {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .touch-fx {
+    animation-duration: 1ms;
+  }
   .scene,
   .trip,
   .trip-ic,

@@ -80,6 +80,10 @@ pub(crate) struct NovelState {
     pub views: Mutex<HashMap<UserId, SceneView>>,
     /// One sync at a time.
     pub sync: tokio::sync::Mutex<()>,
+    /// Touches on her avatar she has not reacted to yet, per chat.
+    pub touches: Mutex<HashMap<ChatId, Vec<String>>>,
+    /// When a touch of each user last reached her.
+    pub touched_at: Mutex<HashMap<UserId, DateTime<Utc>>>,
 }
 
 /// Where she is, and what holds her somewhere else than her plan.
@@ -1269,29 +1273,41 @@ impl Engine {
                     .flatten();
                 let on = user.is_some_and(|u| engine.feature_enabled(&u, feature::AVATAR));
                 if present && on {
-                    engine.publish_animation(chat_id, uid, None, Some(expr.clone()), None);
+                    let act = crate::avatar::Act {
+                        expression: Some(expr.clone()),
+                        ..Default::default()
+                    };
+                    engine.publish_animation(chat_id, uid, act);
                 }
             }
         });
     }
 
-    pub(crate) fn publish_animation(
-        &self,
-        chat_id: ChatId,
-        uid: UserId,
-        motion: Option<String>,
-        expression: Option<String>,
-        duration_ms: Option<u64>,
-    ) {
+    pub(crate) fn publish_animation(&self, chat_id: ChatId, uid: UserId, act: crate::avatar::Act) {
         let start_at = self.now() + Duration::milliseconds(START_DELAY_MS);
+        // She keeps an outfit she changed into.
+        if let (Some(skin), Some(a)) = (&act.skin, self.avatar_active()) {
+            let (engine, skin) = (self.clone(), skin.clone());
+            tokio::spawn(async move {
+                if let Err(e) = engine.set_outfit(&a.id, Some(&skin)).await {
+                    tracing::warn!(error = %e, "could not keep her outfit");
+                }
+            });
+        }
         self.inner.bus.publish(
             Audience::User(uid),
             EngineEvent::Animation {
                 chat_id,
-                motion,
-                expression,
+                motion: act.motion,
+                expression: act.expression,
+                tracks: act
+                    .tracks
+                    .into_iter()
+                    .map(|(track, animation)| oshi_core::event::TrackPart { track, animation })
+                    .collect(),
+                skin: act.skin,
                 start_at,
-                duration_ms,
+                duration_ms: act.duration_ms,
             },
         );
     }

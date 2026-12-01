@@ -424,6 +424,10 @@ pub fn settings_schema() -> BTreeMap<String, Field> {
     s.add("avatar.emotion_expressions.*", text());
     s.add("avatar.max_model_mb", int().min(1.0).unit("megabytes"));
     s.add("avatar.core_url", url());
+    s.add(
+        "avatar.touch_cooldown_seconds",
+        int().range(0.0, 3600.0).unit("seconds"),
+    );
 
     s.add("emotion", section());
     s.add(

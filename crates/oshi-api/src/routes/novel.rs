@@ -115,6 +115,24 @@ pub async fn move_to(
     to_json(s.engine.novel_move(uid, b.scene.trim()).await?)
 }
 
+#[derive(Deserialize)]
+pub struct TouchBody {
+    area: String,
+    gesture: oshi_runtime::avatar::touch::Gesture,
+    user: Option<UserId>,
+}
+
+/// The user tapped or patted her avatar.
+pub async fn touch(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Json(b): Json<TouchBody>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::ChatSend)?;
+    let uid = novel_user(&auth, b.user)?;
+    to_json(s.engine.avatar_touch(uid, b.area.trim(), b.gesture).await?)
+}
+
 /// A scene background by signed URL. No key: browsers load it in `<img>`.
 pub async fn background(
     State(s): State<ApiState>,

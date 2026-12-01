@@ -104,15 +104,21 @@ pub enum EngineEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         trip: Option<TripView>,
     },
-    /// Novel mode: play a Live2D motion/expression. Clients start it at
+    /// Novel mode: play a gesture of her avatar. Clients start it at
     /// `start_at` (server clock) so every open instance stays in sync.
-    /// `motion` is `<group>:<index>`.
+    /// Live2D: `motion` is `<group>:<index>`. Spine: `tracks` says what
+    /// plays on which track, and `motion` names it.
     Animation {
         chat_id: ChatId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         motion: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expression: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tracks: Vec<TrackPart>,
+        /// Spine: the outfit she changes into.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        skin: Option<String>,
         start_at: DateTime<Utc>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         duration_ms: Option<u64>,
@@ -226,4 +232,11 @@ pub struct EventEnvelope {
     pub at: DateTime<Utc>,
     pub audience: Audience,
     pub event: EngineEvent,
+}
+
+/// One Spine animation of an `animation` event and the track it plays on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrackPart {
+    pub track: u32,
+    pub animation: String,
 }

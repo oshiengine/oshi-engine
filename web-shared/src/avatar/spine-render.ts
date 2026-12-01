@@ -35,7 +35,6 @@ interface Part {
   data: Any;
   skeleton: Any;
   state: Any;
-  bounds: Any;
   textures: Any[];
   /** Bounds at scale 1 in the idle pose. */
   box: { x: number; y: number; w: number; h: number };
@@ -80,13 +79,33 @@ export function idleIn(names: string[]): string | null {
   );
 }
 
+/** Every attachment of a skin with its slot; 3.6 and 3.7 skins keep
+ * one name map per slot and have no getAttachments. */
+export function skinEntries(skin: Any): { slotIndex: number; name: string; attachment: Any }[] {
+  if (!skin) return [];
+  if (typeof skin.getAttachments === "function") return skin.getAttachments();
+  const out: { slotIndex: number; name: string; attachment: Any }[] = [];
+  (skin.attachments ?? []).forEach((map: Record<string, Any> | undefined, slotIndex: number) => {
+    for (const [name, attachment] of Object.entries(map ?? {})) out.push({ slotIndex, name, attachment });
+  });
+  return out;
+}
+
+function inside(v: ArrayLike<number>, n: number, x: number, y: number): boolean {
+  let c = false;
+  for (let i = 0, j = n - 2; i < n; j = i, i += 2) {
+    const [xi, yi, xj, yj] = [v[i], v[i + 1], v[j], v[j + 1]];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+
 /** Names in skeleton data, as the engine stores them. */
 export function rigOf(ns: SpineNS, data: Any): Rig {
   const names = (list: Any[] | undefined) => (list ?? []).map((x: Any) => String(x.name));
   const boxes: string[] = [];
   for (const skin of data.skins ?? []) {
-    const entries: Any[] = typeof skin.getAttachments === "function" ? skin.getAttachments() : [];
-    for (const e of entries) {
+    for (const e of skinEntries(skin)) {
       if (ns.BoundingBoxAttachment && e.attachment instanceof ns.BoundingBoxAttachment) boxes.push(String(e.name));
     }
   }
@@ -117,6 +136,9 @@ export class SpineRenderer implements AvatarRenderer {
   private dragAt: { x: number; y: number } | null = null;
   private talk: string | null = null;
   private idle: string | null = null;
+  private speaking = false;
+  /** Rigs without a talk animation: a mouth slot whose attachment flips. */
+  private mouths: { p: Part; slot: string; closed: string | null; open: string }[] = [];
   private dpr = 1;
 
   private constructor(
@@ -172,6 +194,7 @@ export class SpineRenderer implements AvatarRenderer {
     this.talk = o.talk ?? null;
     if (o.skin) this.skin(o.skin);
     this.setIdle(this.idle);
+    this.findMouths();
     this.measure();
     this.setFollow(o.follow ?? []);
     this.setDrag(o.drag ?? []);
@@ -213,7 +236,7 @@ export class SpineRenderer implements AvatarRenderer {
     const stateData = new ns.AnimationStateData(data);
     stateData.defaultMix = MIX;
     const state = new ns.AnimationState(stateData);
-    return { info, ns, scene, data, skeleton, state, bounds: new ns.SkeletonBounds(), textures, box: { x: 0, y: 0, w: 0, h: 0 }, follow: [], drag: [] };
+    return { info, ns, scene, data, skeleton, state, textures, box: { x: 0, y: 0, w: 0, h: 0 }, follow: [], drag: [] };
   }
 
   private has(p: Part, anim: string): boolean {
@@ -305,6 +328,26 @@ export class SpineRenderer implements AvatarRenderer {
   setTalk(name: string | null) {
     this.setSpeaking(false);
     this.talk = name;
+    this.findMouths();
+  }
+
+  /** A slot named like mouth with an open and a closed attachment. */
+  private findMouths() {
+    this.mouths = [];
+    if (this.talk && this.parts.some((p) => this.has(p, this.talk!))) return;
+    for (const p of this.parts) {
+      const slot = (p.data.slots ?? []).find((s: Any) => /mouth|kuchi/i.test(String(s.name)));
+      if (!slot) continue;
+      const names = new Set<string>();
+      const skin = p.skeleton.skin ?? p.data.defaultSkin;
+      for (const sk of [skin, p.data.defaultSkin]) {
+        for (const e of skinEntries(sk)) if (e.slotIndex === slot.index) names.add(String(e.name));
+      }
+      const closed: string | null = slot.attachmentName ?? null;
+      const others = [...names].filter((n) => n !== closed);
+      const open = others.find((n) => /open|talk|a$/i.test(n)) ?? others[0];
+      if (open) this.mouths.push({ p, slot: String(slot.name), closed, open });
+    }
   }
 
   tracks(parts: TrackPart[]) {
@@ -342,6 +385,9 @@ export class SpineRenderer implements AvatarRenderer {
   expression() {}
 
   setSpeaking(on: boolean) {
+    const was = this.speaking;
+    this.speaking = on;
+    if (was && !on) for (const m of this.mouths) m.p.skeleton.setAttachment(m.slot, m.closed);
     const talk = this.talk;
     if (!talk) return;
     for (const p of this.parts) {
@@ -367,13 +413,27 @@ export class SpineRenderer implements AvatarRenderer {
     this.pointer = this.toWorld(x, y);
   }
 
+  /** Bounding boxes of the current and default skin, also on slots that
+   * show nothing (rigs keep touch boxes there). */
   hitTest(x: number, y: number): string[] {
     const w = this.toWorld(x, y);
     const out: string[] = [];
     for (const p of [...this.shown()].reverse()) {
-      p.bounds.update(p.skeleton, true);
-      const hit = p.bounds.containsPoint(w.x, w.y);
-      if (hit && !out.includes(hit.name)) out.push(String(hit.name));
+      const BB = p.ns.BoundingBoxAttachment;
+      if (!BB) continue;
+      const skins = new Set([p.skeleton.skin, p.data.defaultSkin].filter(Boolean));
+      for (const skin of skins) {
+        for (const e of skinEntries(skin)) {
+          if (!(e.attachment instanceof BB) || out.includes(e.name)) continue;
+          const a = e.attachment;
+          const slot = p.skeleton.slots[e.slotIndex];
+          if (!slot) continue;
+          const n = a.worldVerticesLength;
+          const v = new Float32Array(n);
+          a.computeWorldVertices(slot, 0, n, v, 0, 2);
+          if (inside(v, n, w.x, w.y)) out.push(String(e.name));
+        }
+      }
     }
     return out;
   }
@@ -481,6 +541,12 @@ export class SpineRenderer implements AvatarRenderer {
       for (const f of p.follow) f.bone.setToSetupPose();
       for (const f of p.drag) f.bone.setToSetupPose();
       p.state.apply(sk);
+      if (this.speaking) {
+        // a loose open-close rhythm, roughly syllables
+        const t = performance.now() / 1000;
+        const open = Math.abs(Math.sin(t * 9.5) * Math.sin(t * 3.1 + 1)) > 0.35;
+        for (const m of this.mouths) if (m.p === p) sk.setAttachment(m.slot, open ? m.open : m.closed);
+      }
       this.follow(p, p.follow, this.pointer, false);
       this.follow(p, p.drag, this.dragAt, true);
       if (typeof sk.update === "function") sk.update(dt);

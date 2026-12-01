@@ -237,6 +237,7 @@ pub fn all() -> Router<ApiState> {
         .route("/v1/travel/route", post(travel::route))
         .route("/v1/novel/state", get(novel::state))
         .route("/v1/novel/move", post(novel::move_to))
+        .route("/v1/novel/touch", post(novel::touch))
         .route("/v1/novel/background/{token}", get(novel::background))
         // Avatars; the upload limit is avatar.max_model_mb, checked per request
         .route(

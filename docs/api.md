@@ -129,6 +129,7 @@ GET      /v1/travel/geocode?q=                 character:write  addresses and pl
 POST     /v1/travel/route                      character:write  {"to", "from"?, "mode"?, "depart_at"?, "means"?, "learn"?} what her tool would answer
 GET      /v1/novel/state?user=                 chat:read   what a novel client draws (user key, or admin with ?user=)
 POST     /v1/novel/move                        chat:send   {"scene", "user"?} the user walks somewhere
+POST     /v1/novel/touch                       chat:send   {"area", "gesture": "tap"|"pat", "user"?} the user touched her avatar
 GET      /v1/novel/background/{token}          public, signed: a scene background
 GET      /v1/avatars | /v1/avatars/{id}        character:read   avatars (Live2D and Spine), with `active`
 POST     /v1/avatars?name=                     admin: raw zip body → avatar
@@ -626,6 +627,9 @@ Novel events (shapes in [novel.md](novel.md#events)):
  "to_name": "Park", "mode": "transit", "depart_at": "…", "arrive_at": "…", "together": false}}
 {"type": "animation", "chat_id": "0193…", "motion": "Tap:1", "expression": "smile",
  "start_at": "2026-11-30T15:00:00.600Z", "duration_ms": 1200}
+{"type": "animation", "chat_id": "0193…", "motion": "Talk_01", "skin": "swimsuit",
+ "tracks": [{"track": 1, "animation": "Talk_01_A"}, {"track": 2, "animation": "Talk_01_M"}],
+ "start_at": "…", "duration_ms": 2500}
 {"type": "avatar_changed", "model": "hiyori", "kind": "live2d"}
 {"type": "live2d_changed", "model": "hiyori"}
 ```

@@ -639,6 +639,9 @@ pub struct AvatarConfig {
     pub max_model_mb: u64,
     /// Where Cubism Core is downloaded from.
     pub core_url: String,
+    /// A touch on her avatar reaches her at most this often per person;
+    /// the rig still reacts to every one.
+    pub touch_cooldown_seconds: u64,
 }
 
 impl Default for AvatarConfig {
@@ -650,6 +653,7 @@ impl Default for AvatarConfig {
             emotion_expressions: BTreeMap::new(),
             max_model_mb: 100,
             core_url: CUBISM_CORE_URL.into(),
+            touch_cooldown_seconds: 20,
         }
     }
 }
@@ -683,6 +687,11 @@ impl AvatarConfig {
         }
         if self.max_model_mb == 0 {
             return Err(Error::config("avatar.max_model_mb must be at least 1"));
+        }
+        if self.touch_cooldown_seconds > 3600 {
+            return Err(Error::config(
+                "avatar.touch_cooldown_seconds must be at most 3600",
+            ));
         }
         let url = self.core_url.trim();
         if !url.is_empty() && origin_of(url).is_none() {
