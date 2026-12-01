@@ -1,7 +1,7 @@
 [module]
 id = "settings"
 name = "Settings"
-version = "0.8.3"
+version = "0.9.0"
 kind = "ui"
 description = "The settings UI: character, users, memory, models, modules, keys and updates."
 engine = ">=0.8.3"
