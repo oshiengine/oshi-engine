@@ -51,8 +51,11 @@
 //!
 //! [`LifeSim::online_windows`] samples phone sessions inside each block,
 //! [`LifeSim::presence`] gates them by mood, [`LifeSim::reply_delay`]
-//! decides how long a message waits, and [`LifeSim::initiative`] decides
-//! when she writes first. The formulas are on each method.
+//! decides how long a message waits, [`LifeSim::pick_up`] how long she
+//! stays at the phone once she answers (an availability window, one
+//! message, or "busy, later" with [`LifeSim::check_back_at`]), and
+//! [`LifeSim::initiative`] decides when she writes first. The formulas are
+//! on each method.
 
 mod activity;
 mod describe;
@@ -61,6 +64,7 @@ mod plan;
 mod presence;
 mod season;
 mod tz;
+mod window;
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use oshi_core::character::CharacterProfile;
@@ -70,6 +74,7 @@ pub use activity::{Activity, Block, DayPlan};
 pub use initiative::{InitiativeContext, InitiativeDecision, InitiativeReason};
 pub use presence::{OnlineWindow, PresenceState, acceptance};
 pub use season::{Season, season};
+pub use window::PickUp;
 
 /// Life simulation for one character.
 #[derive(Debug, Clone)]

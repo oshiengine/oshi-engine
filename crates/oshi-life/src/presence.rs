@@ -433,7 +433,7 @@ fn same_kind(a: &Block, b: &Block) -> bool {
 }
 
 /// Why an online session ends when the next block starts.
-fn transition_reason(next: &Block) -> String {
+pub(crate) fn transition_reason(next: &Block) -> String {
     let l = next.label.as_str();
     match next.activity {
         Activity::Sleep if l.contains("nap") => "taking a nap".into(),
@@ -463,7 +463,7 @@ fn transition_reason(next: &Block) -> String {
 }
 
 /// Why a session ends in the middle of a block.
-fn session_end_reason(cur: &Block) -> String {
+pub(crate) fn session_end_reason(cur: &Block) -> String {
     match cur.activity {
         Activity::Work => "back to work",
         Activity::Study => "back to studying",

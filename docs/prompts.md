@@ -11,7 +11,9 @@ There are three kinds of prompt text.
 | `core.md` | rules at the top of every reply prompt |
 | `activation.md` | she opens a chat after a pause |
 | `returning.md` | she was away and is reading old messages |
-| `busy.md` | she answers during a planned offline period |
+| `busy.md` | she has time for one quick answer before the phone goes down |
+| `busy_later.md` | she only has time to say she is busy and will write back around `{{back}}` |
+| `check_back.md` | she writes back as promised, `{{ago}}` after saying she was busy |
 | `goodbye.md` | she has to go offline |
 | `initiative.md` | she writes first |
 | `reply.md` | last line of a reply prompt: answer the newest message, in the chat's language |
@@ -47,7 +49,7 @@ One system message, in this order (`oshi-runtime/src/prompt.rs`); empty sections
 11. <user>'s plans: entries from their calendar, private chats only, with the `calendar` feature (`calendar.md`)
 12. Your positions: related stances, plus the pushback reminder
 13. Tool use: correction reminders from the watcher
-14. Now: activation, returning, busy, goodbye, initiative or flush cue (novel chats: `novel_meet.md` instead of activation and returning; a calendar follow-up adds `calendar_follow_up.md`), then `reply.md` or `language.md`, and `novel_close.md` in novel chats
+14. Now: activation, returning, busy, busy later, check back, goodbye, initiative or flush cue (novel chats: `novel_meet.md` instead of activation and returning; a calendar follow-up adds `calendar_follow_up.md`), then `reply.md` or `language.md`, and `novel_close.md` in novel chats
 
 The closing line names the language. `prompt::chat_language` guesses it with whatlang from the person's last messages (6, then 20, then the chat log). Unsure guesses only count when they match the user's `locale`; otherwise the line says "the language of the newest message". Small models follow the end of the prompt much better than the top, and without it 8B models drift into the persona's home language.
 

@@ -27,6 +27,7 @@ pub mod signing;
 mod stance_pass;
 pub mod tools;
 mod turn;
+mod window;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
@@ -118,6 +119,8 @@ pub(crate) struct PresenceTrack {
     pub leaving: bool,
     /// She chose to leave (tool) and stays away until this time.
     pub away_until: Option<DateTime<Utc>>,
+    /// She answered and stays at the phone until the window ends.
+    pub window: Option<window::Window>,
 }
 
 pub(crate) struct Inner {
@@ -322,6 +325,7 @@ impl Engine {
             Err(e) => tracing::warn!(error = %e, "could not add the default scenes"),
         }
         engine.load_her().await?;
+        engine.restore_phone().await?;
         tokio::spawn(turn::worker(engine.clone()));
         tokio::spawn(life::ticker(engine.clone()));
         tokio::spawn(background::worker(engine.clone(), bg_rx));
@@ -669,6 +673,9 @@ impl Engine {
                     && let Some(t) = map.get(&p)
                 {
                     state.online = t.online;
+                    if let Some(w) = t.window.as_ref().filter(|w| w.until > now) {
+                        state.until = w.until;
+                    }
                 }
                 PlatformPresence { platform: p, state }
             })

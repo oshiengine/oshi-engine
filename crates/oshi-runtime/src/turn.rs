@@ -8,16 +8,18 @@
 
 use chrono::{DateTime, Duration, Utc};
 use futures::StreamExt;
+use oshi_core::emotion::Relationship;
 use oshi_core::event::{Audience, EngineEvent};
 use oshi_core::feature;
 use oshi_core::ids::{ChatId, MessageId, UserId};
 use oshi_core::message::{Attachment, Origin, OutboundMessage, Role, StoredMessage};
 use oshi_core::platform::{ChatKind, Platform};
+use oshi_core::rng::stable_hash;
 use oshi_core::text::{estimate_tokens, truncate_chars};
 use oshi_core::tool::{ToolCall, ToolOwner, ToolResult, ToolSpec};
 use oshi_core::user::User;
 use oshi_core::{Error, Result};
-use oshi_life::InitiativeReason;
+use oshi_life::{InitiativeReason, PickUp};
 use oshi_llm::{ChatMessage, ChatRole, FinishReason, ModelHandle, StreamEvent};
 use oshi_store::chats::{self, Chat};
 use oshi_store::users;
@@ -27,6 +29,7 @@ use crate::background::BackgroundJob;
 use crate::prompt::{self, PromptInput, human_gap};
 use crate::scheduler::{Job, JobKind};
 use crate::session::{ChatSession, GoodbyeState};
+use crate::window::{CheckBack, Window};
 use crate::{Engine, stance_pass, tools};
 
 /// Tool rounds allowed in one turn before a plain reply is forced.
@@ -90,6 +93,11 @@ pub(crate) enum Situation {
         reason: String,
         back: String,
     },
+    /// Writing back as promised after saying she was busy at `said_at`.
+    CheckBack {
+        said_at: DateTime<Utc>,
+        from: Option<DateTime<Utc>>,
+    },
 }
 
 /// In a novel chat she answers only while she is with the user and awake.
@@ -130,6 +138,16 @@ async fn run_job(engine: &Engine, job: Job) -> Result<()> {
             run_turn(engine, chat_id, Situation::Goodbye { reason, back }).await
         }
         JobKind::Initiative { user_id, reason } => run_initiative(engine, user_id, reason).await,
+        JobKind::CheckBack { said_at, from, .. } => {
+            let chat_id = job
+                .chat_id
+                .ok_or_else(|| Error::internal("check-back job without chat"))?;
+            engine.forget_check_back(chat_id).await;
+            if engine.attachments_pending(&chat_id) {
+                return Ok(());
+            }
+            run_turn(engine, chat_id, Situation::CheckBack { said_at, from }).await
+        }
     }
 }
 
@@ -143,10 +161,12 @@ pub(crate) async fn load_chat(engine: &Engine, id: ChatId) -> Result<Chat> {
 }
 
 /// Opens or refreshes the session of a chat and pulls in new messages.
-/// Returns `(fresh, gap since the last exchange, first unread message time)`.
+/// A new session also reads back to `keep_from` when given. Returns
+/// `(fresh, gap since the last exchange, first unread message time)`.
 async fn sync_session(
     engine: &Engine,
     chat: &Chat,
+    keep_from: Option<DateTime<Utc>>,
 ) -> Result<(bool, Option<Duration>, Option<DateTime<Utc>>)> {
     let cfg = engine.config();
     let now = engine.now();
@@ -187,9 +207,12 @@ async fn sync_session(
     let last_reply = recent.iter().rposition(|m| m.role == Role::Assistant);
     let unread_start = last_reply.map(|i| i + 1).unwrap_or(0);
     let fresh_n = cfg.memory.fresh_context_messages.max(1);
-    let start = unread_start
-        .min(recent.len().saturating_sub(fresh_n))
-        .max(recent.len().saturating_sub(MAX_UNREAD));
+    let mut start = unread_start.min(recent.len().saturating_sub(fresh_n));
+    // What she put off when she said she was busy.
+    if let Some(i) = keep_from.and_then(|from| recent.iter().position(|m| m.created_at >= from)) {
+        start = start.min(i);
+    }
+    let start = start.max(recent.len().saturating_sub(MAX_UNREAD));
     let context: Vec<StoredMessage> = recent[start..].to_vec();
     let first_unread = recent.get(unread_start).map(|m| m.created_at);
     let gap = last_reply
@@ -249,6 +272,19 @@ fn latest_user_text(context: &[StoredMessage]) -> String {
         .map(|m| m.content.as_str())
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// When the first message she has not answered yet arrived.
+fn first_unanswered(context: &[StoredMessage]) -> Option<DateTime<Utc>> {
+    let start = context
+        .iter()
+        .rposition(|m| m.role == Role::Assistant)
+        .map(|i| i + 1)
+        .unwrap_or(0);
+    context[start..]
+        .iter()
+        .find(|m| m.role == Role::User)
+        .map(|m| m.created_at)
 }
 
 async fn chat_user(
@@ -368,6 +404,10 @@ fn situation_text(
         Situation::Goodbye { reason, back } => {
             p.render("goodbye", &[("reason", reason), ("back", back)])
         }
+        Situation::CheckBack { said_at, .. } => {
+            let ago = human_gap((now - *said_at).max(Duration::minutes(1)));
+            p.render("check_back", &[("ago", &ago)])
+        }
         Situation::Initiative {
             reason,
             channels,
@@ -396,8 +436,14 @@ struct TurnContext {
     chat: Chat,
     user: Option<User>,
     tools: Vec<ToolSpec>,
-    /// She replied during a planned offline period; she leaves right after.
+    /// She has time for one quick answer; she leaves right after.
     stolen_moment: bool,
+    /// She only says she is busy, and writes back at this time.
+    busy_later: Option<DateTime<Utc>>,
+    /// The first message she has not answered, kept for the check-back.
+    put_off_from: Option<DateTime<Utc>>,
+    /// Her reply priority for this person, for the check-back.
+    priority: f32,
     /// Stickers and photos her tools picked for the reply.
     outgoing: std::sync::Mutex<Vec<Attachment>>,
     /// Live2D motion and expression from `act`, sent with the reply.
@@ -407,7 +453,11 @@ struct TurnContext {
 pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situation) -> Result<()> {
     let cfg = engine.config();
     let chat = load_chat(engine, chat_id).await?;
-    let (fresh, gap, first_unread) = sync_session(engine, &chat).await?;
+    let keep_from = match &situation {
+        Situation::CheckBack { from, .. } => *from,
+        _ => None,
+    };
+    let (fresh, gap, first_unread) = sync_session(engine, &chat, keep_from).await?;
     let (context, summary) = engine
         .inner
         .sessions
@@ -421,6 +471,15 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
     let user = chat_user(engine, &chat, &context).await?;
     if matches!(situation, Situation::Reply) && latest_user_text(&context).trim().is_empty() {
         // Nothing new to answer (e.g. merged jobs).
+        return Ok(());
+    }
+    if let Situation::CheckBack { said_at, .. } = &situation
+        && latest_user_text(&context).trim().is_empty()
+        && context
+            .iter()
+            .any(|m| m.role == Role::Assistant && m.created_at > *said_at)
+    {
+        // She already wrote back some other way.
         return Ok(());
     }
     let relationship = match &user {
@@ -440,14 +499,66 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
     let tools = tools::for_chat(engine, &chat, &enabled).await;
     let in_person = crate::novel::is_novel(&chat.platform);
 
-    // Answering while her schedule says offline: a quick look at the phone.
+    // She picks up the phone: how long she stays at it, unless a window
+    // is already open (`LifeSim::pick_up`).
     let planned = engine
         .life()
         .presence(engine.now(), chat.platform.as_str(), &engine.emotion());
-    let stolen_moment = matches!(situation, Situation::Reply)
-        && !in_person
-        && !engine.is_always_online(&chat.platform)
-        && !planned.online;
+    let answering = matches!(situation, Situation::Reply | Situation::CheckBack { .. });
+    let phone = !in_person && !engine.is_always_online(&chat.platform);
+    let mut pick = None;
+    if phone
+        && !matches!(situation, Situation::Goodbye { .. })
+        && engine.window(&chat.platform).is_none()
+    {
+        let now = engine.now();
+        let rel = relationship
+            .clone()
+            .unwrap_or_else(|| Relationship::new(UserId::new()));
+        let seed = stable_hash(&[
+            chat_id.to_string().as_bytes(),
+            &now.timestamp_millis().to_le_bytes(),
+        ]);
+        let writing_first = matches!(situation, Situation::Initiative { .. });
+        let mut p = engine.life().pick_up(
+            now,
+            chat.platform.as_str(),
+            &rel,
+            &engine.emotion(),
+            writing_first,
+            seed,
+        );
+        // Back as promised: no second "later".
+        if matches!(situation, Situation::CheckBack { .. }) && matches!(p, PickUp::Busy { .. }) {
+            p = PickUp::OneMessage;
+        }
+        // On her way out after a goodbye: one more line at most.
+        let leaving = engine
+            .inner
+            .presence
+            .lock()
+            .is_ok_and(|m| m.get(&chat.platform).is_some_and(|t| t.leaving));
+        if leaving && p.until().is_some() {
+            p = PickUp::OneMessage;
+        }
+        if let PickUp::Window { until, reason } = &p {
+            let w = Window {
+                until: *until,
+                reason: reason.clone(),
+            };
+            engine.open_window(&chat.platform, w).await;
+        }
+        tracing::debug!(chat = %chat_id, pick = ?p, "she picked up the phone");
+        pick = Some(p);
+    }
+    // One quick message, then the phone goes down again.
+    let stolen_moment = matches!(pick, Some(PickUp::OneMessage));
+    let busy_later = match &pick {
+        Some(PickUp::Busy { check_back }) if answering => Some(*check_back),
+        _ => None,
+    };
+    let put_off_from = first_unanswered(&context);
+    let priority = relationship.as_ref().map(|r| r.preference()).unwrap_or(0.0);
 
     // she is looking at this chat now
     set_online(engine, &chat.platform, true);
@@ -533,7 +644,9 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
             None => (String::new(), String::new(), None),
         };
         let life = engine.life();
-        let mut now_block = life.describe_now_with(now, !in_person);
+        // Inside a window she has time for the phone, whatever the block says.
+        let glancing = !in_person && engine.window(&chat.platform).is_none();
+        let mut now_block = life.describe_now_with(now, glancing);
         let place = if in_person {
             if let Some((at, why)) = engine.leaving_soon(now) {
                 now_block.push_str(&format!(
@@ -553,8 +666,7 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
                 _ => String::new(),
             }
         } else {
-            if let Some((at, why)) =
-                life.next_offline(now, chat.platform.as_str(), &engine.emotion())
+            if let Some((at, why)) = engine.offline_at(&chat.platform)
                 && at - now < Duration::minutes(45)
             {
                 now_block.push_str(&format!(
@@ -596,11 +708,19 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
             user.as_ref(),
             last_contact,
         );
-        if stolen_moment {
+        if stolen_moment && answering {
             let busy = engine
                 .inner
                 .prompts
                 .render("busy", &[("activity", &planned.activity_label)]);
+            situation_block = format!("{situation_block}\n\n{busy}").trim().to_string();
+        }
+        if let Some(at) = busy_later {
+            let back = at.with_timezone(&tz).format("%H:%M").to_string();
+            let busy = engine.inner.prompts.render(
+                "busy_later",
+                &[("activity", &planned.activity_label), ("back", &back)],
+            );
             situation_block = format!("{situation_block}\n\n{busy}").trim().to_string();
         }
         // A calendar follow-up says what she wants to ask about.
@@ -690,6 +810,9 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
             user: user.clone(),
             tools,
             stolen_moment,
+            busy_later,
+            put_off_from,
+            priority,
             outgoing: Default::default(),
             animation: Default::default(),
         };
@@ -1509,10 +1632,14 @@ pub(crate) fn set_online(engine: &Engine, platform: &Platform, online: bool) {
                 until: now,
                 leaving: false,
                 away_until: None,
+                window: None,
             });
             let changed = t.online != online;
             t.online = online;
-            t.until = state.until;
+            t.until = match t.window.as_ref().filter(|w| w.until > now) {
+                Some(w) if online => w.until,
+                _ => state.until,
+            };
             if online {
                 t.leaving = false;
             }
@@ -1520,12 +1647,19 @@ pub(crate) fn set_online(engine: &Engine, platform: &Platform, online: bool) {
         })
         .unwrap_or(false);
     if changed {
+        let until = engine
+            .inner
+            .presence
+            .lock()
+            .ok()
+            .and_then(|m| m.get(platform).map(|t| t.until))
+            .unwrap_or(state.until);
         engine.inner.bus.publish(
             Audience::Platform(platform.clone()),
             EngineEvent::Presence {
                 platform: platform.clone(),
                 online,
-                until: Some(state.until),
+                until: Some(until),
                 activity: Some(state.activity_label),
             },
         );
@@ -1592,7 +1726,9 @@ async fn after_turn(
         });
     }
 
-    let goodbye = matches!(situation, Situation::Goodbye { .. }) || ctx.stolen_moment;
+    let goodbye = matches!(situation, Situation::Goodbye { .. })
+        || ctx.stolen_moment
+        || ctx.busy_later.is_some();
     if goodbye || leave.is_some() {
         let grace = Duration::seconds(cfg.life.goodbye_grace_seconds as i64);
         if let Ok(mut s) = engine.inner.sessions.lock()
@@ -1615,10 +1751,30 @@ async fn after_turn(
                     until: now,
                     leaving: true,
                     away_until: None,
+                    window: None,
                 });
             t.leaving = true;
             t.away_until = Some(now + grace + Duration::minutes(45));
         }
+        if leave.is_some() && !crate::novel::is_novel(&ctx.chat.platform) {
+            // She chose to put the phone down.
+            engine.close_window(&ctx.chat.platform).await;
+        }
+    }
+    if let Some(at) = ctx.busy_later
+        && let Some(said_at) = sent.iter().map(|m| m.created_at).max()
+    {
+        engine
+            .promise_check_back(CheckBack {
+                chat_id: ctx.chat.id,
+                platform: ctx.chat.platform.clone(),
+                user_id: ctx.user.as_ref().map(|u| u.id),
+                at: at.max(said_at),
+                said_at,
+                from: ctx.put_off_from,
+                priority: ctx.priority,
+            })
+            .await?;
     }
     if let Situation::Initiative { user_id, .. } = situation {
         crate::life::note_initiative(engine, *user_id, now).await?;

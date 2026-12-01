@@ -27,13 +27,27 @@ The life tick compares the planned presence with the current one:
 - going online publishes a `presence` event and starts jobs that were waiting for her;
 - going offline never interrupts a running reply. If she is in a conversation on that platform, a `Goodbye` job runs first: the model gets the `goodbye.md` cue with the reason ("work starts", "going to sleep") and when she will be back. The reason is looked up at the end of the online window she just left, so long ticks still get the real one. She goes offline after `life.goodbye_grace_seconds`.
 
-She can also leave on her own with the `leave_conversation` tool. If she answers during a planned offline period (a quick look at the phone at work), the `busy.md` cue asks her to keep it short and she leaves right after.
+She can also leave on her own with the `leave_conversation` tool, which also ends her availability window. What happens when she picks up the phone to answer is in "Availability windows" below.
 
 Novel mode has no phone. Each block puts her in a scene, or away, and on platform `novel` she is online while she is in a scene and awake (`novel.md`).
 
 ## Reply delay
 
-`LifeSim::reply_delay`: online, 3 to 60 seconds; offline but awake, minutes to hours depending on availability, capped near the next online window, shorter for people she likes; asleep, until she wakes up, with a small chance that a notification from someone she adores wakes her.
+`LifeSim::reply_delay`: online, 3 to 60 seconds; offline but awake, minutes to hours depending on availability, capped near the next online window, shorter for people she likes; asleep, until she wakes up, with a small chance that a notification from someone she adores wakes her. Inside an availability window (below) there is no reply delay.
+
+## Availability windows
+
+When a reply job runs and she is not already at the phone on that platform, she picks it up and `LifeSim::pick_up` decides what happens. It starts from the availability of her block, scaled by her mood (loneliness, boredom and excitement raise it, stress and sadness lower it, low energy too) and by how much she likes the person, then moves it by up to ±0.15 at random:
+
+- below 0.2: she has no time. The `busy_later.md` cue has her say she is busy and will write back around the time she is free, and she promises to come back (below);
+- below 0.42: one quick answer with the `busy.md` cue, then the phone goes down;
+- otherwise an availability window opens, a few minutes up to three hours or more (six at most), longer the freer she is. It ends early at sleep or at the first later block less reachable than 0.4, and it carries the reason she puts the phone down then ("work starts").
+
+A notification that wakes her at night gets one answer. When her plan already has her online, the window lasts at least to the end of that online stretch. After a goodbye she answers at most once more. When she writes first she stays 5 to 15 minutes even when the rules above give less.
+
+Inside a window she shows as online and a new message on that platform is answered after 1 to 3 seconds of reading, then the usual typing time. `GET /v1/character/presence` reports the end of the window as `until`. When the window runs out the life tick ends it: with a goodbye (the window's reason, `goodbye.md`) when someone talked to her in the last five minutes, quietly otherwise. Windows are per platform and are kept in the settings table (`life.windows`), so a restart keeps them.
+
+A promise to write back is a `check_back` job at `LifeSim::check_back_at`: a few minutes into the first stretch, at least 20 minutes later, where she is awake and at least 0.4 reachable (three hours later when the next two days have none). New messages in that chat wait for it instead of rolling a reply delay of their own. When a window opens on the same platform she is at the phone anyway, and the promised answers come first. The check-back reads what she put off and what came after, gets the `check_back.md` cue, and never says "later" a second time. Promises are kept in the settings table (`life.check_back.<chat id>`) and queued again after a restart. While a promise is open she does not write first to that person.
 
 ## Spontaneous messages
 

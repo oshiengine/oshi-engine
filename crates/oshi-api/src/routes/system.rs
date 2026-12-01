@@ -197,11 +197,12 @@ fn job_kind(k: &JobKind) -> (&'static str, Option<&'static str>) {
         JobKind::Reply => ("reply", None),
         JobKind::Initiative { reason, .. } => ("initiative", Some(reason.as_str())),
         JobKind::Goodbye { .. } => ("goodbye", None),
+        JobKind::CheckBack { .. } => ("check_back", None),
     }
 }
 
-/// `GET /v1/queue`: the replies, spontaneous messages and goodbyes
-/// waiting, and the one running now.
+/// `GET /v1/queue`: the replies, check-backs, spontaneous messages and
+/// goodbyes waiting, and the one running now.
 pub async fn queue(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
     auth.require(Scope::StatusRead)?;
     auth.require_not_user()?;

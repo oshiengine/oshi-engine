@@ -107,6 +107,14 @@ Every milestone follows these rules:
 - [x] She knows the user's plans and can follow up on them
 - [x] Her own schedule exported as a read-only calendar
 
+## 0.9 Availability windows
+
+When she picks up the phone, reads the messages and decides to answer, she stays at the phone for a while.
+
+- [x] Deciding to answer opens an availability window. Inside it there is no reply delay, only the time it takes to type, because the phone is already in her hand
+- [x] The length of the window follows how available she is at that moment: hours on a free evening, a single message during a quick look at work, or no window at all when she can only say she is busy and will check later
+- [x] "I'll check later" is a promise she keeps: she comes back to the chat when her availability allows, and a new window opens from there
+
 ## Orientation
 
 She keeps a coherent picture of where the user is and whether they are around.
@@ -182,14 +190,6 @@ Her model in novel mode can be a Live2D or a Spine rig taken from a gacha game, 
 - [ ] Cubism 2 models (`.moc`, `.model.json`) through the legacy Live2D runtime, with the runtime file uploaded by the owner. None of the games above needs it
 
 The engine does not decrypt game files. NIKKE (part of its bundles), Path to Nowhere and Reverse: 1999 encrypt or pack their assets, so their rigs have to be extracted with community tools first.
-
-## Availability windows
-
-When she picks up the phone, reads the messages and decides to answer, she stays at the phone for a while.
-
-- [ ] Deciding to answer opens an availability window. Inside it there is no reply delay, only the time it takes to type, because the phone is already in her hand
-- [ ] The length of the window follows how available she is at that moment: hours on a free evening, a single message during a quick look at work, or no window at all when she can only say she is busy and will check later
-- [ ] "I'll check later" is a promise she keeps: she comes back to the chat when her availability allows, and a new window opens from there
 
 ## Logs and debugging
 

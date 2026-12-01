@@ -2217,6 +2217,9 @@ label.in > .pw {
 .q-row.kind-goodbye .q-ic {
   color: var(--info);
 }
+.q-row.kind-check_back .q-ic {
+  color: var(--ok);
+}
 .q-main {
   display: flex;
   flex-direction: column;

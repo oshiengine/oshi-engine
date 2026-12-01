@@ -133,6 +133,7 @@ ui-queue-waiting-presence = Starts as soon as she is online here
 ui-queue-kind-reply = reply
 ui-queue-kind-initiative = writes first
 ui-queue-kind-goodbye = goodbye
+ui-queue-kind-check_back = writes back as promised
 ui-queue-reason-good_morning = good morning
 ui-queue-reason-good_night = good night
 ui-queue-reason-miss_you = misses you

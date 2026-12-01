@@ -13,7 +13,7 @@ import { type ViewCtx, viewHead } from "../view";
 
 type Json = any;
 
-const JOB_ICON: Record<string, string> = { reply: "message", initiative: "spark", goodbye: "wave" };
+const JOB_ICON: Record<string, string> = { reply: "message", initiative: "spark", goodbye: "wave", check_back: "hourglass" };
 
 function jobRow(j: Json, tz: string, running = false): HTMLElement {
   const who = j.user_name ?? j.chat_title ?? t("ui-queue-someone");

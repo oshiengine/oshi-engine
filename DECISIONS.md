@@ -128,6 +128,17 @@ Choices made while working through the roadmap without the owner at hand. Each e
 - Every model profile prompt is written for texting ("no actions in asterisks"). In novel chats the novel section now says those rules do not apply face to face, instead of keeping a second set of profile prompts.
 - Mistral Small 3.2 on OpenRouter would agree to walk somewhere without calling `go_to`. A short line at the very end of the prompt in novel chats (`novel_close.md`) fixed it in the live runs that followed. Motion names a model types as an action are turned into an animation and removed from the line.
 
+## Availability windows (0.9)
+
+- The decision is made by the engine when she picks up the phone, before the model writes, because the prompt differs: a normal reply, one quick answer (`busy.md`) or "busy, later" (`busy_later.md`). The model only words it.
+- Windows are per platform, like presence. A window on Telegram does not make her quicker on the web chat.
+- The length comes from the block's availability, mood and liking, with fixed constants in `oshi-life` (thresholds 0.2 and 0.42, up to six hours). No new settings: the custom day plan milestone will let the owner set availability per block, which is where tuning belongs.
+- A window never shortens an online stretch her plan already gives her, so the old behaviour while she is online by plan stays.
+- New messages after a "busy, later" wait for the check-back instead of rolling their own delay. Otherwise every message would be another chance for her to pick up and say "busy" again.
+- A check-back comes early when a window opens on the same platform: if she is at the phone for someone else, ignoring a promised answer in the same app would look odd.
+- Windows and promises are stored in the settings table and restored at start. Ordinary pending replies still are not (the scheduler is in memory), but a promise can be hours away.
+- A chat session does not stay open while a check-back waits; the check-back opens it again and reads back to the first message she put off.
+
 ## Avatars from games (planned)
 
 - The owner wants rigs from gacha games to work as dropped in. Live2D alone covers only some of them, so Live2D stays and Spine is added next to it, both as kinds of one avatar.

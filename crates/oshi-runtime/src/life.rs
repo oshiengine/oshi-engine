@@ -1,6 +1,7 @@
 //! Life tick. Moves her day forward: mood decay and loneliness, going
 //! online and offline per platform (with a goodbye first when she is in a
-//! conversation), spontaneous messages, and closing idle sessions.
+//! conversation), ending availability windows, spontaneous messages, and
+//! closing idle sessions.
 
 use chrono::{DateTime, Duration, Utc};
 use oshi_core::Result;
@@ -36,7 +37,8 @@ fn her_day(engine: &Engine, now: DateTime<Utc>) -> String {
         .to_string()
 }
 
-/// Users she is talking with now or already plans to write to.
+/// Users she is talking with now, promised to write back to, or already
+/// plans to write to.
 fn busy_users(engine: &Engine) -> Vec<UserId> {
     let mut busy: Vec<UserId> = engine
         .inner
@@ -52,6 +54,8 @@ fn busy_users(engine: &Engine) -> Vec<UserId> {
             .into_iter()
             .filter_map(|j| match j.kind {
                 JobKind::Initiative { user_id, .. } => Some(user_id),
+                // She promised to write back; that comes first.
+                JobKind::CheckBack { user_id, .. } => user_id,
                 _ => None,
             }),
     );
@@ -313,18 +317,25 @@ async fn presence(engine: &Engine, now: DateTime<Utc>, scheduled: &mut Vec<Job>)
             continue;
         }
         let planned = life.presence(now, platform.as_str(), &mood);
-        let (current, leaving, away_until) = engine
+        let (current, leaving, away_until, window) = engine
             .inner
             .presence
             .lock()
             .ok()
             .and_then(|m| {
                 m.get(&platform)
-                    .map(|t| (t.online, t.leaving, t.away_until))
+                    .map(|t| (t.online, t.leaving, t.away_until, t.window.clone()))
             })
-            .unwrap_or((false, false, None));
+            .unwrap_or((false, false, None, None));
         let away = away_until.is_some_and(|t| t > now);
-        let want_online = planned.online && !away;
+        // She answered and is still at the phone.
+        let in_window = window.as_ref().is_some_and(|w| w.until > now);
+        let want_online = (planned.online && !away) || in_window;
+        // A window that ran out says why she puts the phone down, once.
+        let ended = window.filter(|w| w.until <= now);
+        if ended.is_some() && (want_online || !current) {
+            engine.close_window(&platform).await;
+        }
 
         if want_online && !current {
             crate::turn::set_online(engine, &platform, true);
@@ -341,22 +352,26 @@ async fn presence(engine: &Engine, now: DateTime<Utc>, scheduled: &mut Vec<Job>)
         }
         let talking = talking_chats(engine, &platform, now);
         if talking.is_empty() {
-            go_offline(engine, &platform, planned.until, &planned.activity_label);
+            go_offline(engine, &platform, planned.until, &planned.activity_label).await;
             continue;
         }
         let all_said = talking.iter().all(|(_, g)| g.is_some_and(|off| off <= now));
         if all_said {
-            go_offline(engine, &platform, planned.until, &planned.activity_label);
+            go_offline(engine, &platform, planned.until, &planned.activity_label).await;
             continue;
         }
         if !leaving {
             // Ask at the end of the window she just left; a fixed look back
             // misses it when ticks are longer than that.
-            let ended = planned.since.min(now) - Duration::seconds(1);
-            let reason = life
-                .next_offline(ended, platform.as_str(), &mood)
-                .map(|(_, r)| r)
-                .unwrap_or_else(|| planned.activity_label.clone());
+            let reason = match &ended {
+                Some(w) => w.reason.clone(),
+                None => {
+                    let left = planned.since.min(now) - Duration::seconds(1);
+                    life.next_offline(left, platform.as_str(), &mood)
+                        .map(|(_, r)| r)
+                        .unwrap_or_else(|| planned.activity_label.clone())
+                }
+            };
             let back = planned
                 .until
                 .with_timezone(&cfg.character.tz())
@@ -387,6 +402,7 @@ async fn presence(engine: &Engine, now: DateTime<Utc>, scheduled: &mut Vec<Job>)
                         until: now,
                         leaving: true,
                         away_until: None,
+                        window: None,
                     })
                     .leaving = true;
             }
@@ -417,7 +433,7 @@ fn talking_chats(
         .unwrap_or_default()
 }
 
-fn go_offline(engine: &Engine, platform: &Platform, until: DateTime<Utc>, activity: &str) {
+async fn go_offline(engine: &Engine, platform: &Platform, until: DateTime<Utc>, activity: &str) {
     let changed = engine
         .inner
         .presence
@@ -428,6 +444,7 @@ fn go_offline(engine: &Engine, platform: &Platform, until: DateTime<Utc>, activi
                 until,
                 leaving: false,
                 away_until: None,
+                window: None,
             });
             let changed = t.online;
             t.online = false;
@@ -436,6 +453,7 @@ fn go_offline(engine: &Engine, platform: &Platform, until: DateTime<Utc>, activi
             changed
         })
         .unwrap_or(false);
+    engine.close_window(platform).await;
     if changed {
         engine.inner.bus.publish(
             Audience::Platform(platform.clone()),

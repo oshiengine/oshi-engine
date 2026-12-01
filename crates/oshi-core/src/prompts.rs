@@ -55,6 +55,14 @@ const EMBEDDED: &[(&str, &str)] = &[
         include_str!("../../../assets/prompts/engine/busy.md"),
     ),
     (
+        "busy_later",
+        include_str!("../../../assets/prompts/engine/busy_later.md"),
+    ),
+    (
+        "check_back",
+        include_str!("../../../assets/prompts/engine/check_back.md"),
+    ),
+    (
         "reply",
         include_str!("../../../assets/prompts/engine/reply.md"),
     ),

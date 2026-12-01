@@ -28,6 +28,13 @@ pub enum JobKind {
     },
     /// Say goodbye before going offline.
     Goodbye { reason: String, back: String },
+    /// Write back as promised after saying she was busy at `said_at`.
+    /// `from` is the first message she put off.
+    CheckBack {
+        user_id: Option<UserId>,
+        said_at: DateTime<Utc>,
+        from: Option<DateTime<Utc>>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -46,7 +53,8 @@ pub struct Job {
 impl Job {
     fn key(&self) -> String {
         match (&self.kind, self.chat_id) {
-            (JobKind::Reply, Some(c)) => format!("reply:{c}"),
+            // A check-back is the reply she promised, so it takes the reply's place.
+            (JobKind::Reply | JobKind::CheckBack { .. }, Some(c)) => format!("reply:{c}"),
             (JobKind::Goodbye { .. }, Some(c)) => format!("goodbye:{c}"),
             (JobKind::Initiative { user_id, .. }, _) => format!("initiative:{user_id}"),
             (_, _) => format!("other:{}", self.created_at.timestamp_millis()),
@@ -58,6 +66,7 @@ impl Job {
         let kind_bonus = match self.kind {
             JobKind::Goodbye { .. } => 10.0,
             JobKind::Reply => 0.0,
+            JobKind::CheckBack { .. } => 0.5,
             JobKind::Initiative { .. } => -0.5,
         };
         self.priority + kind_bonus + (waited_min / 10.0).min(1.5)
@@ -79,11 +88,20 @@ impl Scheduler {
     }
 
     /// Adds a job. A second reply job for the same chat is merged: the
-    /// earliest start time and the highest priority win.
+    /// earliest start time and the highest priority win. A check-back
+    /// replaces a waiting reply, and new messages wait for it.
     pub fn push(&self, job: Job) {
         let key = job.key();
         if let Ok(mut jobs) = self.jobs.lock() {
             match jobs.get_mut(&key) {
+                Some(existing) if matches!(job.kind, JobKind::CheckBack { .. }) => {
+                    let priority = existing.priority.max(job.priority);
+                    *existing = job;
+                    existing.priority = priority;
+                }
+                Some(existing) if matches!(existing.kind, JobKind::CheckBack { .. }) => {
+                    existing.priority = existing.priority.max(job.priority);
+                }
                 Some(existing) => {
                     existing.not_before = existing.not_before.min(job.not_before);
                     existing.priority = existing.priority.max(job.priority);
@@ -149,11 +167,37 @@ impl Scheduler {
             .unwrap_or_default()
     }
 
+    /// Whether a reply or goodbye waits for `chat`. A check-back does not
+    /// count: it can be hours away and opens the chat again itself.
     pub fn has_job_for(&self, chat: &ChatId) -> bool {
         self.jobs
             .lock()
-            .map(|j| j.values().any(|x| x.chat_id.as_ref() == Some(chat)))
+            .map(|j| {
+                j.values().any(|x| {
+                    x.chat_id.as_ref() == Some(chat) && !matches!(x.kind, JobKind::CheckBack { .. })
+                })
+            })
             .unwrap_or(false)
+    }
+
+    /// Moves check-backs on `platform` to `at` at the latest: she is at the
+    /// phone now, so the people she promised to write back come first.
+    pub fn bring_forward_check_backs(&self, platform: &Platform, at: DateTime<Utc>) {
+        let mut moved = false;
+        if let Ok(mut jobs) = self.jobs.lock() {
+            for j in jobs.values_mut() {
+                if matches!(j.kind, JobKind::CheckBack { .. })
+                    && j.platform.as_ref() == Some(platform)
+                    && j.not_before > at
+                {
+                    j.not_before = at;
+                    moved = true;
+                }
+            }
+        }
+        if moved {
+            self.notify.notify_one();
+        }
     }
 
     pub fn set_busy(&self, busy: bool) {

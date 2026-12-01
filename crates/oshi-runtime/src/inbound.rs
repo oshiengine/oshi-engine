@@ -389,6 +389,20 @@ impl Engine {
             });
             return Ok(());
         }
+        if self.window(platform).is_some() {
+            // She is at the phone: only the moment it takes to read it.
+            let ms = 1000.0 + roll * 2000.0;
+            self.inner.scheduler.push(Job {
+                chat_id: Some(chat_id),
+                platform: Some(platform.clone()),
+                kind: JobKind::Reply,
+                priority: rel.preference(),
+                created_at: now,
+                not_before: now + chrono::Duration::milliseconds(ms as i64),
+                on_presence: false,
+            });
+            return Ok(());
+        }
         let online = self.is_online(platform);
         let delay = self
             .life()

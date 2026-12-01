@@ -223,7 +223,7 @@ The last enabled owner login cannot be disabled, lowered or deleted (409).
  "pending": [ …same shape, by not_before… ]}
 ```
 
-`kind` is `reply`, `initiative` (with `reason`: `good_morning`, `good_night`, `miss_you`, `share_something`, `follow_up`, `bored`) or `goodbye`. `user_*` is the person in a private chat or the one an initiative is for; group chats have `chat_title` instead. `ready` means the job may start now; `waiting_for_presence` means it starts as soon as she comes online on `platform`, before `not_before`. `running` is null when no turn runs.
+`kind` is `reply`, `initiative` (with `reason`: `good_morning`, `good_night`, `miss_you`, `share_something`, `follow_up`, `bored`), `goodbye`, or `check_back` (she said she was busy and writes back at `not_before`; new messages in that chat wait for it). `user_*` is the person in a private chat or the one an initiative is for; group chats have `chat_title` instead. `ready` means the job may start now; `waiting_for_presence` means it starts as soon as she comes online on `platform`, before `not_before`. `running` is null when no turn runs.
 
 ## Settings schema
 
