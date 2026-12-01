@@ -1713,7 +1713,7 @@ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
 name = "oshi-api"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "axum",
  "chrono",
@@ -1739,7 +1739,7 @@ dependencies = [
 
 [[package]]
 name = "oshi-auth"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "argon2",
  "chrono",
@@ -1753,7 +1753,7 @@ dependencies = [
 
 [[package]]
 name = "oshi-browser"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1774,7 +1774,7 @@ dependencies = [
 
 [[package]]
 name = "oshi-calendar"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -1790,7 +1790,7 @@ dependencies = [
 
 [[package]]
 name = "oshi-cli"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1822,7 +1822,7 @@ dependencies = [
 
 [[package]]
 name = "oshi-core"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -1837,7 +1837,7 @@ dependencies = [
 
 [[package]]
 name = "oshi-emotion"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "chrono",
  "oshi-core",
@@ -1848,7 +1848,7 @@ dependencies = [
 
 [[package]]
 name = "oshi-i18n"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "fluent-bundle",
  "oshi-core",
@@ -1857,7 +1857,7 @@ dependencies = [
 
 [[package]]
 name = "oshi-life"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -1867,7 +1867,7 @@ dependencies = [
 
 [[package]]
 name = "oshi-llm"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1884,7 +1884,7 @@ dependencies = [
 
 [[package]]
 name = "oshi-memory"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -1901,7 +1901,7 @@ dependencies = [
 
 [[package]]
 name = "oshi-module-sdk"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1918,7 +1918,7 @@ dependencies = [
 
 [[package]]
 name = "oshi-modules"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1935,7 +1935,7 @@ dependencies = [
 
 [[package]]
 name = "oshi-runtime"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -1969,7 +1969,7 @@ dependencies = [
 
 [[package]]
 name = "oshi-stance"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -1982,7 +1982,7 @@ dependencies = [
 
 [[package]]
 name = "oshi-store"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "chrono",
  "oshi-core",
@@ -1996,7 +1996,7 @@ dependencies = [
 
 [[package]]
 name = "oshi-telegram"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2012,7 +2012,7 @@ dependencies = [
 
 [[package]]
 name = "oshi-travel"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -2024,7 +2024,7 @@ dependencies = [
 
 [[package]]
 name = "oshi-update"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "chrono",
  "flate2",
@@ -2043,7 +2043,7 @@ dependencies = [
 
 [[package]]
 name = "oshi-watcher"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "chrono",
  "oshi-core",
