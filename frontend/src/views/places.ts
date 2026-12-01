@@ -18,7 +18,8 @@ interface Place {
   name: string;
   kind: Kind;
   role?: Role;
-  user?: string | null;
+  /** Whose home it is: a contact id. */
+  contact?: string | null;
   address?: string;
   lat?: number;
   lon?: number;
@@ -59,13 +60,13 @@ export async function places(ctx: ViewCtx): Promise<ViewResult> {
   const [list0, scenes0, people, usage0] = await Promise.all([
     api.get<Place[]>("/v1/places"),
     api.get<Scene[]>("/v1/scenes").catch(() => [] as Scene[]),
-    can("users:read") ? api.get<any[]>("/v1/users").catch(() => []) : Promise.resolve([]),
+    can("users:read") ? api.get<any[]>("/v1/contacts").catch(() => []) : Promise.resolve([]),
     api.get<Usage>("/v1/travel"),
   ]);
   let list = list0;
   let scenes = scenes0;
   let usage = usage0;
-  const userName = new Map<string, string>(people.map((e: any) => [e.user.id, e.user.display_name]));
+  const userName = new Map<string, string>(people.map((k: any) => [k.id, k.name]));
   let sel: string | null = ctx.params[0] ?? list[0]?.id ?? null;
   let draft: Place | null = null;
   let world: Kind = list.find((p) => p.id === sel)?.kind ?? (list.some((p) => p.kind === "real") || !list.length ? "real" : "fictional");
@@ -84,8 +85,8 @@ export async function places(ctx: ViewCtx): Promise<ViewResult> {
   // ---- list -----------------------------------------------------------------
   const listEl = h("div.pl-list");
   const roleBadge = (p: Place) =>
-    p.role === "home" && p.user
-      ? badge(t("ui-places-their-home", { name: userName.get(p.user) ?? "?" }), "info", "user")
+    p.role === "home" && p.contact
+      ? badge(t("ui-places-their-home", { name: userName.get(p.contact) ?? "?" }), "info", "user")
       : p.role === "home"
         ? badge(t("ui-places-role-home"), "accent", "heart")
         : p.role === "work"
@@ -95,10 +96,10 @@ export async function places(ctx: ViewCtx): Promise<ViewResult> {
             : null;
   const paintList = () => {
     const groups: [string, Place[]][] = [
-      [t("ui-places-group-hers"), list.filter((p) => p.role && !p.user)],
-      [t("ui-places-group-people"), list.filter((p) => p.user)],
-      [t("ui-places-group-other"), list.filter((p) => !p.role && !p.user && !p.learned)],
-      [t("ui-places-group-learned"), list.filter((p) => p.learned && !p.role && !p.user)],
+      [t("ui-places-group-hers"), list.filter((p) => p.role && !p.contact)],
+      [t("ui-places-group-people"), list.filter((p) => p.contact)],
+      [t("ui-places-group-other"), list.filter((p) => !p.role && !p.contact && !p.learned)],
+      [t("ui-places-group-learned"), list.filter((p) => p.learned && !p.role && !p.contact)],
     ];
     fill(
       listEl,
@@ -136,7 +137,7 @@ export async function places(ctx: ViewCtx): Promise<ViewResult> {
     const a = p.kind === "real" ? p.lat : p.x;
     const b = p.kind === "real" ? p.lon : p.y;
     if (a === undefined || b === undefined || a === null || b === null) return null;
-    return { id: p.id, label: p.name, a, b, cls: [p.role && !p.user ? "role" : "", p.id === NEW ? "draft" : "", p.learned ? "learned" : ""].filter(Boolean).join(".") || undefined };
+    return { id: p.id, label: p.name, a, b, cls: [p.role && !p.contact ? "role" : "", p.id === NEW ? "draft" : "", p.learned ? "learned" : ""].filter(Boolean).join(".") || undefined };
   };
   const pinsFor = (k: Kind) => {
     const all = list.filter((p) => p.kind === k && p.id !== draft?.id);
@@ -218,7 +219,7 @@ export async function places(ctx: ViewCtx): Promise<ViewResult> {
     const s = h(
       "select",
       h("option", { value: "" }, t("ui-places-hers")),
-      ...people.map((e: any) => h("option", { value: e.user.id, selected: e.user.id === cur }, e.user.display_name)),
+      ...people.map((k: any) => h("option", { value: k.id, selected: k.id === cur }, k.name)),
     ) as HTMLSelectElement;
     s.addEventListener("change", () => onChange(s.value || null));
     return h("span.sel", icon("user"), s);
@@ -291,7 +292,8 @@ export async function places(ctx: ViewCtx): Promise<ViewResult> {
   };
   const save = async (repaint = true) => {
     if (!draft) return;
-    const body = { ...draft, id: draft.id === NEW ? undefined : draft.id, role: draft.role ?? null, user: draft.role === "home" ? (draft.user ?? null) : null };
+    const body = { ...draft, id: draft.id === NEW ? undefined : draft.id, role: draft.role ?? null, contact: draft.role === "home" ? (draft.contact ?? null) : null };
+    delete (body as any).user;
     delete (body as any).scenes;
     const back = draft.id === NEW ? await api.post<Place>("/v1/places", body) : await api.put<Place>(`/v1/places/${draft.id}`, body);
     list = await api.get<Place[]>("/v1/places");
@@ -321,7 +323,7 @@ export async function places(ctx: ViewCtx): Promise<ViewResult> {
       p.role ?? "",
       (v) => {
         p.role = (v || null) as Role;
-        if (p.role !== "home") p.user = null;
+        if (p.role !== "home") p.contact = null;
         paintEditor();
       },
       { disabled: !writable },
@@ -349,7 +351,7 @@ export async function places(ctx: ViewCtx): Promise<ViewResult> {
       editor,
       h("div.pl-name", h("span.pl-k", icon(p.kind === "real" ? "globe" : "board")), h("span.lead.grow", icon("edit"), name)),
       where,
-      h("div.pl-role", role, p.role === "home" && people.length ? peopleSelect(p.user, (v) => (p.user = v)) : null),
+      h("div.pl-role", role, p.role === "home" && people.length ? peopleSelect(p.contact, (v) => (p.contact = v)) : null),
       p.id !== NEW ? scenesHere(p) : null,
       writable ? h("div.row-end", del, cancel, saveBtn) : null,
     );
@@ -368,7 +370,7 @@ export async function places(ctx: ViewCtx): Promise<ViewResult> {
   const startNew = (kind: Kind) => {
     sel = null;
     world = kind;
-    draft = { id: NEW, name: "", kind, role: list.some((p) => p.role === "home" && !p.user) ? null : "home" };
+    draft = { id: NEW, name: "", kind, role: list.some((p) => p.role === "home" && !p.contact) ? null : "home" };
     if (kind === "fictional") {
       draft.x = 0;
       draft.y = 0;

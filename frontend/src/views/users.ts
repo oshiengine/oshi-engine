@@ -4,12 +4,14 @@
 import { api } from "@shared/api";
 import { copyText, expand, fill, flash, h, input } from "@shared/dom";
 import { fmtNumber, has, t } from "@shared/i18n";
+import { closePopup } from "@shared/popup";
 import { calendarsCard } from "../components/calendars";
 import { type PlatformState, applyEvent, avatarDot, platformIcon, platformMark, presenceRows, whereLine } from "../components/people";
 import { act, avatar, badge, btn, card, chip, empty, errorLine, formToggle, segmented, toggle, tristate } from "../components/controls";
 import { textEditor } from "../components/editor";
 import { meterRow } from "../components/meters";
 import { ago, countdown } from "../components/time";
+import { openPopover } from "../components/popover";
 import { undoable } from "../components/undo";
 import { icon } from "../icons";
 import { can, me } from "../session";
@@ -129,21 +131,37 @@ async function detail(entry: Json, ctx: ViewCtx, profileMax: number | undefined,
     Object.assign(u, await api.patch<Json>(`/v1/users/${id}`, { enabled: on }));
     onChanged(u);
   }, { disabled: !writable || owner, label: t("ui-users-enabled") });
-  const del =
+  // Two ways to go: everything, or the account only, keeping her contact.
+  const remove = (keep: boolean) => {
+    closePopup();
+    undoable(head, {
+      label: t(keep ? "ui-users-deleted-kept" : "ui-users-deleted", { name: u.display_name }),
+      commit: (o) => api.del(`/v1/users/${id}${keep ? "?keep_contact=true" : ""}`, o),
+      onCommitted: onDeleted,
+    });
+  };
+  const del: HTMLElement | null =
     writable && !owner
       ? btn(null, "trash", () => {
-          undoable(head, {
-            label: t("ui-users-deleted", { name: u.display_name }),
-            commit: (o) => api.del(`/v1/users/${id}`, o),
-            onCommitted: onDeleted,
-          });
+          openPopover(
+            del!,
+            h(
+              "div.del-choice",
+              h("button.btn.danger", { type: "button", onclick: () => remove(false) }, icon("trash"), h("span", t("ui-users-delete-all"))),
+              h("p.muted", t("ui-users-delete-all-hint")),
+              h("button.btn", { type: "button", onclick: () => remove(true) }, icon("heart"), h("span", t("ui-users-delete-keep"))),
+              h("p.muted", t("ui-users-delete-keep-hint")),
+            ),
+          );
         }, { kind: "quiet", title: t("ui-delete") })
       : null;
+  const toContact = h("a.btn.quiet", { href: `#contacts/${id}`, title: t("ui-users-contact") }, icon("heart"), h("span", t("ui-users-contact")));
   const head = h(
     "div.ud-head",
     avatar(u.display_name, id),
     h("div.ud-name", name, h("div.ud-sub", roleSeg)),
     h("span.grow"),
+    toContact,
     h("label.ud-en", icon("power"), enabled),
     del,
   );

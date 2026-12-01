@@ -1028,9 +1028,12 @@ impl Engine {
             lines.push(format!("Your plans with them: {}.", list.join("; ")));
         }
         if full {
-            lines.push(describe_relationship(
-                &k.bond.relationship(k.user_id.unwrap_or_default()),
-            ));
+            // Untouched numbers say nothing about someone who is not a user.
+            if k.user_id.is_some() || k.bond != Bond::default() {
+                lines.push(describe_relationship(
+                    &k.bond.relationship(k.user_id.unwrap_or_default()),
+                ));
+            }
             let notes = k.notes.trim();
             if !notes.is_empty() {
                 lines.push(format!(

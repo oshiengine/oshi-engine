@@ -3,6 +3,7 @@
 import type { View } from "../view";
 import { activities } from "./activities";
 import { character } from "./character";
+import { contacts } from "./contacts";
 import { keys } from "./keys";
 import { memory } from "./memory";
 import { models } from "./models";
@@ -30,6 +31,7 @@ export const PAGES: Page[] = [
   { id: "overview", icon: "overview", label: "ui-nav-overview", scope: "status:read", primary: true, view: overview },
   { id: "character", icon: "character", label: "ui-nav-character", scope: "character:read", primary: true, view: character },
   { id: "users", icon: "users", label: "ui-nav-users", scope: "users:read", primary: true, view: users },
+  { id: "contacts", icon: "heart", label: "ui-nav-contacts", scope: "users:read", view: contacts },
   { id: "activities", icon: "flag", label: "ui-nav-activities", scope: "users:read", view: activities },
   { id: "memory", icon: "memory", label: "ui-nav-memory", scope: "memory:read", primary: true, view: memory },
   { id: "places", icon: "pin", label: "ui-nav-places", scope: "character:read", view: places },
