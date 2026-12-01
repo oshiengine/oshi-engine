@@ -294,7 +294,17 @@ impl PlannedActivity {
 
     /// The title with who comes along, e.g. "sushi at Sushi Ko with Ana".
     pub fn summary(&self) -> String {
-        let names: Vec<&str> = self.with.iter().map(|c| c.name.as_str()).collect();
+        // Names the title has already are not said twice.
+        let title = format!(" {} ", oshi_core::text::fold_words(&self.title).join(" "));
+        let names: Vec<&str> = self
+            .with
+            .iter()
+            .map(|c| c.name.as_str())
+            .filter(|n| {
+                let w = oshi_core::text::fold_words(n).join(" ");
+                w.is_empty() || !title.contains(&format!(" {w} "))
+            })
+            .collect();
         let with = match names.as_slice() {
             [] => String::new(),
             [one] => format!(" with {one}"),

@@ -63,8 +63,9 @@ const AHEAD_DAYS: i64 = 7;
 const OUTCOME_DAYS: i64 = 3;
 /// An invite that was queued but did not go out is tried again after this.
 const RETRY_MINUTES: i64 = 120;
-/// She tells someone how it went this long after the end, at most.
-const AFTER_HOURS: i64 = 8;
+/// She tells someone how it went this long after the end, at most: late
+/// events wait for the morning after quiet hours.
+const AFTER_HOURS: i64 = 16;
 
 /// Where an invite stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -343,6 +344,12 @@ fn read_plan(
             .ok_or_else(|| format!("\"{start_text}\" is not a time"))?;
         let t = local_at(tz, day, clock.0, clock.1)
             .ok_or_else(|| format!("\"{start_text}\" does not exist that day"))?;
+        // A few minutes early is the start of the slot.
+        let t = if t < slot.start && slot.start - t <= Duration::minutes(15) {
+            slot.start
+        } else {
+            t
+        };
         if t < slot.start || t >= slot.end {
             return Err(format!(
                 "it starts at {} but the free time {slot_text} is {} to {}",
@@ -353,9 +360,11 @@ fn read_plan(
         }
         t
     };
+    // At most twice the usual length for its kind.
+    let longest = (kind.typical_minutes() * 2).min(MAX_MINUTES);
     let minutes = number(v.get("minutes"))
         .filter(|m| *m > 0)
-        .map(|m| m.clamp(30, MAX_MINUTES))
+        .map(|m| m.clamp(30, longest))
         .unwrap_or_else(|| kind.typical_minutes());
     let place = Some(truncate_chars(
         &prompt_safe(&clean_name(&text_of(v, "place"))),
@@ -422,6 +431,20 @@ fn read_plan(
 /// over the days, soonest first.
 fn pick_slots(all: Vec<FreeSlot>, tz: chrono_tz::Tz) -> Vec<FreeSlot> {
     let mut by_day: std::collections::BTreeMap<NaiveDate, Vec<FreeSlot>> = Default::default();
+    // Whole quarter hours, so the times read like a person's.
+    let q = 15 * 60;
+    let round = |t: DateTime<Utc>, up: bool| {
+        let s = t.timestamp();
+        let r = if up { (s + q - 1) / q * q } else { s / q * q };
+        DateTime::from_timestamp(r, 0).unwrap_or(t)
+    };
+    let all = all.into_iter().filter_map(|s| {
+        let r = FreeSlot {
+            start: round(s.start, true),
+            end: round(s.end, false),
+        };
+        (r.minutes() >= MIN_SLOT).then_some(r)
+    });
     for s in all {
         by_day
             .entry(s.start.with_timezone(&tz).date_naive())
@@ -474,6 +497,14 @@ fn person_phrase(name: &str, relation: &str) -> String {
         name
     } else {
         format!("{name} ({})", clean_name(relation))
+    }
+}
+
+fn capitalized(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
     }
 }
 
@@ -1469,7 +1500,7 @@ impl Engine {
                         &if e.note.is_empty() {
                             String::new()
                         } else {
-                            format!("{}. ", e.note.trim_end_matches('.'))
+                            format!("{}. ", capitalized(e.note.trim_end_matches('.')))
                         },
                     ),
                     (
@@ -1618,23 +1649,39 @@ impl Engine {
                     GuestStatus::Pending => {
                         format!("You want to invite {n} to {what} and have not asked yet.")
                     }
-                    GuestStatus::Invited => {
-                        format!("You invited {n} to {what}; no answer yet.")
-                    }
+                    GuestStatus::Invited => format!(
+                        "You invited {n} to {what}; no answer yet. When they answer, note it with answer_invite."
+                    ),
                     GuestStatus::Yes => format!("{n} is coming to {what}."),
                     GuestStatus::No => format!("{n} cannot come to {what}."),
                     GuestStatus::Maybe => format!("{n} might come to {what}."),
                     GuestStatus::NoAnswer | GuestStatus::Unsent => continue,
                 };
                 invited.push((stay, line));
-            } else if a.end <= now
-                && now - a.end <= Duration::days(OUTCOME_DAYS)
-                && let Some(o) = &e.outcome
-            {
-                lately.push((
-                    a.end,
-                    format!("How {} went ({}): {o}", a.title, day_word(a.end, now, tz)),
-                ));
+            } else if a.end <= now && now - a.end <= Duration::days(OUTCOME_DAYS) {
+                if let Some(o) = &e.outcome {
+                    lately.push((
+                        a.end,
+                        format!("How {} went ({}): {o}", a.title, day_word(a.end, now, tz)),
+                    ));
+                }
+                // They never answered; she may bring it up.
+                if chat.kind == ChatKind::Private
+                    && let Some(u) = user
+                    && e.guests
+                        .iter()
+                        .any(|g| g.user_id == Some(u.id) && status_of(g) == GuestStatus::NoAnswer)
+                {
+                    lately.push((
+                        a.end,
+                        format!(
+                            "You invited {} to {} ({}) and they never answered.",
+                            clean_name(&u.display_name),
+                            a.title,
+                            day_word(stay, now, tz)
+                        ),
+                    ));
+                }
             }
         }
         invited.sort_by_key(|(t, _)| *t);
@@ -1642,7 +1689,7 @@ impl Engine {
         invited
             .into_iter()
             .take(3)
-            .chain(lately.into_iter().take(2))
+            .chain(lately.into_iter().take(3))
             .map(|(_, l)| l)
             .collect::<Vec<_>>()
             .join("\n")
@@ -1826,7 +1873,7 @@ impl Engine {
             .map(|(_, a)| format!("\"{}\"", a.title))
             .collect();
         Some(format!(
-            "\n- Also add \"invite\": null, unless in this exchange the user answers her invitation to {}. Then give {{\"event\": \"its title\", \"answer\": \"yes, no or maybe\"}}. Only their own clear answer counts; a question about it is not an answer.",
+            "\n- Also add \"invite\": when the user answers her invitation to {} in this exchange, {{\"event\": \"its title\", \"answer\": \"yes\", \"no\" or \"maybe\"}}; otherwise null. Only their own clear answer counts; a question about it is not an answer.",
             titles.join(" or ")
         ))
     }
