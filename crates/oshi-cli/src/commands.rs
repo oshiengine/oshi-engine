@@ -1101,6 +1101,35 @@ pub enum LifeCmd {
     /// Change or cancel one activity
     #[command(subcommand)]
     Activity(ActivityCmd),
+    /// Her plans for a week, with where each block comes from
+    Week {
+        /// First day, YYYY-MM-DD (default today)
+        #[arg(long)]
+        date: Option<String>,
+        #[arg(long, default_value_t = 7)]
+        days: u32,
+    },
+    /// The blocks of her week
+    #[command(subcommand)]
+    Block(BlockCmd),
+}
+
+#[derive(Subcommand)]
+pub enum BlockCmd {
+    /// Every block with its days and times
+    List,
+    /// Presets to start from
+    Presets,
+    /// Add the blocks of a preset
+    Add {
+        /// A preset id from `oshi life block presets`
+        #[arg(long)]
+        preset: String,
+    },
+    /// Remove one block
+    Remove { id: String },
+    /// Forget the saved week and plan from the occupation settings again
+    Reset,
 }
 
 #[derive(Subcommand)]
@@ -1238,9 +1267,195 @@ pub async fn activity(api: &Api, c: ActivityCmd) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Days, times and the repeat rule of a block, e.g. "Mon Wed 18:30–19:45
+/// every 2 weeks".
+fn block_rule(b: &Value) -> String {
+    let mut parts = Vec::new();
+    match b["date"].as_str() {
+        Some(d) => parts.push(oshi_i18n::ta("cli-week-on", &[("date", d)])),
+        None => {
+            let days: Vec<&str> = b["days"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            parts.push(days.join(" "));
+        }
+    }
+    parts.push(format!("{}–{}", s(b, "/start"), s(b, "/end")));
+    if b["date"].is_null() {
+        let every = b["every_weeks"].as_u64().unwrap_or(1);
+        if every > 1 {
+            parts.push(oshi_i18n::ta(
+                "cli-week-every",
+                &[("n", &every.to_string())],
+            ));
+        }
+        match b["nth"].as_i64().unwrap_or(0) {
+            0 => {}
+            n if n < 0 => parts.push(oshi_i18n::t("cli-week-nth-last")),
+            n => parts.push(oshi_i18n::t(&format!("cli-week-nth-{n}"))),
+        }
+        if let Some(d) = b["from"].as_str() {
+            parts.push(oshi_i18n::ta("cli-week-from", &[("date", d)]));
+        }
+        if let Some(d) = b["until"].as_str() {
+            parts.push(oshi_i18n::ta("cli-week-until", &[("date", d)]));
+        }
+    }
+    if b["enabled"].as_bool() == Some(false) {
+        parts.push(oshi_i18n::t("cli-week-off"));
+    }
+    parts.join("  ")
+}
+
+fn print_blocks(v: &Value) {
+    if v["custom"].as_bool() == Some(false) {
+        println!("{}\n", oshi_i18n::t("cli-week-from-occupation"));
+    }
+    let blocks = v["blocks"].as_array().cloned().unwrap_or_default();
+    if blocks.is_empty() {
+        println!("{}", oshi_i18n::t("cli-week-none"));
+    }
+    for b in blocks {
+        println!(
+            "{:<18} {:<9} {:<30} {}",
+            s(&b, "/id"),
+            s(&b, "/kind"),
+            s(&b, "/title"),
+            block_rule(&b)
+        );
+    }
+}
+
+pub async fn block(api: &Api, c: BlockCmd) -> anyhow::Result<()> {
+    match c {
+        BlockCmd::List => {
+            let v: Value = api.get("/v1/character/week").await?;
+            print_blocks(&v);
+        }
+        BlockCmd::Presets => {
+            let v: Value = api.get("/v1/character/presets").await?;
+            for p in v["presets"].as_array().into_iter().flatten() {
+                println!("{:<14} {}", s(p, "/id"), s(p, "/name"));
+                for b in p["blocks"].as_array().into_iter().flatten() {
+                    println!("               {}  {}", s(b, "/title"), block_rule(b));
+                }
+            }
+        }
+        BlockCmd::Add { preset } => {
+            let v: Value = api
+                .post("/v1/character/week/blocks", &json!({ "preset": preset }))
+                .await?;
+            let ids: Vec<&str> = v["added"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            println!(
+                "{}",
+                oshi_i18n::ta("cli-week-added", &[("ids", &ids.join(", "))])
+            );
+            print_notes(&v);
+        }
+        BlockCmd::Remove { id } => {
+            let v: Value = api
+                .delete(&format!("/v1/character/week/blocks/{}", urlencode(&id)))
+                .await?;
+            let n = v["blocks"].as_array().map_or(0, Vec::len);
+            println!(
+                "{}",
+                oshi_i18n::ta("cli-week-saved", &[("count", &n.to_string())])
+            );
+            print_notes(&v);
+        }
+        BlockCmd::Reset => {
+            let _: Value = api.delete("/v1/character/week").await?;
+            println!("{}", oshi_i18n::t("cli-week-reset"));
+        }
+    }
+    Ok(())
+}
+
+fn print_notes(v: &Value) {
+    for n in v["notes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(v["locked_ignored"].as_array().into_iter().flatten())
+    {
+        println!("  {}", n.as_str().unwrap_or_default());
+    }
+}
+
+/// A week of plans: each block with its source, then what became of the
+/// blocks of her week that day.
+async fn week(api: &Api, date: Option<String>, days: u32) -> anyhow::Result<()> {
+    let mut path = format!("/v1/character/week/preview?days={days}");
+    if let Some(d) = date {
+        path.push_str(&format!("&date={}", urlencode(&d)));
+    }
+    let v: Value = api.get(&path).await?;
+    let tz: chrono_tz::Tz = s(&v, "/timezone").parse().unwrap_or(chrono_tz::UTC);
+    if v["custom"].as_bool() == Some(false) {
+        println!("{}\n", oshi_i18n::t("cli-week-from-occupation"));
+    }
+    let blocks = v["blocks"].as_array().cloned().unwrap_or_default();
+    let title = |id: &str| {
+        blocks
+            .iter()
+            .find(|b| s(b, "/id") == id)
+            .map(|b| s(b, "/title"))
+            .unwrap_or_else(|| id.to_string())
+    };
+    for day in v["days"].as_array().into_iter().flatten() {
+        let d = chrono::NaiveDate::parse_from_str(&s(day, "/date"), "%Y-%m-%d")
+            .map(|d| d.format("%a %d %b").to_string())
+            .unwrap_or_default();
+        println!("{d}");
+        for b in day["blocks"].as_array().into_iter().flatten() {
+            let src = match s(b, "/source/kind").as_str() {
+                "fixed" => format!("[{}]", s(b, "/source/id")),
+                "activity" => format!("*{}", oshi_i18n::t("cli-week-activity")),
+                _ => format!("·{}", s(b, "/source/from")),
+            };
+            let avail = b["availability"].as_f64().unwrap_or(0.0);
+            println!(
+                "  {}–{}  {:<5} {:<20} {}",
+                local_hm(b, "/start", tz),
+                local_hm(b, "/end", tz),
+                "▮".repeat((avail * 5.0).round() as usize),
+                src,
+                s(b, "/label")
+            );
+        }
+        for r in day["week"].as_array().into_iter().flatten() {
+            let t = title(&s(r, "/id"));
+            if r["skipped"].as_bool() == Some(true) {
+                println!("  {}", oshi_i18n::ta("cli-week-skipped", &[("title", &t)]));
+            } else if r["holiday"].as_bool() == Some(true) {
+                println!("  {}", oshi_i18n::ta("cli-week-holiday", &[("title", &t)]));
+            }
+            for o in r["lost_to"].as_array().into_iter().flatten() {
+                let other = title(o.as_str().unwrap_or_default());
+                println!(
+                    "  {}",
+                    oshi_i18n::ta("cli-week-lost", &[("title", &t), ("other", &other)])
+                );
+            }
+        }
+        println!();
+    }
+    Ok(())
+}
+
 pub async fn life(api: &Api, c: LifeCmd) -> anyhow::Result<()> {
     match c {
         LifeCmd::Activity(c) => return activity(api, c).await,
+        LifeCmd::Block(c) => return block(api, c).await,
+        LifeCmd::Week { date, days } => return week(api, date, days).await,
         LifeCmd::Activities { date } => {
             let p: Value = api.get("/v1/character/profile").await?;
             let tz: chrono_tz::Tz = s(&p, "/timezone").parse().unwrap_or(chrono_tz::UTC);

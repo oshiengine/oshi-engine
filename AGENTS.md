@@ -75,6 +75,7 @@ cargo run -p oshi-cli -- serve --home /tmp/oshi
 | Tests and live runs | `docs/testing.md`, `../oshi-engine-harness` |
 | Memory | `docs/memory.md`, `crates/oshi-memory` |
 | Schedule, presence, spontaneous messages | `docs/life.md`, `crates/oshi-life` |
+| Her week: blocks the owner sets, presets, repeat rules, the occupation as her first block | `docs/life.md` (Her week), `crates/oshi-core/src/week.rs`, `crates/oshi-life/src/plan.rs`, `crates/oshi-runtime/src/week.rs`, `crates/oshi-api/src/routes/week.rs`, `frontend/src/views/week.ts` |
 | Her activities: plans on top of the day, parts, history | `docs/life.md` (Activities), `crates/oshi-life/src/planned.rs`, `crates/oshi-runtime/src/activities.rs`, `crates/oshi-api/src/routes/activities.rs`, `frontend/src/views/activities.ts` |
 | Opinions and pushback | `docs/stance.md`, `crates/oshi-stance` |
 | Novel mode: scenes, positions, Live2D | `docs/novel.md`, `crates/oshi-runtime/src/novel.rs`, `scenes.rs`, `live2d.rs`, `crates/oshi-api/src/routes/novel.rs`, `routes/live2d.rs`, `modules/novel` |

@@ -75,7 +75,8 @@ impl LifeSim {
     /// - `x < 0.42`: one message;
     /// - otherwise a window with a log-normal length around
     ///   `8 + 172 * q^1.5` minutes, `q = (x - 0.42) / 0.58`, so from a few
-    ///   minutes up to three hours or more, at most six. It ends early where
+    ///   minutes up to three hours or more, at most six. A block of her
+    ///   week scales the median (short 0.4, long 2). It ends early where
     ///   the day gets busy: at sleep or at a block less reachable than 0.4.
     ///
     /// Writing first, she always stays a little: 5 to 15 minutes when the
@@ -107,7 +108,9 @@ impl LifeSim {
             PickUp::OneMessage
         } else {
             let q = ((x - WINDOW_FROM) / (1.0 - WINDOW_FROM)).clamp(0.0, 1.0);
-            let median = 8.0 + 172.0 * q.powf(1.5);
+            // A block of her week can make windows shorter or longer.
+            let scale = block.fixed.as_ref().map_or(1.0, |f| f.window.factor());
+            let median = (8.0 + 172.0 * q.powf(1.5)) * scale;
             let len = rng.lognormal(median, 0.45).clamp(4.0, MAX_WINDOW_MIN);
             self.window_until(t, t + minutes_f(len))
         };

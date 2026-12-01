@@ -230,8 +230,18 @@ impl Scene {
 
 /// The scene a block of her day puts her in, if any. An activity that
 /// names a scene puts her there; one somewhere else, or on the way, keeps
-/// her away.
+/// her away. A block of her week that names a scene puts her there
+/// instead of the scene matched by activity.
 pub fn place_for<'a>(scenes: &'a [Scene], block: &Block) -> Option<&'a Scene> {
+    if let Some(s) = block
+        .fixed
+        .as_ref()
+        .filter(|f| !f.travel && block.planned.is_none())
+        .and_then(|f| f.scene.as_deref())
+        .and_then(|id| scenes.iter().find(|s| s.id == id))
+    {
+        return Some(s);
+    }
     if let Some(p) = &block.planned {
         if let Some(s) = p
             .scene

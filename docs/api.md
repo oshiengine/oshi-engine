@@ -80,6 +80,14 @@ GET               /v1/scopes                          keys:manage  {"scopes": [.
 
 GET/PUT  /v1/character/personality | /v1/character/profile
 GET      /v1/character/emotion | /v1/character/life?date= (not user keys; plan blocks with her activities over them, and `activities`) | /v1/character/presence
+GET      /v1/character/week                    character:read, not user keys: her week, see Her week below
+PUT      /v1/character/week                    character:write  {"blocks": [...]}: replaces the whole week
+DELETE   /v1/character/week                    character:write  forgets the saved week; the occupation plans her days again
+POST     /v1/character/week/blocks             character:write  {"block": {...}} or {"preset": "gym"}
+PUT/DELETE /v1/character/week/blocks/{id}      character:write  one block; the id in the path stays
+GET      /v1/character/week/preview?date=&days=   character:read, not user keys: plans with a source per block (7 days, at most 31)
+POST     /v1/character/week/preview            same for a week that is not saved: {"blocks": [...], "date"?, "days"?}
+GET      /v1/character/presets                 character:read, not user keys: presets with their names
 GET      /v1/activities?from=&to=&date=&status=  character:read and users:read, not user keys: `current` and the activities in the range (default yesterday to 14 days ahead)
 GET      /v1/activities/history?date=          same: one day as she lived it, plan blocks and activities
 GET      /v1/activities/{id}                   same
@@ -226,6 +234,42 @@ Keys at the `user` level, which is what sign-ups and web chat logins get, read h
 - `DELETE /v1/logins/{id}` deletes the login and its sessions: `{"deleted": true}`.
 
 The last enabled owner login cannot be disabled, lowered or deleted (409).
+
+## Her week
+
+The blocks of her week (`life.md`, Her week) are `character.week` in the profile. These routes read and save them through the same path as `PUT /v1/settings`, so they apply live and a week set from env stays locked (`locked_ignored`).
+
+`GET /v1/character/week`:
+
+```json
+{"blocks": [{"id": "work", "title": "at the office", "kind": "work", "shape": "fixed", "days": ["Mon", "Tue", "Wed", "Thu", "Fri"],
+  "every_weeks": 1, "week_of": null, "nth": 0, "from": null, "until": null, "date": null, "skip_dates": [],
+  "start": "09:00", "end": "17:30", "commute_before": 30, "commute_after": 30, "place": null, "commute_from_place": false,
+  "phone": 0.3, "window": "normal", "break_label": "lunch break", "prompt": "", "scene": null,
+  "jitter_minutes": 0, "skip_chance": 0.03, "on_holidays": false, "enabled": true, "of": null}],
+ "custom": false, "locked": null}
+```
+
+`custom: false` means no week is saved and the blocks stand for `character.occupation`. Adding, changing or removing a block saves them all. `locked` names the env variable when the week comes from env.
+
+Saves answer with the same fields plus `locked_ignored`, `added` (ids a `POST` added; a preset can add several, and a taken id gets `-2`) and `notes`: scenes or places that do not exist, and commutes that could not be worked out. A block sent with an empty `id` gets one made from its title. A block that does not validate is refused with 400 and nothing is saved.
+
+`GET /v1/character/week/preview?date=2026-11-30&days=7`:
+
+```json
+{"from": "2026-11-30", "today": "2026-12-01", "timezone": "Europe/Rome", "custom": true, "blocks": [...],
+ "days": [{"date": "2026-11-30",
+   "blocks": [{"start": "...", "end": "...", "activity": "work", "label": "at the office", "availability": 0.3,
+               "fixed": {"id": "job", "title": "at the office", "travel": false}, "source": {"kind": "fixed", "id": "job"}},
+              {"activity": "sleep", "label": "sleeping", "source": {"kind": "generated", "from": "sleep"}, ...},
+              {"activity": "meal", "label": "sushi", "planned": {...}, "source": {"kind": "activity", "id": "..."}}],
+   "week": [{"id": "gym", "start": "...", "end": "...", "skipped": true, "holiday": false, "lost_to": []},
+            {"id": "job", "start": "...", "end": "...", "skipped": false, "holiday": false, "lost_to": ["exams"]}]}]}
+```
+
+`source.from` of a generated block says what it follows: `sleep` (chronotype and age), `routine`, `meals`, `evenings` (sociability, the weekday, the season), `holiday`, `exercise`, `hobbies`, `chores`, `free`. `week` says, per block that falls on the day, where it landed, whether the skip roll or a holiday left it out, and which blocks won some of its time. Without a saved week it reads the occupation's blocks as if they were saved.
+
+`GET /v1/character/presets`: `{"presets": [{"id": "full_time_job", "name": "Full-time job", "blocks": [...]}, ...]}`. Names come from `locales/en/engine.ftl`.
 
 ## Queue
 

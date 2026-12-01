@@ -691,6 +691,10 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
         // Inside a window she has time for the phone, whatever the block says.
         let glancing = !in_person && engine.window(&chat.platform).is_none();
         let mut now_block = life.describe_now_with(now, glancing);
+        if let Some(p) = engine.block_prompt(&life, now) {
+            now_block.push('\n');
+            now_block.push_str(&p);
+        }
         let place = if in_person {
             if let Some((at, why)) = engine.leaving_soon(now) {
                 now_block.push_str(&format!(

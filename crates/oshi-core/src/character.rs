@@ -9,6 +9,7 @@ use chrono::{Datelike, NaiveDate, Weekday};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::Error;
+use crate::week::WeekBlock;
 
 /// Wall-clock time of day, written as `"HH:MM"` in config files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -189,6 +190,9 @@ pub struct CharacterProfile {
     pub travel: TravelMeans,
     /// Seed for the deterministic life simulation. Change it to reshuffle her habits.
     pub seed: u64,
+    /// Her week as blocks. `None`: planned from `occupation`, as before
+    /// there were blocks. Saved whole; a list from env is one value.
+    pub week: Option<Vec<WeekBlock>>,
 }
 
 impl Default for CharacterProfile {
@@ -208,6 +212,7 @@ impl Default for CharacterProfile {
             hobbies: Vec::new(),
             travel: TravelMeans::default(),
             seed: 1,
+            week: None,
         }
     }
 }
@@ -227,6 +232,15 @@ impl CharacterProfile {
 
     pub fn tz(&self) -> chrono_tz::Tz {
         self.timezone.parse().unwrap_or(chrono_tz::UTC)
+    }
+
+    /// Her week: the blocks the owner set, or the ones `occupation`
+    /// stands for when none were saved.
+    pub fn effective_week(&self, today: NaiveDate) -> Vec<WeekBlock> {
+        match &self.week {
+            Some(w) => w.clone(),
+            None => crate::week::from_occupation(&self.occupation, self.seed, today),
+        }
     }
 
     /// Rank of a platform in her preferences, lower is better.

@@ -31,6 +31,7 @@ pub mod tools;
 pub mod travel;
 mod turn;
 mod user_presence;
+pub mod week;
 pub mod whereabouts;
 mod window;
 
@@ -715,8 +716,17 @@ impl Engine {
         self.life().day_plan(date)
     }
 
+    /// "Right now" as she reads it, with the prompt of the block of her
+    /// week she is in.
     pub fn describe_now(&self) -> String {
-        self.life().describe_now(self.now())
+        let life = self.life();
+        let now = self.now();
+        let mut out = life.describe_now(now);
+        if let Some(p) = self.block_prompt(&life, now) {
+            out.push('\n');
+            out.push_str(&p);
+        }
+        out
     }
 
     pub fn presence_all(&self) -> Vec<PlatformPresence> {

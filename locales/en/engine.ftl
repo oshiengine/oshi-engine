@@ -48,3 +48,15 @@ api-error-conflict = That already exists.
 api-error-rate-limited = Too many attempts. Wait a few minutes and try again.
 api-error-unavailable = The service is not available right now.
 api-error-internal = Internal error.
+
+# Presets for the blocks of her week (settings UI and `oshi life block presets`)
+engine-preset-full-time-job = Full-time job
+engine-preset-part-time-job = Part-time job
+engine-preset-side-hustle = Side hustle
+engine-preset-school = School or university
+engine-preset-shift-work = Shift work
+engine-preset-gym = Gym
+engine-preset-classes = Classes
+engine-preset-family-time = Family time
+engine-preset-free-time = Free time
+engine-preset-sleep = Sleep

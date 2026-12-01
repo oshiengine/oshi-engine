@@ -15,6 +15,17 @@
 //! seeded with `(seed, tag, date)`, one stream each for work, sleep and the
 //! rest of the day, so changing one part does not reshuffle the others.
 //!
+//! - **Her week.** With `character.week` set, its blocks are placed
+//!   first: each on the dates its rule gives, with its own jitter and skip
+//!   roll from a `(seed, block id, date)` stream. Where blocks overlap, a
+//!   one-day block beats a date range, which beats the rest; between
+//!   equals the later one in the list wins. A sleep block that crosses
+//!   midnight or starts before noon sets that night. The generator then
+//!   fills what is left as below, leaving out exercise, hobbies, chores
+//!   and evenings out on days a block already covers them. A day is a
+//!   work day when its work and study blocks add up to three hours. Without
+//!   a week the occupation drives the day, as described next, and its
+//!   stretches carry the ids of the blocks it stands for.
 //! - **Day type.** Dec 24-26, Dec 31 and Jan 1 are holidays. Days outside
 //!   `occupation.work_days` are free, and a work day has a 3% chance of
 //!   being a day off. Unemployed characters have no work days.
@@ -42,7 +53,8 @@
 //!   hobbies from `profile.hobbies` (labelled with the hobby), chores now
 //!   and then. Anything left is free time.
 //!
-//! Availability, how reachable she is by phone: sleep 0, work
+//! Availability, how reachable she is by phone: a block of her week its
+//! own `phone`; otherwise sleep 0, work
 //! `occupation.phone_at_work` (remote at least 0.45), commute 0.5, meal 0.4,
 //! free 0.9, hobby 0.6, social 0.3, exercise 0.1, chores 0.5, winding down
 //! 0.8, morning routine 0.3, study 0.3.
@@ -73,8 +85,9 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use oshi_core::character::CharacterProfile;
 use oshi_core::config::LifeConfig;
 use oshi_core::ids::ActivityId;
+use oshi_core::week::WeekBlock;
 
-pub use activity::{Activity, Block, DayPlan, PlannedRef};
+pub use activity::{Activity, Block, DayPlan, FixedRef, PlannedRef};
 pub use initiative::{InitiativeContext, InitiativeDecision, InitiativeReason};
 pub use planned::{
     ActivityPlace, ActivityStatus, Companion, DecidedBy, Decider, Draft, Leg, Part,
@@ -83,6 +96,21 @@ pub use planned::{
 pub use presence::{OnlineWindow, PresenceState, acceptance};
 pub use season::{Season, season};
 pub use window::PickUp;
+
+/// What became of one block of her week on one date.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct BlockOn {
+    pub id: String,
+    /// Where it landed, commute included, or where it would have been.
+    pub start: DateTime<Utc>,
+    pub end: DateTime<Utc>,
+    /// Her skip roll left it out that day.
+    pub skipped: bool,
+    /// A holiday left it out.
+    pub holiday: bool,
+    /// Blocks that won some of its time where they overlap.
+    pub lost_to: Vec<String>,
+}
 
 /// Life simulation for one character.
 #[derive(Debug, Clone)]
@@ -177,6 +205,47 @@ impl LifeSim {
         plan::Planner::new(&self.profile).day_plan(date)
     }
 
+    /// Her week: the blocks the owner set, or the ones her occupation
+    /// stands for. `today` places the rotation of shift work.
+    pub fn week(&self, today: NaiveDate) -> Vec<WeekBlock> {
+        self.profile.effective_week(today)
+    }
+
+    /// One block of her saved week.
+    pub fn week_block(&self, id: &str) -> Option<&WeekBlock> {
+        self.profile.week.as_ref()?.iter().find(|b| b.id == id)
+    }
+
+    /// What became of each block of her saved week that falls on `date`:
+    /// where it landed after the jitter, whether the skip roll or a
+    /// holiday left it out, and which blocks took some of its time. Empty
+    /// without a saved week.
+    pub fn week_on(&self, date: NaiveDate) -> Vec<BlockOn> {
+        let Some(week) = self.profile.week.as_ref() else {
+            return Vec::new();
+        };
+        let at = |m: i32| tz::local_minutes(self.tz, date, m);
+        plan::Planner::new(&self.profile)
+            .week_report(date)
+            .into_iter()
+            .filter_map(|r| {
+                let b = week.get(r.index)?;
+                Some(BlockOn {
+                    id: b.id.clone(),
+                    start: at(r.start),
+                    end: at(r.end),
+                    skipped: r.skipped,
+                    holiday: r.holiday,
+                    lost_to: r
+                        .lost_to
+                        .iter()
+                        .filter_map(|i| week.get(*i).map(|w| w.id.clone()))
+                        .collect(),
+                })
+            })
+            .collect()
+    }
+
     /// The block containing `t`, looked up in the plan of her local date.
     pub fn block_at(&self, t: DateTime<Utc>) -> Block {
         let local = t.with_timezone(&self.tz).date_naive();
@@ -192,6 +261,7 @@ impl LifeSim {
             label: "relaxing at home".into(),
             availability: Activity::Free.base_availability(),
             planned: None,
+            fixed: None,
         }
     }
 

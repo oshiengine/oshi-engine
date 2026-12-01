@@ -63,6 +63,9 @@ impl EngineConfig {
                 self.character.timezone
             )));
         }
+        if let Some(week) = &self.character.week {
+            crate::week::validate(week).map_err(|e| Error::config(e.message))?;
+        }
         self.server.validate()?;
         self.live2d.validate()?;
         self.travel.validate()?;

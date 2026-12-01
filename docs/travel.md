@@ -79,7 +79,7 @@ Long trips come out as trains or planes through public transport when the timeta
 
 `travel_time {to, from?, mode?, depart_at?}` is an engine tool in every chat for people with the `travel` feature (off by default, like `browser`, since a call may ask an outside server). Its description names up to 15 places she knows, home and work first; `mode` lists her ways.
 
-- `to` and `from` are names as above, or an address. `from` defaults to where she is now: her scene's place in novel mode, her workplace during work or study blocks, else home.
+- `to` and `from` are names as above, or an address. `from` defaults to where she is now: her scene's place in novel mode, the place of the block of her week she is in, her workplace during work or study blocks, else home.
 - An unknown name is looked up as an address when the trip is in the real world and saved as a learned place, so the next question finds it without a lookup.
 - `depart_at` is a time of day (`18:30`, `6pm`) or RFC 3339; earlier than now means now.
 
@@ -96,6 +96,8 @@ You would usually go by public transport. Pick one way and say it in your own wo
 With the longest ride when it is not the first ("metro MEB1 from Bologna at 09:09, then high-speed train FR 9620; 1 change"), a line saying the times are rough guesses, or why she cannot go a way she asked for. Errors are sentences she can repeat ("You do not know where "Rivendell" is. Ask where it is.").
 
 The same work is `Engine::journey(TripRequest)` for the engine itself (the Activities milestone will cut "20 minutes walking there" out of it), `POST /v1/travel/route` and `oshi travel route`.
+
+A block of her week can be at a place (`life.md`, Her week). With `commute_from_place` its commute is the trip between her home and that place with her means, worked out when the week is saved, like the trips of an activity: made-up places need no network, real ones use a kept route or a lookup that gives up after 6 seconds and falls back to the distance guess. The minutes are stored on the block, so her plan never waits for the network. A block at her home has no commute.
 
 When her home is set or the tool is offered, "Right now" says where she lives and how she gets around ("You live at Via del Pigneto 30, Roma. You get around on foot and by public transport (you have a pass), and take a taxi when you need one.").
 

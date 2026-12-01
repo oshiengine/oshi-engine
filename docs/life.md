@@ -4,7 +4,7 @@
 
 ## Inputs
 
-From `[character]` in `oshi.toml` (`CharacterProfile`): time zone, age or birth date, occupation (kind, hours, work days, commute, how often she checks her phone at work), chronotype (early, intermediate, night), sociability, stubbornness, volatility, preferred platforms, hobbies, seed. Plus her current emotional state and the relationship with each user.
+From `[character]` in `oshi.toml` (`CharacterProfile`): time zone, age or birth date, her week (`character.week`, below) or, until one is saved, her occupation (kind, hours, work days, commute, how often she checks her phone at work), chronotype (early, intermediate, night), sociability, stubbornness, volatility, preferred platforms, hobbies, seed. Plus her current emotional state and the relationship with each user.
 
 ## Day plan
 
@@ -17,6 +17,58 @@ From `[character]` in `oshi.toml` (`CharacterProfile`): time zone, age or birth 
 - Seasons change the evening mix; fixed holidays (24 to 26 Dec, 31 Dec, 1 Jan) are free days with family plans; there is a small chance of a day off.
 
 `oshi life day --date 2026-12-01` prints a plan.
+
+## Her week
+
+The owner shapes her week as a list of blocks: a job, a side hustle, classes, the gym, family time, sleep. They are placed first and the generator fills the rest of each day around them, the same way for a given seed and date. The code is `oshi-core/src/week.rs` (blocks, repeat rules, presets, the blocks of an occupation) and `oshi-life/src/plan.rs`.
+
+A block (`WeekBlock`):
+
+| Field | Meaning |
+|---|---|
+| `id` | unique, lowercase letters, digits and `-`; the seed of its random draws |
+| `title` | what her plan says while she is in it, e.g. "at the office" |
+| `kind` | one of the plan's activities (`work`, `study`, `exercise`, `social`, `hobby`, `free`, `sleep`, ...) |
+| `shape` | `fixed`: one stretch, with a break in the middle when it lasts five hours or more and `break_label` is set; `classes`: classes until about one, lunch at the canteen, then classes, the library or study at home; `flexible`: two to four stretches, four to seven hours in all, between start and end, the first about 90 minutes after she wakes |
+| `days` | weekdays it starts on |
+| `every_weeks`, `week_of` | every N weeks, counted from the week of `week_of` |
+| `nth` | 1 to 5: only that one of the month (the first Monday); -1: the last |
+| `from`, `until` | a date range, both included |
+| `date` | one day only |
+| `skip_dates` | days it does not happen |
+| `start`, `end` | `HH:MM`; an end at or before the start is the next day |
+| `commute_before`, `commute_after` | minutes on the way there and back |
+| `place`, `commute_from_place` | a place id (`travel.md`); with the switch the commute is the trip between her home and the place, worked out when the week is saved |
+| `phone` | how often she checks the phone, 0 to 1; her availability in the block |
+| `window` | `short`, `normal` or `long`: availability windows in the block last 0.4, 1 or 2 times as long |
+| `break_label` | "lunch break"; empty for no break |
+| `prompt` | what she reads in "Right now" while she is in it |
+| `scene` | the novel mode scene she is in, instead of one matched by activity |
+| `jitter_minutes` | start and end move by up to this much from day to day |
+| `skip_chance` | chance she skips it on a day |
+| `on_holidays` | it happens on the fixed holidays too |
+| `enabled` | off keeps it in the list without planning it |
+| `of` | for a one-day change, the block it was made from |
+
+How a day is planned:
+
+- Each block that falls on the date gets its own random stream from `(seed, block id, date)`: first the skip roll, then the jitter, then its shape. Changing one block leaves the others where they were.
+- Where blocks overlap, a one-day block (`date`) beats a date range, which beats the rest; between equals the later one in the list wins. The losing block keeps the time outside the winner's. `GET /v1/character/week/preview` lists who lost time to whom.
+- Blocks happen on the fixed holidays only with `on_holidays`.
+- A sleep block that crosses midnight or starts before noon sets that night: she goes to bed and wakes up at its times. Other blocks win over it. Without one, sleep comes from her chronotype and age as before. A sleep block in the afternoon is a nap.
+- A day is a work day when its work and study blocks add up to three hours or more. Otherwise it is a free day: she sleeps in, unless a block in the morning gets her up for it. When the skip roll leaves out the work of a work day, it is a day off.
+- The generator then places her morning, meals, evenings out, exercise, hobbies, chores and free time in the gaps, as in Day plan above. It leaves out exercise, hobbies, chores and evenings out on days a block already covers them. On days with several blocks she has lunch and dinner in a gap between them when the usual time is taken.
+- A block's own activity gets its `phone` as availability; its commute and break keep theirs (0.5, 0.4).
+
+Plan blocks show where they come from: `fixed` names the block of her week (and `travel` for the way there and back), `planned` one of her activities; blocks with neither were generated. Activities still take the place of plan blocks, fixed ones included.
+
+While she is in a block with a prompt, "Right now" ends with it, on one line, cleaned of template tokens and markup and cut at 600 characters. Not on the way there or back, and not while an activity runs.
+
+Until the owner saves a week, `character.week` is unset and her occupation plans her days with the old code, so existing installs keep the same days. `oshi_core::week::from_occupation` gives the blocks the occupation stands for (an office job, remote work, classes, freelance or creative work, three rotating shifts; nothing for unemployed); the plan already marks the occupation's stretches with their ids, and the settings UI shows them as her first blocks. Saving the week writes them with the rest. For every kind but shift work the saved blocks give exactly the same plans: their id `work` seeds the same draws, and the harness compares four months of plans. Shift work becomes three blocks every third week, which match the old rotation inside a calendar year; the old one restarted with the ISO week number each January. An empty saved week (`week = []`) is a week with no blocks, not the occupation.
+
+Presets fill every field: full-time job, part-time job, side hustle, school or university, shift work (three rotating blocks), gym, classes, family time, free time, sleep. `GET /v1/character/presets` lists them with their names.
+
+`oshi life week [--date] [--days]` prints the plans with the source of each block, and which blocks were skipped or gave way. `oshi life block list|presets|add --preset <id>|remove <id>|reset` changes the week.
 
 ## Activities
 
@@ -77,7 +129,7 @@ When a reply job runs and she is not already at the phone on that platform, she 
 
 - below 0.2: she has no time. The `busy_later.md` cue has her say she is busy and will write back around the time she is free, and she promises to come back (below);
 - below 0.42: one quick answer with the `busy.md` cue, then the phone goes down;
-- otherwise an availability window opens, a few minutes up to three hours or more (six at most), longer the freer she is. It ends early at sleep or at the first later block less reachable than 0.4, and it carries the reason she puts the phone down then ("work starts").
+- otherwise an availability window opens, a few minutes up to three hours or more (six at most), longer the freer she is. A block of her week with `window = "short"` or `"long"` makes it 0.4 or 2 times as long. It ends early at sleep or at the first later block less reachable than 0.4, and it carries the reason she puts the phone down then ("work starts").
 
 A notification that wakes her at night gets one answer. When her plan already has her online, the window lasts at least to the end of that online stretch. After a goodbye she answers at most once more. When she writes first she stays 5 to 15 minutes even when the rules above give less.
 

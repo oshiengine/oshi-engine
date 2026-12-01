@@ -555,6 +555,7 @@ pub(crate) fn blocks_of(a: &PlannedActivity, base: &dyn Fn(Activity) -> f32) -> 
                     away: travel || (a.out() && scene.is_none()),
                     scene,
                 }),
+                fixed: None,
             }
         })
         .collect()

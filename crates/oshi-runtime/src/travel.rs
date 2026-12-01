@@ -593,8 +593,9 @@ impl Engine {
 
     // ---- resolving names ----------------------------------------------------
 
-    /// Where she is now: her scene's place in novel mode, her workplace
-    /// during work or study, else home.
+    /// Where she is now: her scene's place in novel mode, the place of the
+    /// block of her week she is in, her workplace during work or study,
+    /// else home.
     pub fn where_she_is(&self) -> Option<Place> {
         if let Some(p) = self
             .her_scene()
@@ -605,6 +606,15 @@ impl Engine {
             return Some(p);
         }
         let block = self.life().block_at(self.now());
+        if let Some(p) = block
+            .fixed
+            .as_ref()
+            .filter(|_| block.planned.is_none())
+            .and_then(|f| f.place.as_deref())
+            .and_then(|id| self.place(id))
+        {
+            return Some(p);
+        }
         if matches!(block.activity, Activity::Work | Activity::Study)
             && let Some(w) = self.role_place(PlaceRole::Work)
         {

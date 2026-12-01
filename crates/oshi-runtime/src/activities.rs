@@ -738,10 +738,19 @@ impl Engine {
 
     // ---- planning -----------------------------------------------------------
 
-    /// Where she starts from at `t`: her workplace during work or study,
-    /// else home.
+    /// Where she starts from at `t`: the place of the block of her week
+    /// she is in, her workplace during work or study, else home.
     fn start_place(&self, life: &LifeSim, t: DateTime<Utc>) -> Option<Place> {
         let b = life.block_at(t);
+        if b.planned.is_none()
+            && let Some(p) = b
+                .fixed
+                .as_ref()
+                .and_then(|f| f.place.as_deref())
+                .and_then(|id| self.place(id))
+        {
+            return Some(p);
+        }
         if matches!(b.activity, Activity::Work | Activity::Study)
             && b.planned.is_none()
             && let Some(w) = self.role_place(PlaceRole::Work)
@@ -827,7 +836,13 @@ impl Engine {
     /// The trip from one place to another with her means, leaving at `at`:
     /// a route that is kept or looked up within a few seconds, else the
     /// guess from the distance. `None` when there is no trip.
-    async fn leg(&self, from: &Place, to: &Place, at: DateTime<Utc>, name: &str) -> Option<Leg> {
+    pub(crate) async fn leg(
+        &self,
+        from: &Place,
+        to: &Place,
+        at: DateTime<Utc>,
+        name: &str,
+    ) -> Option<Leg> {
         if from.id == to.id && !from.id.is_empty() {
             return None;
         }

@@ -13,6 +13,7 @@ mod signup;
 mod system;
 mod travel;
 pub mod updates;
+mod week;
 
 use axum::extract::DefaultBodyLimit;
 use axum::routing::{delete, get, patch, post, put};
@@ -126,6 +127,22 @@ pub fn all() -> Router<ApiState> {
         .route("/v1/character/emotion", get(character::emotion))
         .route("/v1/character/life", get(character::life))
         .route("/v1/character/presence", get(character::presence))
+        .route(
+            "/v1/character/week",
+            get(week::get_week)
+                .put(week::put_week)
+                .delete(week::reset_week),
+        )
+        .route("/v1/character/week/blocks", post(week::add_block))
+        .route(
+            "/v1/character/week/blocks/{id}",
+            put(week::put_block).delete(week::delete_block),
+        )
+        .route(
+            "/v1/character/week/preview",
+            get(week::preview).post(week::preview_draft),
+        )
+        .route("/v1/character/presets", get(week::presets))
         .route(
             "/v1/activities",
             get(activities::list).post(activities::create),

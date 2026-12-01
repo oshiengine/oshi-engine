@@ -4,6 +4,7 @@
 //! messages, events, configuration, scopes and the emotion data model.
 //! Behaviour lives in the subsystem crates.
 
+pub mod activity;
 pub mod character;
 pub mod command;
 pub mod config;
@@ -28,6 +29,7 @@ pub mod text;
 pub mod time;
 pub mod tool;
 pub mod user;
+pub mod week;
 
 pub use error::{Error, ErrorKind, Result};
 

@@ -26,6 +26,7 @@ What a save does to work that is already running:
 - `live2d`: the next `GET /v1/live2d/active` returns the new model and settings, and the next turn offers `act` with that model's motions. Open novel pages pick it up when they reload the model. `max_model_mb` applies to the next upload.
 - `watcher`: new checks use the new limits at once, open chats included. Incidents and correction stats stay.
 - `stance`: new ratings use the new lock times. Opinions that are already locked keep their end time.
+- `character`: her plan, presence, availability windows and novel scene follow at once. `character.week` is saved whole: the list in a save replaces the one before, and the routes in `api.md` (Her week) change one block by sending the whole list.
 - `life.activity_history_days`: the next cleanup, every four hours of life ticks, uses the new value.
 - `logging`: the level and the log file switch at once. `RUST_LOG`, when set, wins over `logging.level`.
 - `server`: CORS, `serve_ui` and the UI domains read the config on every request.
@@ -59,8 +60,9 @@ A save writes only the keys that changed and leaves the rest of `oshi.toml` as i
 | `llm.providers.open_router.api_key` | `OSHI_LLM__PROVIDERS__OPEN_ROUTER__API_KEY` |
 | `character.occupation.start` | `OSHI_CHARACTER__OCCUPATION__START` |
 | `life.user_quiet_hours` | `OSHI_LIFE__USER_QUIET_HOURS=[23, 8]` |
+| `character.week` | `OSHI_CHARACTER__WEEK=[{ id = "job", title = "at the office", kind = "work", start = "09:00", end = "17:30" }]` |
 
-Values are read as TOML when they parse (numbers, booleans, arrays, inline tables) and as text otherwise. A text setting keeps `1234` or `09:00` as text. One variable sets one key: `OSHI_EMOTION__BASELINE__JOY=0.5` changes `joy` and keeps the other default baseline values. An inline table, such as `OSHI_LLM__EMBEDDING={ provider = "local", model = "nomic-embed-text" }`, sets the whole table and locks every key in it.
+Values are read as TOML when they parse (numbers, booleans, arrays, inline tables) and as text otherwise. A list such as `character.week` is one value: set from env, the whole week is locked. A text setting keeps `1234` or `09:00` as text. One variable sets one key: `OSHI_EMOTION__BASELINE__JOY=0.5` changes `joy` and keeps the other default baseline values. An inline table, such as `OSHI_LLM__EMBEDDING={ provider = "local", model = "nomic-embed-text" }`, sets the whole table and locks every key in it.
 
 An `OSHI_*` name that is not a setting is logged and ignored. A value that does not fit its setting stops the start with an error that names the variable. Values of keys ending in `api_key`, `token` or `password` are masked in the UI and the API.
 
@@ -165,6 +167,33 @@ start = "09:00"
 end = "17:30"
 commute_minutes = 30
 phone_at_work = 0.3
+
+[[character.week]]               # her week, one table per block, edited in the Character view (life.md, Her week)
+id = "job"                       # without any, the occupation above plans her days
+title = "at the office"
+kind = "work"                    # an activity of the plan: work, study, exercise, social, hobby, free, sleep, ...
+shape = "fixed"                  # fixed | classes | flexible
+days = ["Mon", "Tue", "Wed", "Thu", "Fri"]
+every_weeks = 1                  # 2: every other week, counted from week_of
+# week_of = "2026-12-07"
+nth = 0                          # 1 to 5: that one of the month; -1: the last
+# from = "2027-01-11"            # a date range, or date = "2027-01-16" for one day
+# until = "2027-01-22"
+skip_dates = []                  # days it does not happen
+start = "09:00"
+end = "17:30"                    # at or before start: the next day
+commute_before = 30
+commute_after = 30
+# place = "office"               # a place id; commute_from_place = true works the commute out from it
+phone = 0.3                      # how often she checks the phone, 0..1
+window = "normal"                # short | normal | long availability windows
+break_label = "lunch break"      # a break in the middle of five hours or more; "" for none
+prompt = "You are at work. Keep answers short."
+# scene = "office"               # novel mode scene she is in
+jitter_minutes = 5
+skip_chance = 0.03
+on_holidays = false
+enabled = true
 
 [character.travel]               # how she gets around, see travel.md
 bike = false

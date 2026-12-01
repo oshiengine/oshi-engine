@@ -61,7 +61,7 @@ pub struct Field {
     pub unit: Option<&'static str>,
     /// Text format: `url`, `origin`, `address`, `timezone`, `locale`,
     /// `language`, `provider`, `profile`, `env_var`, `repo`, `log_filter`,
-    /// `live2d_model`.
+    /// `live2d_model`, `week` (blocks of her week, `crate::week::WeekBlock`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub format: Option<&'static str>,
     /// The value may be null (unset).
@@ -310,6 +310,8 @@ pub fn settings_schema() -> BTreeMap<String, Field> {
         s.add(&format!("character.travel.{k}"), boolean());
     }
     s.add("character.seed", int());
+    // Her week; the Character view edits it, see `crate::week`.
+    s.add("character.week", list(section()).format("week").optional());
 
     s.add("users", section());
     s.add(
