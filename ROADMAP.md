@@ -154,15 +154,15 @@ The owner shapes her week instead of picking one occupation. What is left open i
 - [x] The week preview in the Character view shows fixed and generated blocks apart, and a click on a block opens it for editing
 - [x] The current `character.occupation` settings become her first block, so existing installs keep the same week
 
-## Contact list
+## 0.14 Contact list
 
 She has a contact for every person she knows: the users of the engine, and people who exist only in her life, like friends, family and coworkers.
 
-- [ ] Each contact holds what she thinks of the person, the relationship, the memories tied to them, the apps she can reach them on, and where they live
-- [ ] The relationship values and her notes about each user (`memory/users/<id>.md`) move into the contact, with nothing lost on the way
-- [ ] Apps come from the accounts linked to the user. People who are not users have no app, so she can talk about them and plan with them but cannot write to them
-- [ ] She can look people up while she talks (who is this, when did we last see each other) and the list is updated after conversations, like the profiles today
-- [ ] The owner sees and edits the contacts in the settings UI, and can add the people of her life by hand
+- [x] Each contact holds what she thinks of the person, the relationship, the memories tied to them, the apps she can reach them on, and where they live
+- [x] The relationship values and her notes about each user (`memory/users/<id>.md`) move into the contact, with nothing lost on the way
+- [x] Apps come from the accounts linked to the user. People who are not users have no app, so she can talk about them and plan with them but cannot write to them
+- [x] She can look people up while she talks (who is this, when did we last see each other) and the list is updated after conversations, like the profiles today
+- [x] The owner sees and edits the contacts in the settings UI, and can add the people of her life by hand
 
 ## Random events
 

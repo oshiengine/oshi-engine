@@ -22,7 +22,8 @@ There are three kinds of prompt text.
 | `compaction.md` | summary of the older part of a session (JSON) |
 | `memory_extract.md` | memories from a transcript (JSON); `{{calendar}}` lists the dates of the week around it |
 | `short_memory.md` | rewrite of the short memory; `{{today}}` is the local date |
-| `user_profile.md` | update of a user profile; also gets `{{calendar}}` |
+| `user_profile.md` | update of her notes about a user (kept on their contact); also gets `{{calendar}}` |
+| `people_extract.md` | the people named in a conversation, for the contact list (JSON; `{{known}}`: people she knows, `{{calendar}}`; `memory.md`, People after a conversation) |
 | `describe_image.md` | description of a photo sent to her, for `llm.vision` |
 | `novel.md` | novel chats: the scene she shares with the user, face to face, spoken lines (`{{user}}`, `{{scene}}`, `{{description}}`, `{{others}}`: who else is there, or that the user went quiet) |
 | `novel_trip.md` | novel chats instead of `novel.md` while she and the user travel together (`{{user}}`, `{{scene}}`: where to, `{{how}}`: "by public transport", `{{left}}`: time left, `{{others}}`; `travel.md`) |
@@ -45,7 +46,7 @@ One system message, in this order (`oshi-runtime/src/prompt.rs`); empty sections
    Where you are: novel chats, `novel.md` with the scene name and description (`novel.md` in docs), or `novel_trip.md` while they travel there together; a phone chat with someone standing in front of her says so
 5. How you feel: emotion description and guidance
 6. Your recent days: short memory
-7. About <user>: user profile and relationship description
+7. About <user>: from their contact, what the owner set (who they are to her, how she knows them, other names, where they live, birthday with "today" or "tomorrow"), her notes, and the relationship description
 8. Earlier in this conversation: compaction summary
 9. Memories: recalled long memories with date, time and feeling
 10. Elsewhere: the last messages with the same person on other apps in the last two hours
@@ -63,3 +64,5 @@ Models whose template has no system role get the system text folded into the fir
 `core.md` asks her to note where people say they are going with the whereabouts tool. In private chats the appraisal instructions get one more rule asking for `going` (`whereabouts::GOING_RULE`), the fallback for models that answer without calling it (Mistral Small 3.2 did, in every run). The rule says a question about a place, or about where she goes, is not where they are going: without it Mistral read "how long would it take you to get to the Colosseum?" as the person going there.
 
 The tools line of `core.md` lists looking up how long a trip takes among the things her tools do. The `travel_time` description asks her to answer from its result instead of guessing.
+
+The tools line of `core.md` also lists looking someone up. `look_up_person` answers with a short card about one contact, cut down by who is asking (`api.md`, Contacts). `send_message` has a `to` field meant to stay empty: when the model fills it with someone other than the person in the chat, she gets a plain line that she cannot write to them from here, or that they are not on any app.

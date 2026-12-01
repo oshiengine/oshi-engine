@@ -72,7 +72,7 @@ Presets fill every field: full-time job, part-time job, side hustle, school or u
 
 ## Activities
 
-Activities are things she does on top of the plan: sushi at 8, a film tonight, a run now. Each has a title, a kind (the plan's kinds plus `errand` and `outing`), a start and an end, a status (`planned`, `running`, `done`, `cancelled`), an optional place, the people who join, who decided it (`her`, `caught`, `admin`) and its parts (steps). Steps have a title, a kind, a start and an end; time between them is free time. They are kept in the database (`activities`), and `LifeSim::with_activities` lays them over the plan, so the day stays deterministic for a seed, a date and the stored activities. The code is in `oshi-life/src/planned.rs` and `oshi-runtime/src/activities.rs`.
+Activities are things she does on top of the plan: sushi at 8, a film tonight, a run now. Each has a title, a kind (the plan's kinds plus `errand` and `outing`), a start and an end, a status (`planned`, `running`, `done`, `cancelled`), an optional place, the people who join (contacts, so users and people of her life alike; `api.md`, Contacts), who decided it (`her`, `caught`, `admin`) and its parts (steps). Steps have a title, a kind, a start and an end; time between them is free time. They are kept in the database (`activities`), and `LifeSim::with_activities` lays them over the plan, so the day stays deterministic for a seed, a date and the stored activities. The code is in `oshi-life/src/planned.rs` and `oshi-runtime/src/activities.rs`.
 
 Building one ("sushi at 8", 80 minutes, parts "choosing from the menu 5; eating 60", at Sushi Ko):
 
@@ -92,17 +92,17 @@ Rules:
 
 Her tools, in private chats with someone who has the `activities` feature (on by default):
 
-- `start_activity {title, kind, minutes, at, place?, with?, steps?}`: `minutes` is the stay; the description lists typical lengths per kind and the places she knows. `at` is `now` or takes `20:00`, `8pm`, `tonight at 9`, `tomorrow 18:30`, `saturday 15:00` or `in 30 minutes`. It is required, because small models left it out for plans later in the day and started them at once. `with: "you"` adds the person she is talking with. When the part she starts now leaves her no room for the phone (under 0.4), her reply is her goodbye: the availability window ends and she goes offline after the grace time.
+- `start_activity {title, kind, minutes, at, place?, with?, steps?}`: `minutes` is the stay; the description lists typical lengths per kind and the places she knows. `at` is `now` or takes `20:00`, `8pm`, `tonight at 9`, `tomorrow 18:30`, `saturday 15:00` or `in 30 minutes`. It is required, because small models left it out for plans later in the day and started them at once. `with: "you"` adds the person she is talking with; other names add the people she knows by that name or another name, among the users, her own people and the people this person told her about. When the part she starts now leaves her no room for the phone (under 0.4), her reply is her goodbye: the availability window ends and she goes offline after the grace time.
 - `change_activity {activity, step?, at?, minutes?, title?, cancel?}`: `activity` is `current`, a word of the title or place, or its time.
 - `activity_history {date?}`: her day as she lived it, up to now, or her plans for a coming day. Offered wherever the feature is on, groups too.
 
-She plans with someone only for that person: an activity with other people cannot be changed from a chat with someone else.
+She plans with someone only for that person: an activity with other users cannot be changed from a chat with someone else. People who are not users do not count here; they cannot change plans with her.
 
 When she agrees to a plan in words and skips the tool, the appraisal after the reply (`emotion.appraisal`) also returns a `plan`, and sees her coming plans. Nothing is caught when her tools planned or changed something in that chat since the words were said, or when the hour it names was not said. A plan at a new time that matches one of her coming plans with that person (a word of the title, or the kind when its title was not said) moves that one. Otherwise it is kept as a new activity, stored as `caught`, only when a word of its title was said.
 
 Her prompt has the activity in "Right now" (the activity, the part now with the minutes left, what comes next and when it ends), a line about one that ended in the last 45 minutes, and "Your plans" with what is coming in the next two days, followed by a reminder to change one with `change_activity` when it moves.
 
-The history is one day at a time: the plan blocks she lived and the activities in their place, with cancelled ones marked (`GET /v1/activities/history`, `activity_history`, the settings UI). Activities that ended more than `life.activity_history_days` ago (90 by default, 0 keeps all) are deleted every four hours of life ticks. Deleting a person deletes the activities they joined; the others only lose the link to them. Activities are engine state and never memory text; what she says about them follows the normal memory flow.
+The history is one day at a time: the plan blocks she lived and the activities in their place, with cancelled ones marked (`GET /v1/activities/history`, `activity_history`, the settings UI). Activities that ended more than `life.activity_history_days` ago (90 by default, 0 keeps all) are deleted every four hours of life ticks. Deleting a person deletes the activities they joined, unless their contact is kept; the others only lose the link to them. Activities are engine state and never memory text; what she says about them follows the normal memory flow.
 
 `oshi life activities [--date]` lists them, `oshi life activity add|change|cancel` changes them.
 

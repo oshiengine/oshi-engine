@@ -73,8 +73,14 @@ POST              /v1/users/{id}/link-codes   users:write, or a user key for its
 DELETE            /v1/users/{id}/identities/{platform}/{external_id}   only an account of {id}
 GET               /v1/users/{id}/features
 PUT               /v1/users/{id}/features/{feature}   {"enabled": true|false|null}
-GET/PATCH         /v1/users/{id}/relationship         {"priority_bias": -1..1}
-GET/PUT           /v1/users/{id}/profile              memory:read / memory:write
+GET/PATCH         /v1/users/{id}/relationship         {"priority_bias": -1..1}; kept for older clients, reads and writes the contact
+GET/PUT           /v1/users/{id}/profile              memory:read / memory:write; kept for older clients, her notes on the contact
+GET/POST          /v1/contacts?q=&kind=users|people   users:read / users:write   everyone she knows, see Contacts below
+GET/PATCH/DELETE  /v1/contacts/{id}                   PATCH users:write (notes also memory:write); DELETE only people who are not users
+GET/PUT           /v1/contacts/{id}/notes             memory:read / memory:write
+GET/POST          /v1/contacts/{id}/memories          memory:read / memory:write  {"memory_id"} ties one
+DELETE            /v1/contacts/{id}/memories/{memory} memory:write  unties it; the memory stays
+GET               /v1/contacts/lookup?name=&as=&chat=group   users:read and memory:read: what look_up_person answers that person
 GET/POST          /v1/keys | DELETE /v1/keys/{id}     keys:manage
 GET               /v1/scopes                          keys:manage  {"scopes": [...], "levels": {"viewer": [...], ...}}
 
@@ -91,7 +97,7 @@ GET      /v1/character/presets                 character:read, not user keys: pr
 GET      /v1/activities?from=&to=&date=&status=  character:read and users:read, not user keys: `current` and the activities in the range (default yesterday to 14 days ahead)
 GET      /v1/activities/history?date=          same: one day as she lived it, plan blocks and activities
 GET      /v1/activities/{id}                   same
-POST     /v1/activities                        character:write  {"title", "kind", "minutes"?, "at"?, "place"?, "with"?: [user ids], "steps"?: [{"title", "minutes"}]}; no `at`: now
+POST     /v1/activities                        character:write  {"title", "kind", "minutes"?, "at"?, "place"?, "with"?: [contact or user ids], "steps"?: [{"title", "minutes"}]}; no `at`: now
 PATCH    /v1/activities/{id}                   character:write  {"at"?, "minutes"?, "title"?, "step"?, "cancel"?}; with `step` only that part
 DELETE   /v1/activities/{id}                   character:write  cancels a planned one, stops a running one
 GET      /v1/character/album                  character:read
@@ -416,25 +422,61 @@ look who's helping
 
 or `[voice message, 12 s] are we still on for tonight?`. Without those models a photo stays `[photo]`. The reply waits until every attachment of that chat has been read. Group messages that do not address her are not read. The message `meta.attachments` keeps `kind`, `media_id`, `mime`, `name`, `description` and, for audio, `transcript`, so UIs can show the file.
 
+## Contacts
+
+Every person she knows: one contact per user, with the user's id, and the people of her life who are not users (`memory.md`, Contacts). A contact as the routes return it:
+
+```json
+{"id": "0193…", "user_id": null, "name": "Sara", "aliases": ["Sari"], "relation": "my best friend",
+ "how_met": "from the dance school", "notes": "Sara hates mornings.", "notes_prev": null,
+ "home_text": "", "birthday": "05-04",
+ "bond": {"affection": 0.3, "trust": 0.3, "familiarity": 0.0, "irritation": 0.0, "priority_bias": 0.0, "last_interaction_at": null},
+ "source": "owner", "learned_from": null, "learned_from_name": null,
+ "home": {"id": "sara-s-flat", "name": "Sara's flat", ...},
+ "apps": [], "last_talked": null, "last_seen": {"at": "…", "how": "sushi with Sara"},
+ "upcoming": [{"id": "…", "title": "dinner with Sara", "start": "…", "end": "…", "status": "planned"}],
+ "recent": [], "events": [], "preference": 0.21, "memory_count": 2, "role": null, "enabled": null}
+```
+
+For a user, `name` is the user's name (a rename shows here, and renaming the contact renames the user), `role`, `enabled` and `presence` are theirs, and `apps` come from their linked accounts, their web login and the apps they wrote from; nothing about apps is stored on the contact. People who are not users have no apps: she can talk about them and plan with them, but `send_message` refuses them. `last_talked` is the user's last message and its app; `last_seen` is the later of a novel-mode meeting and the end of the last activity with them. `events` is the next week of a user's calendar, for admin keys only. `notes` is `null` for keys without `memory:read`.
+
+`POST` and `PATCH` take `name`, `aliases` (at most 8), `relation`, `how_met`, `home_text`, `home_place` (a place id, `null` to take it away; the place becomes their home and her own home or work is refused), `birthday` (`MM-DD` or `YYYY-MM-DD`, or `null`), `bond` (numbers 0..1, `priority_bias` -1..1) and `notes`. A user's relationship numbers move by themselves as they talk; the owner can still set them. Only the owner changes the owner's contact. A user's contact cannot be deleted on its own: it goes with the user.
+
+`GET /v1/contacts/{id}/memories` lists the memories about a user and those tied to the contact by name, with `linked: true` on the tied ones.
+
+`look_up_person` and `GET /v1/contacts/lookup` answer with a short card. What it holds depends on who asks:
+
+- the owner in a private chat, the person themselves, and the user who told her about someone see the whole card: who they are, how she knows them, where they live, birthday, apps, when they last wrote and met, plans together, the relationship, her notes and up to 4 memories (other users only see memories from their own chats);
+- anyone else sees what she would say about a friend: the name, other names, who they are to her, how she knows them, the plans with them, and where her own people live. Never her notes, the relationship, a user's apps or home, or memories;
+- people she heard about in someone's chats are unknown to everyone but that person and the owner, and to them only in private chats;
+- in a group chat everyone reads the answer, so nobody gets more than the short card there.
+
+Names match exactly, by every word, or close in spelling (one letter off for 4 to 7 letters, two for longer). When several people match equally, the answer lists them and she asks which one. `as=<user id>` asks as that user; without it, as the owner. `chat=group` asks as in a group chat.
+
+From the CLI: `oshi contact list [query] [--users|--people]`, `oshi contact show <name or id>`, `oshi contact add <name> --relation --how --lives --place --birthday --alias`, `oshi contact notes <name>`, `oshi contact lookup <name> [--as <user id>]`, `oshi contact remove <name>`.
+
 ## Deleting chats and users
 
 `DELETE /v1/chats/{id}` deletes the chat with its messages and sessions, the long memories written from it (their `chat_id`), its watcher incidents, files that were only used there, and what the engine waits to do in it: queued replies and goodbyes, a promised check-back, the consolidation mark. A novel visit with that chat ends. Album photos and scene backgrounds stay.
 
-`DELETE /v1/users/{id}` does the same for every chat whose other side is that person (private chats, their novel chat), and also deletes:
+`DELETE /v1/users/{id}?keep_contact=` does the same for every chat whose other side is that person (private chats, their novel chat), and also deletes:
 
 - their messages in group chats, also from the context of a running session; the group and her replies stay
-- the long memories about them (`user_id`), their profile notes file and the opinions she formed in talks with them
+- the long memories about them (`user_id`) and the opinions she formed in talks with them
+- their contact with her notes, the people she heard about only from them (`learned_from`), and the places that were the homes of those contacts
 - their uploads, unless a file is in the album or was sent in a chat that stays
 - waiting conversations she meant to start with them, and where they were in novel mode
-- the user row, and with it their accounts on each platform, keys, logins, link codes, invites, calendars and relationship
+- the user row, and with it their accounts on each platform, keys, logins, link codes, invites and calendars
+
+With `keep_contact=true` the contact stays as someone who is not a user: her notes, the relationship numbers, their home, other names and the plans with them are kept, and the people she heard of from them stay too. The rest goes as above. The default deletes the contact, as before contacts existed, since the owner deleting a person usually wants her to forget them.
 
 Both answer with what was removed:
 
 ```json
-{"deleted": true, "removed": {"chats": 2, "messages": 140, "memories": 12, "files": 3}}
+{"deleted": true, "removed": {"chats": 2, "messages": 140, "memories": 12, "files": 3, "contacts": 1}}
 ```
 
-Short memory is her own notes about her life and stays as it is; consolidation rewrites it over time. The owner cannot be deleted, and only the owner can delete the owner's chats. From the CLI: `oshi user remove <user>`, `oshi user chats [user]` and `oshi user remove-chat <chat>`.
+Short memory is her own notes about her life and stays as it is; consolidation rewrites it over time. The owner cannot be deleted, and only the owner can delete the owner's chats. From the CLI: `oshi user remove <user> [--keep-contact]`, `oshi user chats [user]` and `oshi user remove-chat <chat>`.
 
 ## Media
 
@@ -506,7 +548,7 @@ The engine keeps, per person and platform, whether they are `online`, `idle` or 
 
 ## Events
 
-Each WebSocket text frame is an envelope `{"seq", "at", "audience", "event"}`. `event.type` is one of `message_outbound`, `typing`, `presence`, `emotion_changed`, `scene_changed`, `animation`, `live2d_changed`, `tool_invoke`, `watcher_incident`, `module_status`, `update_status`, `module_settings_changed`, `user_presence`, `activity_changed`. Each key only gets the events meant for it: a module key sees events for its own platforms and module; a user key sees `message_outbound` addressed to its user, `typing` in its private chats on client platforms, `presence`, and the `scene_changed` and `animation` sent to its user; admins see everything. With `?mine=true` a key bound to a user (an owner or admin login playing in novel mode) gets only what a user key of that user gets.
+Each WebSocket text frame is an envelope `{"seq", "at", "audience", "event"}`. `event.type` is one of `message_outbound`, `typing`, `presence`, `emotion_changed`, `scene_changed`, `animation`, `live2d_changed`, `tool_invoke`, `watcher_incident`, `module_status`, `update_status`, `module_settings_changed`, `user_presence`, `activity_changed`, `contact_changed`. Each key only gets the events meant for it: a module key sees events for its own platforms and module; a user key sees `message_outbound` addressed to its user, `typing` in its private chats on client platforms, `presence`, and the `scene_changed` and `animation` sent to its user; admins see everything. With `?mine=true` a key bound to a user (an owner or admin login playing in novel mode) gets only what a user key of that user gets.
 
 `presence` is her own presence. `user_presence` goes to admins only, when a person's state on a platform changes:
 
@@ -522,6 +564,8 @@ Each WebSocket text frame is an envelope `{"seq", "at", "audience", "event"}`. `
 ```
 
 `change` is `planned`, `started`, `step`, `ended`, `changed` or `cancelled`; `status` is `planned`, `running`, `done` or `cancelled`.
+
+`contact_changed` goes to admins only, when the owner adds, edits or deletes a contact, or a conversation adds someone or a line to their notes: `{"type": "contact_changed", "id": "0193…", "change": "added", "name": "Giulia"}`, with `change` one of `added`, `changed`, `deleted`.
 
 An activity as the routes return it:
 

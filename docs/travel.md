@@ -23,8 +23,8 @@ y = -150.0                       # metres south
 ```
 
 - A real place needs `lat` and `lon`; a made-up one needs `x` and `y`, at most 1000 km from the centre.
-- `role = "home"` without `user` is her home; `role = "work"` is her workplace. Saving a role on one place takes it from the place that had it.
-- `role = "home"` with `user = "<user id>"` is that person's home. Deleting the person deletes it. The Contact list milestone will move these into contacts.
+- `role = "home"` without `contact` is her home; `role = "work"` is her workplace. Saving a role on one place takes it from the place that had it.
+- `role = "home"` with `contact = "<contact id>"` is that person's home (`api.md`, Contacts). A user's contact has the user's id, so files from before 0.14 that say `user` still load, and the API takes `user` too. Deleting the contact deletes the place; deleting a user keeps it only when their contact is kept. "Sara's flat" in a tool call finds the home of the contact named Sara, or called Sara by another name.
 - `learned = true` marks a place the engine saved from an address she was told (below), at most 100 of them.
 - A scene says where it is with `place = "<place id>"` (novel.md). Deleting a place clears it from its scenes.
 
