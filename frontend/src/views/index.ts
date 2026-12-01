@@ -1,6 +1,7 @@
 // The views of the settings part and what each one needs.
 
 import type { View } from "../view";
+import { activities } from "./activities";
 import { character } from "./character";
 import { keys } from "./keys";
 import { memory } from "./memory";
@@ -29,6 +30,7 @@ export const PAGES: Page[] = [
   { id: "overview", icon: "overview", label: "ui-nav-overview", scope: "status:read", primary: true, view: overview },
   { id: "character", icon: "character", label: "ui-nav-character", scope: "character:read", primary: true, view: character },
   { id: "users", icon: "users", label: "ui-nav-users", scope: "users:read", primary: true, view: users },
+  { id: "activities", icon: "flag", label: "ui-nav-activities", scope: "users:read", view: activities },
   { id: "memory", icon: "memory", label: "ui-nav-memory", scope: "memory:read", primary: true, view: memory },
   { id: "places", icon: "pin", label: "ui-nav-places", scope: "character:read", view: places },
   { id: "models", icon: "models", label: "ui-nav-models", scope: "settings:read", view: models },

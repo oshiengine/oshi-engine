@@ -37,7 +37,8 @@ async function dayPlan(onDateChange: (day: string, today: boolean) => void, init
       if (!day) todayIso = res.plan.date;
       date.value = res.plan.date;
       today.hidden = res.plan.date === todayIso;
-      fill(host, timeline(res.plan, { compact: false }), agenda(res.plan));
+      const actHref = can("users:read") ? `#activities/day/${res.plan.date}` : undefined;
+      fill(host, timeline(res.plan, { compact: false, actHref }), agenda(res.plan, { actHref }));
       onDateChange(res.plan.date, res.plan.date === todayIso);
     } catch (e) {
       fill(host, errorLine(e));

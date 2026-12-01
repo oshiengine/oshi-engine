@@ -7,6 +7,7 @@ import { avatar, badge, card, chip, dot, empty, moduleProblemText } from "../com
 import { bar, dominantEmotion, emotionBars, moodFace } from "../components/meters";
 import { type PlatformState, applyEvent, avatarDot, best, lastSeen, platformMark, stateLabel } from "../components/people";
 import { ago, countdown, now, setServerNow } from "../components/time";
+import { type Act, partsBar } from "../components/activity";
 import { type Plan, agenda, blockAt, timeline } from "../components/timeline";
 import { icon } from "../icons";
 import { can, levelAtLeast } from "../session";
@@ -36,14 +37,17 @@ function jobRow(j: Json, tz: string, running = false): HTMLElement {
 }
 
 export async function overview(ctx: ViewCtx): Promise<HTMLElement> {
+  const actsOk = can("users:read");
   const [status, emotion, life] = await Promise.all([
     api.get<Json>("/v1/status"),
     api.get<Json>("/v1/character/emotion"),
-    api.get<{ plan: Plan; now: string }>("/v1/character/life"),
+    api.get<{ plan: Plan; now: string; activities?: Act[] }>("/v1/character/life"),
   ]);
   setServerNow(status.now);
   let plan = life.plan;
+  let acts: Act[] = life.activities ?? [];
   const tz = plan.timezone;
+  const actHref = actsOk ? "#activities" : undefined;
 
   // mood
   const faceHost = h("div.face-host");
@@ -61,19 +65,46 @@ export async function overview(ctx: ViewCtx): Promise<HTMLElement> {
   const paintActivity = () => {
     const b = blockAt(plan, now());
     const i = b ? plan.blocks.indexOf(b) : -1;
-    const next = i >= 0 ? plan.blocks[i + 1] : undefined;
+    const a = b?.planned ? acts.find((x) => x.id === b.planned?.id) : undefined;
+    // the next block that is not part of the same activity
+    const next = plan.blocks.slice(i + 1).find((x) => !a || x.planned?.id !== a.id);
+    const nextAct = next?.planned ? acts.find((x) => x.id === next.planned?.id) : undefined;
+    let cur: HTMLElement;
+    if (a) {
+      cur = h(
+        "div.act-cur-wrap",
+        h(
+          actHref ? "a.act-cur.act-" + a.kind : "div.act-cur.act-" + a.kind,
+          { href: actHref },
+          h("span.act-ic", icon(a.kind)),
+          h("div", h("div.big", a.summary), h("div.muted", `${b!.label} · ${fmtTime(a.start, tz)}–${fmtTime(a.end, tz)}`)),
+          h("span.grow"),
+          countdown(a.end, { total: new Date(a.end).getTime() - new Date(a.start).getTime() }),
+        ),
+        partsBar(a, tz),
+      );
+    } else if (b) {
+      cur = h(
+        `div.act-cur.act-${b.activity}`,
+        h("span.act-ic", icon(b.activity)),
+        h("div", h("div.big", b.label), h("div.muted", `${t(`ui-activity-${b.activity}`)} · ${fmtTime(b.start, tz)}–${fmtTime(b.end, tz)}`)),
+        h("span.grow"),
+        countdown(b.end, { total: new Date(b.end).getTime() - new Date(b.start).getTime() }),
+      );
+    } else cur = h("div.big", status.doing);
     fill(
       actHost,
-      b
+      cur,
+      next
         ? h(
-            `div.act-cur.act-${b.activity}`,
-            h("span.act-ic", icon(b.activity)),
-            h("div", h("div.big", b.label), h("div.muted", `${t(`ui-activity-${b.activity}`)} · ${fmtTime(b.start, tz)}–${fmtTime(b.end, tz)}`)),
-            h("span.grow"),
-            countdown(b.end, { total: new Date(b.end).getTime() - new Date(b.start).getTime() }),
+            "div.act-next",
+            icon("right"),
+            h("span.muted", t("ui-overview-next")),
+            nextAct ? icon("flag") : icon(next.activity),
+            h("span", nextAct ? nextAct.summary : next.label),
+            h("span.muted", fmtTime(next.start, tz)),
           )
-        : h("div.big", status.doing),
-      next ? h("div.act-next", icon("right"), h("span.muted", t("ui-overview-next")), icon(next.activity), h("span", next.label), h("span.muted", fmtTime(next.start, tz))) : null,
+        : null,
     );
   };
   paintActivity();
@@ -180,7 +211,7 @@ export async function overview(ctx: ViewCtx): Promise<HTMLElement> {
 
   // timeline
   const tlHost = h("div.tl-host");
-  const paintTimeline = () => fill(tlHost, timeline(plan), agenda(plan));
+  const paintTimeline = () => fill(tlHost, timeline(plan, { actHref }), agenda(plan, { actHref }));
   paintTimeline();
 
   // recent incidents for admins
@@ -229,11 +260,26 @@ export async function overview(ctx: ViewCtx): Promise<HTMLElement> {
   ctx.every(4000, async () => {
     if (can("status:read")) paintQueue(await api.get<Json>("/v1/queue").catch(() => ({ now: new Date().toISOString(), pending: [], running: null })));
   });
+  // her day changes when an activity is planned, moved or ends
+  const reloadLife = async () => {
+    const l = await api.get<{ plan: Plan; activities?: Act[] }>("/v1/character/life");
+    plan = l.plan;
+    acts = l.activities ?? [];
+    paintTimeline();
+    paintActivity();
+    flash(actHost, "restored");
+  };
+  ctx.on("activity_changed", (ev) => {
+    if (ev.change !== "step") reloadLife();
+    else paintActivity();
+  });
   let lastBlock = blockAt(plan, now());
   ctx.every(15000, async () => {
     const b = blockAt(plan, now());
     if (!b) {
-      plan = (await api.get<{ plan: Plan }>("/v1/character/life")).plan;
+      const l = await api.get<{ plan: Plan; activities?: Act[] }>("/v1/character/life");
+      plan = l.plan;
+      acts = l.activities ?? [];
       paintTimeline();
     }
     if (b !== lastBlock) {

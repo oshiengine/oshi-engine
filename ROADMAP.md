@@ -131,14 +131,14 @@ She keeps a coherent picture of where the user is and whether they are around.
 - [x] Fictional places made by the user, connected to the novel mode scenes
 - [x] She can pick any available way to travel, on foot included
 
-## Activities
+## 0.12 Activities
 
-- [ ] Activity tool: she starts an activity with a timer, and sets its length when she calls the tool, based on the kind of activity
-- [ ] She is told what activity she is doing at the moment
-- [ ] Used whenever she or the user decides to do something extra
-- [ ] Sub-activities inside an activity, with free time between them. Sushi at 8 is a 2 hour activity: 20 minutes walking there, 5 minutes choosing from the menu, 1 hour eating, 20 minutes walking back home
-- [ ] Activities and sub-activities can be changed or cancelled on the fly
-- [ ] A history of activities, so she can look back at what she did during the day
+- [x] Activity tool: she starts an activity with a timer, and sets its length when she calls the tool, based on the kind of activity
+- [x] She is told what activity she is doing at the moment
+- [x] Used whenever she or the user decides to do something extra
+- [x] Sub-activities inside an activity, with free time between them. Sushi at 8 is a 2 hour activity: 20 minutes walking there, 5 minutes choosing from the menu, 1 hour eating, 20 minutes walking back home
+- [x] Activities and sub-activities can be changed or cancelled on the fly
+- [x] A history of activities, so she can look back at what she did during the day
 
 ## Custom day plan
 

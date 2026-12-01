@@ -1380,6 +1380,12 @@ time.ago {
 .act-wind_down {
   --act: #8f7ee6;
 }
+.act-errand {
+  --act: #e08a5b;
+}
+.act-outing {
+  --act: #e65f8b;
+}
 .agenda {
   display: grid;
   gap: 2px;
@@ -2523,6 +2529,457 @@ label.in > .pw {
   }
   .char-grid .panel.stack > .album-card {
     flex: 1;
+  }
+}
+
+/* ---- her activities ---- */
+.tl.has-acts {
+  padding-top: 4px;
+}
+.tl-acts {
+  position: relative;
+  height: 22px;
+}
+.tl-act {
+  position: absolute;
+  left: calc(var(--s) * 100%);
+  width: calc(var(--d) * 100%);
+  min-width: 14px;
+  top: 2px;
+  bottom: 2px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  border: 2px solid var(--accent);
+  border-bottom: none;
+  border-radius: var(--r-s) var(--r-s) 0 0;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-decoration: none;
+}
+.tl-act .icon {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+.tl-act span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tl-b.pl {
+  box-shadow: inset 0 3px 0 var(--accent);
+}
+.tl-b.pl.cur {
+  box-shadow:
+    inset 0 3px 0 var(--accent),
+    inset 0 0 0 2px var(--text);
+}
+.ag-act {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 2px 84px;
+  color: var(--accent);
+  font-size: 13px;
+  text-decoration: none;
+}
+.ag-act .icon {
+  width: 14px;
+  height: 14px;
+}
+.ag-row.pl {
+  margin-left: 16px;
+}
+
+.ap-bar {
+  position: relative;
+  padding: 6px 0 2px;
+}
+.ap-track {
+  position: relative;
+  height: 40px;
+  border-radius: var(--r-m);
+  overflow: hidden;
+  background: var(--raised);
+}
+.ap-track:has(.ap-l) {
+  height: 48px;
+}
+.ap-seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--s) * 100%);
+  width: calc(var(--d) * 100%);
+  background: color-mix(in srgb, var(--act) 45%, var(--raised));
+  border-right: 1px solid var(--panel);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 0 3px;
+  overflow: hidden;
+  color: var(--text);
+  transition: opacity var(--speed);
+}
+.ap-seg[tabindex] {
+  cursor: pointer;
+}
+.ap-seg[tabindex]:hover,
+.ap-seg[tabindex]:focus-visible {
+  background: color-mix(in srgb, var(--act) 65%, var(--raised));
+}
+.ap-seg.gap {
+  background: repeating-linear-gradient(135deg, var(--raised) 0 6px, color-mix(in srgb, var(--act) 18%, var(--raised)) 6px 12px);
+}
+.ap-seg.trip {
+  background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--act) 40%, var(--raised)) 0 8px, color-mix(in srgb, var(--act) 22%, var(--raised)) 8px 12px);
+}
+.ap-seg .icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.ap-l {
+  font-size: 10.5px;
+  line-height: 1.1;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ap-seg.cur {
+  box-shadow: inset 0 0 0 2px var(--text);
+  z-index: 1;
+}
+.ap-seg.past {
+  opacity: 0.55;
+}
+.ap-done {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  pointer-events: none;
+  transition: width 1s linear;
+}
+.ap-now {
+  position: absolute;
+  top: 0;
+  bottom: -2px;
+  left: calc(var(--s) * 100%);
+  width: 2px;
+  margin-left: -1px;
+  background: var(--accent);
+  border-radius: 1px;
+  z-index: 2;
+  transition: left 1s linear;
+}
+.ap-bar.off .ap-seg {
+  opacity: 0.35;
+  filter: grayscale(1);
+}
+.ap-live {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 13px;
+  min-height: 24px;
+}
+.ap-live .icon {
+  width: 15px;
+  height: 15px;
+}
+.ap-cur {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ap-next,
+.ap-left,
+.ap-live > .muted {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.ap-pop {
+  display: grid;
+  gap: 10px;
+  min-width: 220px;
+}
+.ap-pop-h,
+.ap-mins {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ac-num {
+  width: 72px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.ac {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--r-m);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--act);
+  background: var(--panel);
+  --act: var(--accent);
+  transition: opacity var(--speed);
+}
+.ac[data-state="busy"] {
+  opacity: 0.6;
+}
+.ac.st-cancelled,
+.ac.st-done {
+  border-left-color: var(--line);
+}
+.ac-h {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.ac-h .act-ic {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  flex: none;
+}
+.ac-h .act-ic .icon {
+  width: 20px;
+  height: 20px;
+}
+.ac-title {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+.ac-title > b {
+  font-size: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ac.st-cancelled .ac-title > b {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.ac-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.ac-when,
+.ac-by,
+.ac-moved {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.ac-meta .icon {
+  width: 13px;
+  height: 13px;
+}
+.ac-with {
+  text-decoration: none;
+}
+.ac-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ac-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ac-at {
+  min-width: 0;
+}
+.ac-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.ac-note:empty {
+  display: none;
+}
+
+.af {
+  display: grid;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px dashed var(--accent);
+  border-radius: var(--r-m);
+  animation: rise 160ms ease-out;
+}
+.af-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.af-row > input[type="text"] {
+  flex: 1;
+  min-width: 140px;
+}
+.af-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+.af-kinds {
+  flex-wrap: wrap;
+}
+.af-kind-l {
+  font-weight: 600;
+  color: var(--muted);
+}
+.af-steps {
+  display: grid;
+  gap: 6px;
+}
+.af-step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.af-step > input[type="text"] {
+  flex: 1;
+  min-width: 0;
+}
+.af-step > .icon {
+  width: 10px;
+  height: 10px;
+  color: var(--muted);
+}
+.af-preview {
+  display: grid;
+  gap: 4px;
+}
+.af-prev-l {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+}
+.af-trip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.af-trip .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.acts-list,
+.acts-hist,
+.acts-cur {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+.acts-hist[data-state="busy"] {
+  opacity: 0.55;
+  transition: opacity var(--speed);
+}
+.hist-row {
+  display: grid;
+  grid-template-columns: 52px 26px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: var(--r-s);
+  border-left: 3px solid color-mix(in srgb, var(--act) 60%, transparent);
+  font-size: 13px;
+}
+.hist-row.cur {
+  background: var(--accent-soft);
+  border-left-color: var(--accent);
+}
+.hist-t {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+.hist-l {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hist-e {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.hist-act {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+}
+.hist-act .hist-t {
+  padding: 12px 8px 0;
+}
+.act-cur-wrap {
+  display: grid;
+  gap: 6px;
+}
+a.act-cur {
+  color: inherit;
+  text-decoration: none;
+}
+@media (min-aspect-ratio: 1/1) {
+  .acts-grid {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    grid-auto-flow: row;
+  }
+  .acts-grid .panel.stack > .acts-planned {
+    flex: 1;
+    min-height: 0;
+  }
+}
+@media (max-aspect-ratio: 1/1) {
+  .ag-act {
+    padding-left: 8px;
+  }
+  .ag-row.pl {
+    margin-left: 8px;
+  }
+  .ac-actions .grow {
+    display: none;
+  }
+  .hist-act {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hist-act .hist-t {
+    padding: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ap-done,
+  .ap-now,
+  .af {
+    transition: none;
+    animation: none;
   }
 }
 
