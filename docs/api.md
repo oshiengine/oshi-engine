@@ -254,7 +254,11 @@ Types: `bool`, `int`, `float`, `string`, `enum` (`options`), `list` (`item`, `le
 {"saved": true, "restart_required": false, "locked_ignored": ["llm.chat.model"]}
 ```
 
-`restart_required` is true only while `server.bind` differs from the address the API listens on. `locked_ignored` lists the paths set from env that the body tried to change; they keep their env value and nothing from env is written to `oshi.toml`. A body that does not validate, or LLM settings that cannot be built, gets a 400 with kind `config` and nothing is saved. `PUT /v1/character/profile` follows the same rules and also returns `locked_ignored`.
+`restart_required` is true only while `server.bind` differs from the address the API listens on. `locked_ignored` lists the paths set from env that the body tried to change; they keep their env value and nothing from env is written to `oshi.toml`. A body that does not validate, or LLM settings that cannot be built, gets a 400 with kind `config` and nothing is saved. `PUT /v1/character/profile` takes only the fields to change and keeps the others. `occupation` is merged key by key; lists and plain values are replaced, and `null` clears an optional field such as `gender` (a field with a default, like `age`, goes back to it). A field the profile does not have, or a value of the wrong type, gets 400 and nothing is saved. Env-locked fields follow the same rules as above and come back in `locked_ignored`:
+
+```json
+{"timezone": "Europe/Rome", "occupation": {"title": "barista"}}
+```
 
 `GET /v1/settings/locked` lists the locked paths and the variable behind each:
 

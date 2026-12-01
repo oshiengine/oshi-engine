@@ -190,6 +190,7 @@ v0.8.2 only ships the browser module as 0.7.1. Its fix from after 0.8.0 (pages a
 ## Fixes from testing by hand (0.9)
 
 - The compose service is `oshi-engine` in every compose file and in the Dokploy template. The sidecars of the full file are renamed too, to `oshi-searxng` and `oshi-browser`: the engine sits on `dokploy-network` once it has a domain, so a plain `searxng` could resolve to another stack's container. The browser module keeps its default `http://searxng:8080`; the full file sets both addresses itself.
+- `PUT /v1/character/profile` is now a merge. The roadmap also offered refusing incomplete bodies; a merge keeps the settings UI working (it sends the whole profile) and lets a script change one field. Objects (`occupation`) merge key by key; lists and values replace, so a shorter hobby list really shrinks. `null` is a value, so it clears an optional field; one whose default has a value (`age`) gets the default back, because `oshi.toml` cannot hold an empty value. A field the profile does not have is refused with 400 instead of being dropped, so a typo does not look like a save. Locked fields go through the same save as `PUT /v1/settings` and are listed in `locked_ignored`.
 - Existing Dokploy installs must move their domains to `oshi-engine` before the next deploy, because Dokploy refuses a domain whose service is missing. The volume keeps its name and Dokploy's `--remove-orphans` removes the old container. The upgrade note is in `deployment.md` and the wiki guide.
 
 ## For the owner to do by hand

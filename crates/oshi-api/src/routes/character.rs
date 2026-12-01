@@ -48,14 +48,46 @@ pub async fn get_profile(State(s): State<ApiState>, auth: Auth) -> ApiResult<Jso
     to_json(p)
 }
 
+/// Puts the fields of `patch` onto `base`. Objects merge key by key;
+/// lists, values and `null` replace. A key `base` lacks is refused, so a
+/// typo is not dropped without a word.
+fn merge_into(base: &mut Value, patch: Value, path: &str) -> Result<(), Error> {
+    match (base, patch) {
+        (Value::Object(b), Value::Object(p)) => {
+            for (k, v) in p {
+                let at = format!("{path}.{k}");
+                let slot = b
+                    .get_mut(&k)
+                    .ok_or_else(|| Error::invalid(format!("unknown field `{at}`")))?;
+                merge_into(slot, v, &at)?;
+            }
+            Ok(())
+        }
+        (slot, v) => {
+            *slot = v;
+            Ok(())
+        }
+    }
+}
+
+/// Changes the fields in the body and keeps the rest. Env-locked fields
+/// keep their value and are listed in `locked_ignored`.
 pub async fn put_profile(
     State(s): State<ApiState>,
     auth: Auth,
-    Json(p): Json<CharacterProfile>,
+    Json(patch): Json<Value>,
 ) -> ApiResult<Json<Value>> {
     auth.require(Scope::CharacterWrite)?;
+    if !patch.is_object() {
+        return Err(crate::ApiError(Error::invalid(
+            "the profile must be a JSON object",
+        )));
+    }
     let mut cfg = s.engine.config();
-    cfg.character = p;
+    let mut merged = serde_json::to_value(&cfg.character).map_err(Error::from)?;
+    merge_into(&mut merged, patch, "character")?;
+    cfg.character = serde_json::from_value::<CharacterProfile>(merged)
+        .map_err(|e| Error::invalid(format!("profile: {e}")))?;
     let applied = s.engine.apply_config(cfg).await?;
     to_json(json!({ "saved": true, "locked_ignored": applied.locked_ignored }))
 }
