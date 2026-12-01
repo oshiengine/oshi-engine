@@ -216,8 +216,9 @@ const EXTENSION_FILE_TYPES: [&str; 12] = [
     "css", "svg", "png", "jpg", "jpeg", "gif", "webp", "avif", "woff", "woff2", "ttf", "otf",
 ];
 
-/// `wasm` allows WebAssembly to compile (no JS eval): the novel part needs
-/// it for Cubism Core, which carries its runtime as WebAssembly. `tiles`
+/// `wasm` allows WebAssembly to compile (no JS eval): the novel part and
+/// the avatar preview in the settings part need it for Cubism Core, which
+/// carries its runtime as WebAssembly. `tiles`
 /// is the map tile origin the settings part may load images from.
 fn csp(host: Option<&str>, wasm: bool, tiles: Option<&str>) -> String {
     let connect = match host {
@@ -256,7 +257,8 @@ fn finish_part(
     tiles: Option<&str>,
 ) -> Response {
     let tiles = tiles.filter(|_| part == "settings");
-    finish_with(resp, host, immutable, part == "novel", tiles)
+    let wasm = part == "novel" || part == "settings";
+    finish_with(resp, host, immutable, wasm, tiles)
 }
 
 fn finish_with(

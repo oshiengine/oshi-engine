@@ -196,6 +196,22 @@ pub async fn active(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Val
     Ok(Json(v))
 }
 
+/// Any avatar with signed URLs and its runtimes, for the preview.
+pub async fn view(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    require_admin(&auth)?;
+    let a = s.engine.avatar_view(&id).await?;
+    let need = s.engine.avatar_runtime(&a.model);
+    let mut v = serde_json::to_value(a).map_err(Error::from)?;
+    v["runtime"] = serde_json::to_value(need).map_err(Error::from)?;
+    v["enabled"] = json!(true);
+    v["active"] = json!(s.engine.config().avatar.active_model() == Some(id.as_str()));
+    Ok(Json(v))
+}
+
 /// `GET /v1/live2d/active`: the active avatar when it is a Live2D model.
 pub async fn active_live2d(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
     auth.require(Scope::CharacterRead)?;

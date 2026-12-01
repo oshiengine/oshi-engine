@@ -2,6 +2,7 @@
 
 import type { View } from "../view";
 import { activities } from "./activities";
+import { avatars } from "./avatars";
 import { character } from "./character";
 import { contacts } from "./contacts";
 import { keys } from "./keys";
@@ -35,6 +36,7 @@ export const PAGES: Page[] = [
   { id: "activities", icon: "flag", label: "ui-nav-activities", scope: "users:read", view: activities },
   { id: "memory", icon: "memory", label: "ui-nav-memory", scope: "memory:read", primary: true, view: memory },
   { id: "places", icon: "pin", label: "ui-nav-places", scope: "character:read", view: places },
+  { id: "avatars", icon: "spark", label: "ui-nav-avatars", scope: "character:read", view: avatars },
   { id: "models", icon: "models", label: "ui-nav-models", scope: "settings:read", view: models },
   { id: "modules", icon: "modules", label: "ui-nav-modules", scope: "modules:read", view: modules },
   { id: "keys", icon: "keys", label: "ui-nav-access", scope: "keys:manage", view: keys },

@@ -644,9 +644,21 @@ impl Engine {
     /// The active avatar with a signed URL for its files, under `prefix`
     /// (`/v1/avatars/files/` or the old `/v1/live2d/files/`).
     pub async fn avatar_active_view(&self, prefix: &str) -> Result<Option<ActiveAvatar>> {
-        let Some(mut model) = self.avatar_active() else {
+        let Some(model) = self.avatar_active() else {
             return Ok(None);
         };
+        self.avatar_view_of(model, prefix).await.map(Some)
+    }
+
+    /// Any avatar with signed URLs, for the preview.
+    pub async fn avatar_view(&self, id: &str) -> Result<ActiveAvatar> {
+        let model = self
+            .read_avatar(id)
+            .ok_or_else(|| oshi_core::Error::not_found(format!("avatar {id}")))?;
+        self.avatar_view_of(model, "/v1/avatars/files/").await
+    }
+
+    async fn avatar_view_of(&self, mut model: Avatar, prefix: &str) -> Result<ActiveAvatar> {
         if let Some(o) = self.outfit(&model.id).await
             && model.spine_skins().contains(&o)
         {
@@ -657,7 +669,7 @@ impl Engine {
             .await?;
         let base_url = format!("{prefix}{token}/");
         let cfg = self.config().avatar;
-        Ok(Some(ActiveAvatar {
+        Ok(ActiveAvatar {
             url: match model.kind {
                 AvatarKind::Spine => base_url.clone(),
                 _ => format!("{base_url}{}", model.model_file),
@@ -668,7 +680,7 @@ impl Engine {
             model,
             scale: cfg.scale,
             emotion_expressions: cfg.emotion_expressions,
-        }))
+        })
     }
 
     /// A file of an avatar, for the signed URL route.

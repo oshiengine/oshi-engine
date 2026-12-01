@@ -354,6 +354,11 @@ v0.8.2 only ships the browser module as 0.7.1. Its fix from after 0.8.0 (pages a
 - Gestures: a tap is a press that moves at most 10 px; a pat is a stroke with two or more changes of direction. A drag on an avatar with `drag` parts moves those parts and is neither, unless it barely moved.
 - Following the pointer on Spine moves bones after the animations are applied and before the world transform, eased, and resets them to the setup pose each frame first, so bones no animation keys do not drift. With nothing chosen, IK targets named like look, aim, eye or head are used first, then `head`, `neck` and eye bones by name. Moves are small (6% of the avatar height for targets, a quarter of that for eyes, 10 degrees for a head), so a rig without good names still looks natural.
 - Drag on Live2D maps the listed parameters over their whole range: the first with sideways drags, the next with up and down drags, alternating. That covers the usual pairs (`ParamAngleX`, `ParamAngleY`) without asking the owner for an axis per parameter.
+- The preview is its own view (`#avatars`) rather than a section of the settings form: it needs a stage and room for every name of the rig, and the form fields under `#settings/avatar` stay for the numbers. Both link to each other.
+- The settings part now gets `'wasm-unsafe-eval'` too, for Cubism Core in the preview. It allows WebAssembly only, not JS `eval`, and scripts still come from the same origin; the alternative was an iframe of the novel part, which would have split one view across two parts and two logins.
+- `GET /v1/avatars/{id}/view` signs URLs for any avatar, not only the active one, so an import can be tried before it becomes hers. Admins only, like uploads.
+- A dropped or picked folder is zipped in the browser (stored, no compression) and sent like a zip, so the engine has one import path. Textures are already compressed, and the size limit applies to the unpacked size anyway.
+- On 1:2 the preview's three panels are tabs, but the "what it can do" tab keeps a smaller stage pinned above the list: pressing a play button where the result cannot be seen would break the rule that the eye should not have to travel.
 - Avatar ids `active`, `runtimes` and `files` are skipped (`-2` is added), since they are routes under `/v1/avatars/`.
 
 ## For the owner to do by hand

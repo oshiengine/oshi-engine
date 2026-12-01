@@ -14,7 +14,7 @@ import type { EngineEvent, Me, Outbound, Receipt, UiInfo } from "@shared/types";
 import { Dock } from "./dock";
 import { icon, kindIcon } from "./icons";
 import { Avatar } from "./avatar";
-import { Toucher } from "./touch";
+import { Toucher } from "@shared/avatar/touch";
 import { blocked, signIn } from "./login";
 import { live2dHint, menuButton } from "./menu";
 import { Backlog, Panel, type PanelKind, mapView } from "./panels";

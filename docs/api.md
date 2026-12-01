@@ -147,6 +147,7 @@ PUT      /v1/avatars/runtimes/spine/{version}  owner: raw spine-webgl.js body, ?
 DELETE   /v1/avatars/runtimes/spine/{version}  admin
 GET      /v1/avatars/runtimes/spine-{v}.js     public: a Spine build for the browser
 PUT      /v1/avatars/{id}/rig                  admin: names the browser read from binary Spine skeletons
+GET      /v1/avatars/{id}/view                 admin: any avatar with signed URLs and its runtimes, for the preview
 GET/POST /v1/live2d/models, GET/PATCH/DELETE /v1/live2d/models/{id}, GET /v1/live2d/active,
 GET      /v1/live2d/files/…, /v1/live2d/core, /v1/live2d/core/fetch, /v1/live2d/core.js
                                                the routes of before 0.16, kept for older clients (novel.md)
@@ -185,7 +186,7 @@ Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'
   frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'
 ```
 
-Pages of the novel part get `script-src 'self' 'wasm-unsafe-eval'`. Cubism Core carries its runtime as WebAssembly, and browsers only compile it with that keyword. It allows WebAssembly, not JS `eval`, and scripts still have to come from the same origin.
+Pages of the novel and settings parts get `script-src 'self' 'wasm-unsafe-eval'`. Cubism Core carries its runtime as WebAssembly, and browsers only compile it with that keyword. It allows WebAssembly, not JS `eval`, and scripts still have to come from the same origin.
 
 Files under `assets/` get `Cache-Control: public, max-age=31536000, immutable`, so their names must change with their content (Vite does this). Everything else, `index.html` included, gets `no-cache`.
 

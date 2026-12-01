@@ -185,7 +185,7 @@ The engine does not decrypt game files and has no extractor. Rigs from games tha
 
 The engine reads motion groups (with counts and durations), expression names and hit areas from a Live2D model. `PATCH /v1/avatars/{id}` sets `name`, `notes` (a short text per expression, group, `group:index`, Spine animation or skin, "a small bow", that she sees in the `act` description), `idle` (the idle motion group or animation, when it is not the default; an empty string clears it) and, for Spine, `skeletons`: per skeleton id `order`, `x` and `y` (in stage heights, -2 to 2), `scale` (0.05 to 10), `hidden` and `pma`.
 
-`avatar.model` selects the active avatar (`oshi avatar use <id>`, or the settings UI). Deleting the active avatar clears it. Other settings: `avatar.scale`, `avatar.idle_motion_group` (default `Idle`, played by the client when nothing else plays; a model with no `Idle` group but one starting with `idle` uses that), `avatar.emotion_expressions` (emotion → expression name). All apply live; clients hear `avatar_changed`.
+`avatar.model` selects the active avatar (`oshi avatar use <id>`, or "Make it hers" in the Avatars view of the settings UI, `frontend.md`). The Avatars view is where an import is tried right away: the avatar plays on a stage, every motion, animation, expression and outfit has a button and a field for its note, and the touch areas, following, skeletons and alpha can be tried and changed there. Deleting the active avatar clears it. Other settings: `avatar.scale`, `avatar.idle_motion_group` (default `Idle`, played by the client when nothing else plays; a model with no `Idle` group but one starting with `idle` uses that), `avatar.emotion_expressions` (emotion → expression name). All apply live; clients hear `avatar_changed`.
 
 Data from before 0.16 under `<data>/live2d/` moves to `<data>/avatars/` and `<data>/runtimes/cubism-core/` on the first start.
 
@@ -210,7 +210,7 @@ Cubism Core (`live2dcubismcore.min.js`) is proprietary Live2D software:
 
 The engine checks it looks like Cubism Core (text, names `Live2DCubismCore`, at most 8 MB), stores it in `<data>/runtimes/cubism-core/` and serves it at `GET /v1/avatars/runtimes/cubism-core.js` without a key (`text/javascript`, cached a day). `GET /v1/avatars/runtimes/cubism-core` reports `installed`, `size`, `sha256`, `installed_at`, `source_url`. The license allows redistributing this file with a product; the owner accepts it on their own install, and the novel UI shows the license link next to the fetch button.
 
-Cubism Core compiles WebAssembly, so pages of the novel part get `script-src 'self' 'wasm-unsafe-eval'`. Other parts keep `script-src 'self'`.
+Cubism Core compiles WebAssembly, so pages of the novel part, and of the settings part for its preview, get `script-src 'self' 'wasm-unsafe-eval'`. Other parts keep `script-src 'self'`.
 
 Spine plays each version on its own official `spine-webgl` build, since Spine data loads only in a runtime with the same major and minor version. The builds are under the Spine Runtimes License (`https://esotericsoftware.com/spine-runtimes-license`), which lets software use them only for people who hold their own Spine Editor license, so they are never shipped either:
 
@@ -329,6 +329,7 @@ GET    /v1/avatars/{id}                character:read   Avatar
 POST   /v1/avatars?name=               admin   raw zip → 201 Avatar   (413 over the size limit)
 PATCH  /v1/avatars/{id}                admin   {"name"?, "notes"?, "idle"?, "talk"?, "skin"?, "follow"?, "drag"?, "skeletons"?} → Avatar
 PUT    /v1/avatars/{id}/rig            admin   {"skeletons": {id: Rig}} → Avatar
+GET    /v1/avatars/{id}/view           admin   ActiveAvatar of any avatar, with "active", for the preview
 DELETE /v1/avatars/{id}                admin   {"deleted": true}
 GET    /v1/avatars/active              character:read   ActiveAvatar
 GET    /v1/avatars/files/{token}/{*path}   public, signed

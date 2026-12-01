@@ -3,10 +3,9 @@
 // shows a ring where it happened, and tells the engine. Dragging moves the
 // parts the owner marked to follow a drag.
 
-import { h } from "@shared/dom";
-import { areas, reaction } from "@shared/avatar/view";
-import type { Mounted } from "@shared/avatar/view";
-import type { AvatarInfo } from "@shared/avatar/types";
+import { h } from "../dom";
+import type { AvatarInfo } from "./types";
+import { type Mounted, areas, reaction } from "./view";
 
 /** Movement that still counts as a tap, px. */
 const TAP_SLOP = 10;
@@ -21,7 +20,7 @@ export class Toucher {
   constructor(
     private stage: HTMLElement,
     private get: () => { m: Mounted; model: AvatarInfo } | null,
-    private onTouch: (area: string, g: Gesture) => void,
+    private onTouch: (area: string, g: Gesture, reacted: string | null) => void,
   ) {
     stage.addEventListener("pointermove", (e) => this.move(e), { passive: true });
     stage.addEventListener("pointerdown", (e) => this.start(e));
@@ -81,7 +80,7 @@ export class Toucher {
     if (r?.group) cur.m.r.motion(r.group, Math.floor(Math.random() * (cur.model.motions.find((m) => m.group === r.group)?.count || 1)));
     if (r?.tracks?.length) cur.m.r.tracks(r.tracks);
     this.ring(e.clientX, e.clientY, g);
-    this.onTouch(area, g);
+    this.onTouch(area, g, r?.group ?? r?.tracks?.[0]?.animation ?? null);
   }
 
   private cancel() {

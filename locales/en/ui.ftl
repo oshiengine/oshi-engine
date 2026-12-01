@@ -108,6 +108,7 @@ ui-nav-access = Access
 ui-nav-updates = Updates
 ui-nav-watcher = Watcher
 ui-nav-places = Places
+ui-nav-avatars = Avatars
 ui-nav-activities = Activities
 ui-nav-settings = Settings
 ui-part-chat = Chat
@@ -899,6 +900,83 @@ chat-password-wrong = The current password is wrong
 chat-password-changed = Password changed. Other sessions signed out: { $n }
 
 # Places and travel
+ui-avatar-list = Avatars
+ui-avatar-preview = Preview
+ui-avatar-rig = What it can do
+ui-avatar-settings = Avatar settings
+ui-avatar-none = No avatar yet
+ui-avatar-start = Drop an avatar to see it here
+ui-avatar-pick = Pick an avatar to try it
+ui-avatar-kind-live2d = Live2D
+ui-avatar-kind-spine = Spine
+ui-avatar-kind-cubism2 = Live2D Cubism 2
+ui-avatar-hers = Hers
+ui-avatar-use = Make it hers
+ui-avatar-delete = Delete
+ui-avatar-name = Name
+ui-avatar-drop = Drop a rig here
+ui-avatar-drop-hint = A zip or a folder, as the extractor wrote it: Live2D (.model3.json, .moc3) or Spine (.skel or .json, .atlas, pages)
+ui-avatar-pick-zip = Zip
+ui-avatar-pick-folder = Folder
+ui-avatar-play = Play it
+ui-avatar-note = Describe it for her
+ui-avatar-idle = Idle
+ui-avatar-talk = While she speaks
+ui-avatar-skin = Outfit
+ui-avatar-auto = Found by name
+ui-avatar-none-set = None
+ui-avatar-default = Default
+ui-avatar-animations = Animations
+ui-avatar-animations-hint = Tap one to play it. A short description tells her what it looks like.
+ui-avatar-reading = The names of binary skeletons are read while the preview plays.
+ui-avatar-pair = Plays its action and mouth halves together
+ui-avatar-skins = Outfits
+ui-avatar-skins-hint = She can change into these and keeps them on.
+ui-avatar-motions = Motions
+ui-avatar-expressions = Expressions
+ui-avatar-expressions-hint = Faces she can make while she talks.
+ui-avatar-touch = Touch areas
+ui-avatar-touch-hint = Tap or stroke her in the preview to try them.
+ui-avatar-touch-none = This rig has no touch areas.
+ui-avatar-touched = { $gesture ->
+    [pat] Patted
+   *[other] Tapped
+} { $area }: { $anim }
+ui-avatar-touched-none = { $gesture ->
+    [pat] Patted
+   *[other] Tapped
+} { $area }: no reaction in the rig
+ui-avatar-follow-title = Following
+ui-avatar-follow = Follow the pointer
+ui-avatar-follow-auto = Found by name
+ui-avatar-follow-live2d = Her head and eyes follow the pointer through the model's own parameters.
+ui-avatar-drag = Follow a drag
+ui-avatar-drag-none = None
+ui-avatar-skeletons = Skeletons
+ui-avatar-skeletons-hint = Drawn from top to bottom: the first is at the back.
+ui-avatar-back = Further back
+ui-avatar-front = Further front
+ui-avatar-show = Show
+ui-avatar-hide = Hide
+ui-avatar-size = Size
+ui-avatar-pma = Alpha
+ui-avatar-pma-on = Premultiplied
+ui-avatar-pma-off = Straight
+ui-avatar-pma-atlas = from the atlas
+ui-avatar-pma-guess = guessed
+ui-avatar-pma-owner = set by you
+ui-avatar-skipped = { $n ->
+    [one] One file was left out
+   *[other] { $n } files were left out
+}
+ui-avatar-needs-runtime = It plays once its runtime is installed
+ui-avatar-runtime-core = Cubism Core is missing
+ui-avatar-runtime-core-note = Proprietary Live2D software, downloaded from Live2D.
+ui-avatar-runtime-spine = Missing: { $list }
+ui-avatar-runtime-spine-note = Licensed by Esoteric Software for people who own a Spine Editor license.
+ui-avatar-runtime-owner = The owner installs it.
+ui-avatar-license = License
+ui-avatar-accept-fetch = Accept and download
 ui-places-list = Places
 ui-places-where = Where
 ui-places-try = Try a route
