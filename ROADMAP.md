@@ -107,6 +107,106 @@ Every milestone follows these rules:
 - [x] She knows the user's plans and can follow up on them
 - [x] Her own schedule exported as a read-only calendar
 
+## Orientation
+
+She keeps a coherent picture of where the user is and whether they are around.
+
+- [ ] The user's online status is tracked, so when she checks her phone she can see whether the user is online
+- [ ] Novel mode: she sees the user when they are in the same scene, and recognizes a message sent from the phone while the user is standing in front of her
+- [ ] Novel mode: when the user says they are going to a certain place, she remembers it
+- [ ] The novel and chat pages time out: a user who forgets the page open goes idle
+
+## Travel
+
+- [ ] Travel tool: she works out how long it takes to get from one place to another
+- [ ] Real places, with routes from OpenStreetMap data
+- [ ] Fictional places made by the user, connected to the novel mode scenes
+- [ ] She can pick any available way to travel, on foot included
+
+## Activities
+
+- [ ] Activity tool: she starts an activity with a timer, and sets its length when she calls the tool, based on the kind of activity
+- [ ] She is told what activity she is doing at the moment
+- [ ] Used whenever she or the user decides to do something extra
+- [ ] Sub-activities inside an activity, with free time between them. Sushi at 8 is a 2 hour activity: 20 minutes walking there, 5 minutes choosing from the menu, 1 hour eating, 20 minutes walking back home
+- [ ] Activities and sub-activities can be changed or cancelled on the fly
+- [ ] A history of activities, so she can look back at what she did during the day
+
+## Custom day plan
+
+The owner shapes her week instead of picking one occupation. What is left open is still generated, the same way for a given seed and date.
+
+- [ ] Her week is a list of blocks edited in the settings UI. Each block has a title, the days it repeats on, a start and end time, a commute before and after it when there is one, her availability (how often she checks the phone and how long her availability windows last), and a prompt she reads while she is in it
+- [ ] Presets to start from: full-time job, part-time job, side hustle, school or university, shift work, gym, classes, family time, free time, sleep. A preset fills in every field and the owner changes what they want
+- [ ] Several at once: a part-time job in the morning and a side hustle in the evening, classes twice a week
+- [ ] Repeats beyond every week: every other week, the first Monday of the month, a date range such as an exam period or a holiday, and one-off changes for a single day
+- [ ] A little randomness per block, so the times move by a few minutes from day to day and a block can be skipped now and then
+- [ ] Each block can name the novel mode scene she is in, instead of matching scenes by activity
+- [ ] The generator fills the rest around the fixed blocks: sleep, meals, chores, evenings out
+- [ ] The week preview in the Character view shows fixed and generated blocks apart, and a click on a block opens it for editing
+- [ ] The current `character.occupation` settings become her first block, so existing installs keep the same week
+
+## Contact list
+
+She has a contact for every person she knows: the users of the engine, and people who exist only in her life, like friends, family and coworkers.
+
+- [ ] Each contact holds what she thinks of the person, the relationship, the memories tied to them, the apps she can reach them on, and where they live
+- [ ] The relationship values and her notes about each user (`memory/users/<id>.md`) move into the contact, with nothing lost on the way
+- [ ] Apps come from the accounts linked to the user. People who are not users have no app, so she can talk about them and plan with them but cannot write to them
+- [ ] She can look people up while she talks (who is this, when did we last see each other) and the list is updated after conversations, like the profiles today
+- [ ] The owner sees and edits the contacts in the settings UI, and can add the people of her life by hand
+
+## Random events
+
+- [ ] Now and then the engine asks the model to put an event in her calendar. How often depends on how active her social life is (`sociability`, her mood, how busy her week already is), and the roll comes from the seed and the date like the rest of her life
+- [ ] The event fits around her day plan and shows up in her schedule and in her calendar feed
+- [ ] For a social event she may invite people from her contact list. A user is invited on one of the apps she has for them and can say yes or no; the answer goes in the event
+- [ ] She talks about her events before and after they happen, and what happened there becomes a memory
+
+## Avatars from games
+
+Her model in novel mode can be a Live2D or a Spine rig taken from a gacha game, imported as the extractor wrote it and shown without setup. Most of the games people take rigs from use Spine: NIKKE, Blue Archive, Brown Dust 2, Last Origin, and Azur Lane for its dynamic skins and chibis. Live2D covers Azur Lane's Live2D skins, MementoMori, Path to Nowhere and Reverse: 1999.
+
+- [ ] Live2D becomes one kind of avatar. Settings, the feature switch, routes, events and CLI get `avatar` names; the `live2d` names keep working
+- [ ] Spine import: a zip or a dropped folder with `.skel` or `.json`, `.atlas` and its texture pages. Unity suffixes (`.skel.bytes`, `.atlas.txt`, `.asset`) are stripped and files are recognised by their content
+- [ ] The Spine version comes from the skeleton (binary header or `skeleton.spine`), premultiplied alpha from the atlas (`pma:`; for 3.x atlases a guess the owner can flip in the preview)
+- [ ] One avatar can hold several skeletons drawn in order: a Blue Archive memorial lobby with its background, Azur Lane's `_T`, `_B` and `_M` parts
+- [ ] Spine 3.6 to 4.2, each version played by its own official `spine-webgl` build, because Spine data only loads in a runtime with the same major and minor version. Newer versions are added when games move to them
+- [ ] The Spine runtime is never shipped. The owner accepts the Spine Runtimes License once, and the engine downloads the builds the imported avatars need and serves them, like Cubism Core
+- [ ] `act` on Spine rigs: animations instead of motion groups, played on their track (Blue Archive pairs `_A` and `_M` animations on two tracks), skins as outfits. Idle and talk animations are found by name and can be changed
+- [ ] Her mouth moves while she speaks: the talk animation or mouth slot on Spine, the lip sync parameters on Live2D
+- [ ] Live2D exports from AssetStudioMod (`model3.json` with `motion3.json`) import as they are. Azur Lane and MementoMori keep their motions as Unity AnimationClips, which that export converts
+- [ ] Touch: tap and head-pat areas from the rig (Live2D hit areas, Spine bounding boxes and touch or pat animations). The rig reacts, and she is told what the user did
+- [ ] Head and eyes follow the pointer on both kinds. Parameters or bones the owner marks follow a drag, for rigs like Azur Lane's skins with full parameter control
+- [ ] Preview in the settings UI: the avatar plays right after the import, with its animations, expressions and touch areas to try and to describe for her
+- [ ] Cubism 2 models (`.moc`, `.model.json`) through the legacy Live2D runtime, with the runtime file uploaded by the owner. None of the games above needs it
+
+The engine does not decrypt game files. NIKKE (part of its bundles), Path to Nowhere and Reverse: 1999 encrypt or pack their assets, so their rigs have to be extracted with community tools first.
+
+## Availability windows
+
+When she picks up the phone, reads the messages and decides to answer, she stays at the phone for a while.
+
+- [ ] Deciding to answer opens an availability window. Inside it there is no reply delay, only the time it takes to type, because the phone is already in her hand
+- [ ] The length of the window follows how available she is at that moment: hours on a free evening, a single message during a quick look at work, or no window at all when she can only say she is busy and will check later
+- [ ] "I'll check later" is a promise she keeps: she comes back to the chat when her availability allows, and a new window opens from there
+
+## Logs and debugging
+
+- [ ] Message log: every message in and out, on every platform and for every user, in one list in the settings UI, filtered by user, platform and chat
+- [ ] Debug mode, off by default: logs everything the engine does (prompts, model answers, tool calls, life and scheduler decisions, the delays it rolls), readable in the settings UI and in the log file. Keys and passwords stay masked
+
+## Reliability
+
+- [ ] Watcher: slow responses. A model call that goes over a set time to its first token or to its end is recorded as an incident
+- [ ] Fallback model in the settings for each model route (chat, background, vision, transcription), used when the provider fails after its retries or answers too slowly. Each switch to the fallback shows up as a watcher incident
+
+## Privacy
+
+- [ ] Privacy policy page, served by the engine and linked from every UI part and the sign-in card. The owner edits the text, starting from a template that lists what is stored and which providers receive it
+- [ ] GDPR: each person can download everything held about them (messages, memories, profile, calendar data) and delete it; consent is asked before anything optional is recorded; retention periods for each kind of data, debug logs and replays included
+- [ ] User experience tracking, off by default: mouse movements, clicks, scrolling and session replays from the web UI parts, kept on the owner's server to help improve the platform. When it is on, people are asked for consent first
+
 ## Later modules
 
 - [ ] Discord bot
@@ -130,3 +230,13 @@ Every milestone follows these rules:
 - [ ] `oshi life preview`: simulate a week on a manual clock and print presence and initiatives
 - [ ] More locales
 - [ ] Optional TLS for bare-metal installs without a reverse proxy (Dokploy and Docker setups use Traefik)
+- [ ] Many chat messages in a row while she is offline give a chance that she picks up the phone to check. The chance is rolled once; if it fails, more messages do not roll it again. Today each message rolls its own reply delay and the earliest one wins, so more messages make her answer sooner
+
+## Fixes
+
+General problems and bugs found while testing the app by hand. Not tied to a milestone.
+
+- [ ] Two engines polling the same Telegram bot token split the messages between them without telling anyone. Telegram answers `getUpdates` with 409 Conflict, the module only logs a warning every 10 seconds and keeps reporting itself connected, so each message lands on whichever instance polled first. Detect the 409, mark the module as failing with "another instance is using this bot token", and show it in `oshi status`, `oshi doctor` and the settings overview
+- [ ] `PUT /v1/character/profile` replaces the whole profile, and `CharacterProfile` has `#[serde(default)]`, so any field missing from the body is silently reset to its default (time zone `UTC`, name `Oshi`, age 24). Reject incomplete bodies, or make the route a merge
+- [ ] Deleting a user leaves their chats and messages behind with `user_id` set to null. They still show in `GET /v1/chats` and can still reach her memory, and there is no `DELETE /v1/chats/{id}`. Delete a user's private chats with them, and add a route to delete a chat
+- [ ] The compose service is called `engine`. Dokploy puts every routed service on the shared `dokploy-network`, where the bare service name becomes a DNS alias other stacks can resolve by mistake. Rename it to `oshi-engine` in the three compose files and the Dokploy template

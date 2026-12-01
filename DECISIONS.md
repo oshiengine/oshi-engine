@@ -128,6 +128,15 @@ Choices made while working through the roadmap without the owner at hand. Each e
 - Every model profile prompt is written for texting ("no actions in asterisks"). In novel chats the novel section now says those rules do not apply face to face, instead of keeping a second set of profile prompts.
 - Mistral Small 3.2 on OpenRouter would agree to walk somewhere without calling `go_to`. A short line at the very end of the prompt in novel chats (`novel_close.md`) fixed it in the live runs that followed. Motion names a model types as an action are turned into an animation and removed from the line.
 
+## Avatars from games (planned)
+
+- The owner wants rigs from gacha games to work as dropped in. Live2D alone covers only some of them, so Live2D stays and Spine is added next to it, both as kinds of one avatar.
+- Versions in extracted files (checked November 2026, community asset repositories can lag the games): NIKKE Spine 4.0 and 4.1; Blue Archive Spine 3.8 for older standing art and 4.2 for memorial lobbies and new art; Brown Dust 2 Spine 4.1, now 4.2; Azur Lane Spine 3.6 for chibis, 3.8 for dynamic skins, Live2D Cubism 3+ for Live2D skins; MementoMori, Path to Nowhere and Reverse: 1999 Live2D Cubism 3+. Last Origin uses Spine of an unknown version. Echocalypse is said to use Live2D, with no file to confirm it. None of them uses Cubism 2.
+- A Spine runtime reads only data of its own major and minor version, so each version gets its own runtime. Converting old data to 4.2 can change how animations play, so it is not done.
+- Spine rigs play on the official `spine-webgl` builds in their own canvas, outside PixiJS: `spine-pixi-v8` reads only 4.2 and newer, and `pixi-spine` stops at PixiJS 7. The builds exist for every version needed (GitHub branch builds for 3.6 to 3.8, npm `dist/iife` for 4.x), use no `eval`, and all define a global `spine`, so the page keeps one per version.
+- The Spine Runtimes License allows software built on the runtimes only for users who have their own Spine Editor license, unless the distributor holds one and meets Section 2 of the editor license. An open-source, self-hosted engine cannot cover its users that way, so the runtime is handled like Cubism Core: never in the repository, release or image, downloaded after the owner accepts the license, with the license link next to the button.
+- The engine imports files the owner already has. It has no extractor and does not decrypt game bundles.
+
 ## Browser module (0.7)
 
 - The per-user permission is the existing `browser` feature (off by default). The module adds no allow list of its own; `user_limits` only changes limits for some people.
