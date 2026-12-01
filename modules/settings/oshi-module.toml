@@ -1,10 +1,10 @@
 [module]
 id = "settings"
 name = "Settings"
-version = "0.9.0"
+version = "0.10.0"
 kind = "ui"
 description = "The settings UI: character, users, memory, models, modules, keys and updates."
-engine = ">=0.8.3"
+engine = ">=0.10.0"
 
 # No [entry]: the engine serves the files itself.
 [ui]
