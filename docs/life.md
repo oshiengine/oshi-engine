@@ -62,6 +62,12 @@ It is zero during the user's quiet hours (`life.user_quiet_hours`, in the user's
 
 A calendar follow-up (`calendar.md`) is an initiative too, with the reason `calendar_follow_up`. `LifeSim::may_follow_up` applies the same limits without the roll, and asks that her availability is above 0.25.
 
+Novel mode greetings (`novel.md`, Who she sees) use the reason `walked_in`. `LifeSim::may_greet` applies the daily maximum, the gap since her last initiative and the user's quiet hours, without the roll; a recent message does not block it and her availability does not matter, since they are in front of her.
+
+## People's presence
+
+When she picks up the phone (a reply, a check-back, writing first), "Right now" says what the app shows of the person, as the real app would: "Ana is online on the web chat right now.", "Ana has the web chat open but has been away from it for 12 minutes." (web chat and modules that report presence), "Ana was last seen on Telegram at 15:20." (Telegram shows online and last seen), and "Ana is also online on Telegram right now." for other apps. Novel mode, the terminal and email show nothing. The rules for online, idle and offline are in `api.md`, People online; the life tick re-checks them.
+
 ## Stepping the clock by hand
 
 The ticker runs every `life.tick_seconds` of real time. Simulations on a `ManualClock` set it high (a day) and drive the tick themselves: move the clock, call `Engine::tick_life_once(step)`, then wait until `Engine::is_idle()` (no turn running or ready, background worker empty). `tick_life_once` returns a `TickReport` with the goodbye and initiative jobs it scheduled and the number of chat sessions it closed. `Engine::pending_jobs()` lists the jobs still waiting, so a test can jump the clock straight to the next due reply. `live_week` in the harness works this way.

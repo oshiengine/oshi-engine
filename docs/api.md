@@ -64,9 +64,10 @@ GET  /v1/events                                events:subscribe (WebSocket)
 POST /v1/modules/hello                         module key for itself, or admin
 GET  /v1/modules/self/settings                 module-level key only
 POST /v1/modules/self/health                   module-level key only: whether its service works
+POST /v1/modules/self/presence                 module-level key only: whether an account on its platform is online
 
 GET/POST          /v1/users                    users:read / users:write
-GET/PATCH/DELETE  /v1/users/{id}             DELETE takes their chats and memories too, see below
+GET/PATCH/DELETE  /v1/users/{id}             DELETE takes their chats and memories too, see below; GET adds presence and whereabouts
 POST              /v1/users/{id}/identities                          users:write (owner's accounts: owner only)
 POST              /v1/users/{id}/link-codes   users:write, or a user key for itself (owner's: owner only)
 DELETE            /v1/users/{id}/identities/{platform}/{external_id}   only an account of {id}
@@ -153,10 +154,11 @@ Files under `assets/` get `Cache-Control: public, max-age=31536000, immutable`, 
 {"version": "0.1.0", "serve_ui": true, "public_url": "https://oshi.example.com",
  "parts": [
    {"id": "chat", "module": "webchat", "route": "/", "url": "https://oshi.example.com/", "standalone": true, "own_domain": false},
-   {"id": "settings", "module": "settings", "route": "/settings", "url": "https://admin.example.com/", "standalone": true, "own_domain": true}]}
+   {"id": "settings", "module": "settings", "route": "/settings", "url": "https://admin.example.com/", "standalone": true, "own_domain": true}],
+ "client_idle_minutes": 10}
 ```
 
-`id` is `chat`, `novel`, `settings` or the module id. `url` is the part's own URL when it has its own domain, else `public_url` + route, else just the route; it always ends with `/`. `public_url` is null when unset. With `serve_ui` off, `parts` is empty.
+`id` is `chat`, `novel`, `settings` or the module id. `url` is the part's own URL when it has its own domain, else `public_url` + route, else just the route; it always ends with `/`. `public_url` is null when unset. With `serve_ui` off, `parts` is empty. `client_idle_minutes` is `users.client_idle_minutes`: chat and novel pages go idle after that long without input.
 
 ## Logins and the first-start setup
 
@@ -299,6 +301,14 @@ and `{"state": "ok"}` once it works again. `reason` is a code from `oshi_core::m
 
 A `ModuleProblem` is `{"module_id", "reason", "message", "detail", "since"}`, where `message` is the text in `locale.default`. `GET /v1/status` lists them in `failing_modules` next to the connected `modules`. `GET /v1/modules` puts the module's problem in `failing` on its entry (null otherwise), lists all of them in `failing`, and shows the status of a running module that has one as `failing`. Admins get a `module_status` event with `status: "failing"` and the message in `detail` when a problem starts or its reason changes, and `status: "recovered"` when it ends.
 
+A module whose platform shows who is online (declare the `presence` capability in hello) reports it with `POST /v1/modules/self/presence`:
+
+```json
+{"platform": "discord", "external_id": "1234", "state": "idle", "last_active_at": "2026-11-30T15:02:00Z"}
+```
+
+`state` is `online`, `idle` or `offline`; `last_active_at` is optional. The answer is `{"user_id": …}`, or `{"user_id": null}` for an account nobody owns. A module may report only platforms it said hello with (403 otherwise), and what it reported is dropped when it disconnects. The SDK call is `ModuleClient::report_user_presence`. Platforms without a presence API need nothing: see [People online](#people-online).
+
 `POST /v1/modules/{id}/update` answers `{"updated_to", "resumed", "held"}`; `resumed` is true when a held module got a release and was enabled again.
 
 `GET /v1/modules/{id}/settings` returns the values with secrets masked; `PUT` takes a partial object (see `modules.md`). The form comes from `GET /v1/modules/{id}/schema`:
@@ -416,11 +426,40 @@ Anything else you write goes to Mika.
  {"command": "link", "args": "<code>", "description": "Link this account with a code from the web chat or the settings"}]
 ```
 
+## People online
+
+The engine keeps, per person and platform, whether they are `online`, `idle` or `offline` and when they were last active. In memory, saved in the settings table (`users.presence`) on each change and at shutdown. Sources:
+
+- browser clients (web chat, novel): a page that opens `/v1/events` with `?platform=webchat` (or `novel`) makes its user online there. The page sends `{"type": "idle"}` after `users.client_idle_minutes` without input and `{"type": "active"}` when used again (at most once a minute while in use); without an `active` frame for that long the engine counts it idle anyway. `&idle=true` opens the socket already idle, for a page that reconnects while idle. When the last socket of that user on that platform closes, the state holds for 20 seconds, so a reload does not flap, then goes offline. After a restart, pages that were open get a minute to reconnect. Only keys acting as a person (user keys, or logins with `?mine=true`) count; module keys and pages without `platform` do not;
+- modules with the `presence` capability report it (see Modules);
+- everywhere else (Telegram has no presence API for bots): online for 5 minutes after their last message, then offline with that message as last seen.
+
+`GET /v1/users` lists each user with `presence`, and `GET /v1/users/{id}` adds `presence` and `whereabouts`. User keys read only their own user, so they never see anyone else's presence. An entry of `presence`:
+
+```json
+{"platform": "webchat", "state": "idle", "since": "…", "last_active_at": "…", "shown": "full"}
+```
+
+`shown` is what she can see of the person there, like the real app shows a contact: `full` (online, away, last seen: the web chat and modules that report presence), `last_seen` (online and last seen, like Telegram) or `nothing` (novel mode, terminal, email). `whereabouts` is where they said they were going or where she saw them go (`docs/novel.md`), or null:
+
+```json
+{"source": "said", "place": "Park", "scene": "park", "platform": "webchat", "at": "…", "until": "…", "expires_at": "…"}
+```
+
+`GET /v1/ui` carries `client_idle_minutes`, and pongs on a client socket carry `idle_minutes`, so open pages follow a changed setting without a reload.
+
 ## Events
 
-Each WebSocket text frame is an envelope `{"seq", "at", "audience", "event"}`. `event.type` is one of `message_outbound`, `typing`, `presence`, `emotion_changed`, `scene_changed`, `animation`, `live2d_changed`, `tool_invoke`, `watcher_incident`, `module_status`, `update_status`, `module_settings_changed`. Each key only gets the events meant for it: a module key sees events for its own platforms and module; a user key sees `message_outbound` addressed to its user, `typing` in its private chats on client platforms, `presence`, and the `scene_changed` and `animation` sent to its user; admins see everything. With `?mine=true` a key bound to a user (an owner or admin login playing in novel mode) gets only what a user key of that user gets.
+Each WebSocket text frame is an envelope `{"seq", "at", "audience", "event"}`. `event.type` is one of `message_outbound`, `typing`, `presence`, `emotion_changed`, `scene_changed`, `animation`, `live2d_changed`, `tool_invoke`, `watcher_incident`, `module_status`, `update_status`, `module_settings_changed`, `user_presence`. Each key only gets the events meant for it: a module key sees events for its own platforms and module; a user key sees `message_outbound` addressed to its user, `typing` in its private chats on client platforms, `presence`, and the `scene_changed` and `animation` sent to its user; admins see everything. With `?mine=true` a key bound to a user (an owner or admin login playing in novel mode) gets only what a user key of that user gets.
 
-`animation` carries `start_at` on the server clock. Clients send `{"type": "ping", "t": <ms>}` and get `{"type": "pong", "t", "server"}` to estimate the clock offset, so every open instance starts the motion at the same moment.
+`presence` is her own presence. `user_presence` goes to admins only, when a person's state on a platform changes:
+
+```json
+{"type": "user_presence", "user_id": "0193…", "platform": "webchat", "state": "online",
+ "since": "…", "last_active_at": "…", "shown": "full"}
+```
+
+`animation` carries `start_at` on the server clock. Clients send `{"type": "ping", "t": <ms>}` and get `{"type": "pong", "t", "server"}` to estimate the clock offset, so every open instance starts the motion at the same moment. A client socket (`?platform=`) also sends `{"type": "active"}` and `{"type": "idle"}` (see [People online](#people-online)); its pongs add `idle_minutes`.
 
 Novel events (shapes in [novel.md](novel.md#events)):
 

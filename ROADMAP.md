@@ -115,14 +115,14 @@ When she picks up the phone, reads the messages and decides to answer, she stays
 - [x] The length of the window follows how available she is at that moment: hours on a free evening, a single message during a quick look at work, or no window at all when she can only say she is busy and will check later
 - [x] "I'll check later" is a promise she keeps: she comes back to the chat when her availability allows, and a new window opens from there
 
-## Orientation
+## 0.10 Orientation
 
 She keeps a coherent picture of where the user is and whether they are around.
 
-- [ ] The user's online status is tracked, so when she checks her phone she can see whether the user is online
-- [ ] Novel mode: she sees the user when they are in the same scene, and recognizes a message sent from the phone while the user is standing in front of her
-- [ ] Novel mode: when the user says they are going to a certain place, she remembers it
-- [ ] The novel and chat pages time out: a user who forgets the page open goes idle
+- [x] The user's online status is tracked, so when she checks her phone she can see whether the user is online
+- [x] Novel mode: she sees the user when they are in the same scene, and recognizes a message sent from the phone while the user is standing in front of her
+- [x] Novel mode: when the user says they are going to a certain place, she remembers it
+- [x] The novel and chat pages time out: a user who forgets the page open goes idle
 
 ## Travel
 

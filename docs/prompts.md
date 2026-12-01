@@ -24,7 +24,9 @@ There are three kinds of prompt text.
 | `short_memory.md` | rewrite of the short memory; `{{today}}` is the local date |
 | `user_profile.md` | update of a user profile; also gets `{{calendar}}` |
 | `describe_image.md` | description of a photo sent to her, for `llm.vision` |
-| `novel.md` | novel chats: the scene she shares with the user, face to face, spoken lines (`{{user}}`, `{{scene}}`, `{{description}}`) |
+| `novel.md` | novel chats: the scene she shares with the user, face to face, spoken lines (`{{user}}`, `{{scene}}`, `{{description}}`, `{{others}}`: who else is there, or that the user went quiet) |
+| `novel_greet.md` | novel chats: she greets someone who walked in without a word (`{{user}}`, `{{gap}}`) |
+| `texting_in_person.md` | a phone chat: the person is standing right in front of her and texted anyway (`{{user}}`, `{{app}}`) |
 | `novel_meet.md` | novel chats: first reply of a meeting, after time apart, with words said before she was there |
 | `calendar_follow_up.md` | initiative to ask how something in the person's calendar went (`calendar.md`) |
 | `novel_close.md` | novel chats: last lines, so a walk or a gesture becomes a tool call instead of words |
@@ -38,8 +40,8 @@ One system message, in this order (`oshi-runtime/src/prompt.rs`); empty sections
 1. model profile prompt (prepended by `ModelHandle::build_request`)
 2. `core.md`
 3. Who you are: personality
-4. Right now: local date, time, season, current activity and what comes next; a warning when she has to stop soon (in novel chats: when she has to go, and nothing about her phone)
-   Where you are: novel chats only, `novel.md` with the scene name and description (`novel.md` in docs)
+4. Right now: local date, time, season, current activity and what comes next; a warning when she has to stop soon (in novel chats: when she has to go, and nothing about her phone); in private chats what the app shows of the person (online, away, last seen, and other apps where they are online; `life.md`, People's presence) and where they said they were going or where she saw them go (`novel.md`, Where they went)
+   Where you are: novel chats, `novel.md` with the scene name and description (`novel.md` in docs); a phone chat with someone standing in front of her says so
 5. How you feel: emotion description and guidance
 6. Your recent days: short memory
 7. About <user>: user profile and relationship description
@@ -49,10 +51,12 @@ One system message, in this order (`oshi-runtime/src/prompt.rs`); empty sections
 11. <user>'s plans: entries from their calendar, private chats only, with the `calendar` feature (`calendar.md`)
 12. Your positions: related stances, plus the pushback reminder
 13. Tool use: correction reminders from the watcher
-14. Now: activation, returning, busy, busy later, check back, goodbye, initiative or flush cue (novel chats: `novel_meet.md` instead of activation and returning; a calendar follow-up adds `calendar_follow_up.md`), then `reply.md` or `language.md`, and `novel_close.md` in novel chats
+14. Now: activation, returning, busy, busy later, check back, goodbye, initiative or flush cue (novel chats: `novel_meet.md` instead of activation and returning, `novel_greet.md` for someone who walked in; a calendar follow-up adds `calendar_follow_up.md`; a text from someone in front of her adds `texting_in_person.md`), then `reply.md` or `language.md`, and `novel_close.md` in novel chats
 
 The closing line names the language. `prompt::chat_language` guesses it with whatlang from the person's last messages (6, then 20, then the chat log). Unsure guesses only count when they match the user's `locale`; otherwise the line says "the language of the newest message". Small models follow the end of the prompt much better than the top, and without it 8B models drift into the persona's home language.
 
-Then the conversation. User messages are tagged `[telegram · Sun 20:14]`; in groups the sender name follows the tag. Consecutive messages from the same side are merged into one turn. A leading tag that the model imitates is stripped from the reply.
+Then the conversation. User messages are tagged `[telegram · Sun 20:14]`, and `[webchat · 15:01 · typed right in front of you]` when the person stood in front of her in novel mode; in groups the sender name follows the tag. Consecutive messages from the same side are merged into one turn. A leading tag that the model imitates is stripped from the reply.
 
-Models whose template has no system role get the system text folded into the first user message. Models without native tools get the tool list as text, before the engine text so the closing line stays last. Each tool gets a filled-in example call. Their calls are parsed from `<tool_call>` markup or from a tag named after the tool (`<recall_memory {...}>`), and each tool result ends with a line telling the model to answer the chat now.
+Models whose template has no system role get the system text folded into the first user message. Models without native tools get the tool list as text, before the engine text so the closing line stays last. Each tool gets a filled-in example call. Their calls are parsed from `<tool_call>` markup, from a tag named after the tool (`<recall_memory {...}>`, also without the `<` as Llama 3.1 8B writes it: `note_whereabouts>{...}</note_whereabouts>`), and each tool result ends with a line telling the model to answer the chat now.
+
+`core.md` asks her to note where people say they are going with the whereabouts tool. In private chats the appraisal instructions get one more rule asking for `going` (`whereabouts::GOING_RULE`), the fallback for models that answer without calling it (Mistral Small 3.2 did, in every run).

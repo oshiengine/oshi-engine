@@ -7,7 +7,7 @@ Tests live outside this repository in `../oshi-engine-harness`, a separate Cargo
 | `algorithms` | oshi-emotion, oshi-life (availability windows in `windows.rs`), oshi-stance |
 | `llm` | oshi-llm, oshi-watcher; a local axum server speaking the OpenAI wire format |
 | `system` | oshi-modules, oshi-update and the update routes of oshi-api; local registry and GitHub-shaped release servers, real `/bin/sh` modules; `[ui]` manifests, UI-only modules and their platforms (`ui_modules.rs`); service names, sidecar addresses and the Dokploy domain in the compose files (`compose_files.rs`) |
-| `engine` | oshi-store, oshi-auth, oshi-i18n, oshi-memory, env and config layering, live settings and CORS through oshi-runtime and oshi-api, partial saves of her profile (`character_profile.rs`), failing states that modules report and the SDK sending them again after a reconnect (`module_health.rs`), deleting people and chats with their memories, files and saved state (`delete_people.rs`), `.env.example` coverage, media, album, link codes, `/help` and the sticker and photo tools (`media.rs`, with a scripted chat endpoint), UI serving through the router (`ui_serving.rs`), logins and the setup code (`logins.rs`), the settings schema (`settings_schema.rs`), the queue (`queue.rs`), novel mode with a scripted chat endpoint (`novel.rs`: scenes, her place over a day, user moves, messages left while she is away, `go_to`, `act`), event visibility per key over a real WebSocket (`novel_events.rs`), the Live2D store, signed files and Cubism Core upload (`live2d.rs`), availability windows and check-backs across a restart with a scripted chat endpoint (`windows.rs`), and live turns |
+| `engine` | oshi-store, oshi-auth, oshi-i18n, oshi-memory, env and config layering, live settings and CORS through oshi-runtime and oshi-api, partial saves of her profile (`character_profile.rs`), failing states that modules report and the SDK sending them again after a reconnect (`module_health.rs`), deleting people and chats with their memories, files and saved state (`delete_people.rs`), `.env.example` coverage, media, album, link codes, `/help` and the sticker and photo tools (`media.rs`, with a scripted chat endpoint), UI serving through the router (`ui_serving.rs`), logins and the setup code (`logins.rs`), the settings schema (`settings_schema.rs`), the queue (`queue.rs`), novel mode with a scripted chat endpoint (`novel.rs`: scenes, her place over a day, user moves, messages left while she is away, `go_to`, `act`), event visibility per key over a real WebSocket (`novel_events.rs`), the Live2D store, signed files and Cubism Core upload (`live2d.rs`), availability windows and check-backs across a restart with a scripted chat endpoint (`windows.rs`), people online, idle and offline over a real WebSocket, the minutes after a message, module reports and a restart (`presence.rs`), texts from someone standing in front of her, greetings, whereabouts said and seen (`orientation.rs`), and live turns |
 
 ```
 cd ../oshi-engine-harness
@@ -43,6 +43,9 @@ OSHI_LIVE_TTS_MODEL=hexgrad/kokoro-82m \
 OSHI_LIVE_TELEGRAM_TOKEN=... cargo test -p harness-engine --test live_telegram -- --nocapture
 
 OSHI_LIVE_NET=1 cargo test -p harness-engine --test live_live2d -- --nocapture
+
+OSHI_LIVE_BASE_URL=https://openrouter.ai/api/v1 OSHI_LIVE_MODEL=mistralai/mistral-small-3.2-24b-instruct \
+  cargo test -p harness-engine --test live_orientation -- --nocapture
 ```
 
 `live_live2d` downloads Cubism Core from the official Live2D URL through `POST /v1/live2d/core/fetch` and checks that `/v1/live2d/core.js` serves it.
@@ -50,6 +53,8 @@ OSHI_LIVE_NET=1 cargo test -p harness-engine --test live_live2d -- --nocapture
 `live_media` draws a sign with ffmpeg and checks that the description copies its text, makes a speech clip with the TTS model (Opus in Ogg, like a Telegram voice note) and checks the transcript, then runs both through `Engine::receive`. `live_telegram` runs the real module binary against an engine on a local port and checks its hello: `link_url` from `getMe`, stickers from `getStickerSet`, and the link URL and `send_sticker` tool the engine builds from them. It also reads the private chat command menu back with `getMyCommands`. A second test polls `getUpdates` with the same token until the module gets 409 Conflict and the engine lists it as failing with `token_conflict`.
 
 `live_engine` starts a full engine on a `ManualClock` in a temp directory: a claim and pushback, personal news, 40 minutes of silence (the session ends and memory is consolidated), a later session that asks about the news, then a question about something she was never told with `auto_recall` off, so only the recall tool can help. It checks that she answers, that the stance is locked, that stored replies have `Origin::Character`, and that no engine terms reach the short memory, the profile or long memory. It prints each reply with style flags (markdown, assistant phrases, asterisk actions, tool markup).
+
+`live_orientation` tells her "I'm going to the park now" on the web chat and checks that she notes it (with the tool or through the appraisal), then has the person walk into her room with the novel page open and text her "check your phone", and prints what she says.
 
 `live_week` runs four simulated days (Mon 7 to Fri 11 Dec 2026, Rome) with life and spontaneous messages on, stepping the clock by hand (`docs/life.md`). A scripted user writes on `webchat` in the morning, at work, in the evening and after midnight, and answers when she writes first. It prints her day plans, presence changes, each reply with the delay and the block she was in, goodbyes, spontaneous messages, consolidations, and at the end the short memory, the profile and every long memory. It asserts that every message gets an answer, not before she wakes up when it arrived while she slept, that spontaneous messages respect quiet hours and `max_initiatives_per_day`, that her messages are `Origin::Character`, that memory was consolidated, and that no engine terms reach memory. A run takes 2 to 5 minutes.
 
@@ -97,6 +102,14 @@ Known weaknesses:
 - Mistral Small 3.2 24B: the best balance of the set; it did not call the recall tool when it would have helped, but said it could not remember instead of guessing.
 - Llama 3.3 70B: short, natural messages and the tidiest notes; replies stay close to the bare minimum ("saturday").
 - All models: profiles and the short memory grow by a few hundred characters per session and still repeat facts in other words; spontaneous messages sometimes open with a question she asked before.
+
+### Orientation notes (0.10)
+
+`live_orientation` on OpenRouter, December 2026, about a dozen runs in all:
+
+- Mistral Small 3.2 24B never called `note_whereabouts` on "I'm going to the park now, talk later", not with the tool description alone, nor after a line in `core.md` ("sure, have fun"). The appraisal's `going` field caught it in every run.
+- Llama 3.1 8B called it in text, as `note_whereabouts>{"place": "the park"}</note_whereabouts>`, which leaked into the chat until the parser read a tag without its `<`. After that it noted the place in every run, mostly through the tool.
+- Texting while standing in front of her: Mistral Small answered "Oh, I'm right here, in front of you! Why not just say it?", "i see it. and i see you." and "I'm right here. You're right in front of me.", but also "I did, why?" and "i am". Llama 8B: "you're right in front of me, no need to send a message", "you're really making me type on this webchat, aren't you?", but also "hey, what's up?". Before the message tag said "typed right in front of you", both missed it more often.
 
 
 ## Manual run

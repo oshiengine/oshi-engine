@@ -43,6 +43,7 @@ Code that more than one part uses lives once in `web-shared/src/`, and each part
 | `dom.ts`, `i18n.ts` | the `h()` builder and DOM helpers; Fluent strings and date and number formats |
 | `api.ts`, `media.ts` | the API client and token, error texts; media files as blob URLs |
 | `events.ts`, `clock.ts` | the event stream with backoff and pings; the engine clock estimate |
+| `idle.ts` | `IdleWatch` (no key, tap, scroll, mouse move or focus for `client_idle_minutes`) and the idle veil |
 | `theme.ts`, `popup.ts`, `parts.ts` | themes and the swatch picker; one open popover or sheet; links to the other parts |
 | `icons.ts`, `face.ts` | the SVG icon builder (each part keeps its own icon paths); the mood face |
 | `types.ts` | API shapes read by more than one part |
@@ -98,9 +99,9 @@ For each screen, the design answers four questions without words: what can I do 
 
 | View | Hash | Shows |
 |---|---|---|
-| Overview | `#overview` | mood face and emotion bars, what she is doing with a countdown, presence per platform, connected modules with the failing ones in red and their reason (a link to the module), the reply queue with countdowns, recent watcher incidents, the day timeline with a now marker |
+| Overview | `#overview` | mood face and emotion bars, what she is doing with a countdown, presence per platform, who is around (people online first, then by last seen, with a dot on the avatar and their apps tinted by state), connected modules with the failing ones in red and their reason (a link to the module), the reply queue with countdowns, recent watcher incidents, the day timeline with a now marker |
 | Character | `#character` | personality editor, profile form (`character.*` from the schema), day plan for any date, photo album |
-| Users | `#users/<id>` | people with role and linked platforms, pending users with approve and deny, one person's linked accounts, link codes, features, calendars (state, read now, remove, add one, also on a private address), relationship and her notes |
+| Users | `#users/<id>` | people with role, a presence dot and their platforms tinted by state, pending users with approve and deny, one person's presence per platform (online, away, last seen) and where they said they were going, linked accounts, link codes, features, calendars (state, read now, remove, add one, also on a private address), relationship and her notes |
 | Memory | `#memory` | short memory editor, long memory search with kind filters and a recall test, opinions with score bars and lock timers |
 | Models | `#models` | providers with status lights, the five model routes, the profiles in use |
 | Modules | `#modules/<id>` | installed modules with status (and the reason when a running module's service refuses it), switches, update, rollback and remove, settings from the module schema, the store; an extension module shows what it adds (theme swatches, its stickers, attachment kinds) |
@@ -113,7 +114,7 @@ The 16:9 layout puts an icon rail on the left (views, then links to the other in
 
 Settings forms read `GET /v1/settings/schema`, `GET /v1/settings` and `GET /v1/settings/locked`. Each field saves on its own: the UI reads the current config, changes only that path, and sends the whole config back with `PUT /v1/settings`, one save at a time. `locked_ignored` and `restart_required` in the answer are shown on the field. The character profile uses the same form against `GET`/`PUT /v1/character/profile` (the route merges, so sending the whole profile back works too); module settings send only the changed key to `PUT /v1/modules/{id}/settings`. Secrets come back as `••••`; the field stays empty and keeps the stored value until something new is typed.
 
-Live updates come from the event stream: `emotion_changed`, `presence`, `module_status`, `watcher_incident` and `update_status`. The queue is polled every 4 seconds. A dot on the account avatar shows whether the stream is connected.
+Live updates come from the event stream: `emotion_changed`, `presence`, `module_status`, `watcher_incident`, `update_status` and `user_presence` (the dot of that person pops when it changes). The queue is polled every 4 seconds. A dot on the account avatar shows whether the stream is connected.
 
 Invites (Access) are made for a new person or for someone she already knows (a user picker). The code and the sign-up link show once in a yellow box with copy buttons and the time left; "I copied it" closes it. The list shows each invite as open (countdown), used (by which login, when) or expired, and the open ones can be withdrawn with undo. An enum option label can depend on its field: `ui-opt-<field>-<option>` wins over `ui-opt-<option>` (`auth.signup` uses it).
 
@@ -144,7 +145,7 @@ What it reads and sends:
 - Media by id with the key (`GET /v1/media/{id}`), kept as blob URLs per id.
 - `POST /v1/users/{me}/link-codes` for "link Telegram or another app", `POST /v1/auth/password`, `POST /v1/auth/logout`.
 - With the `calendar` feature on (`user.features` in `GET /v1/auth/me`), a Calendars section: `GET`/`POST /v1/calendars`, `POST /v1/calendars/{id}/sync`, `DELETE /v1/calendars/{id}`, `GET /v1/calendars/events?days=7`, and `POST /v1/calendar/feeds` for her schedule (the old link is deleted first, so there is one at a time).
-- Events with `mine=true` for owner and admin logins; after a reconnect the newest page is fetched again.
+- Events with `mine=true` for owner and admin logins and `platform=webchat`, so the person counts as online while the page is in use; after a reconnect or coming back from idle the newest page is fetched again. The page sends `active` and `idle` frames (`api.md`, People online).
 
 Themes set `--bubble-her`, `--bubble-me`, `--on-bubble-me` and `--chat-bg` besides the shared tokens; the built-in three define them too. A swatch in the picker is a small preview of the theme: background, her bubble, yours.
 
@@ -164,6 +165,7 @@ Themes set `--bubble-her`, `--bubble-me`, `--on-bubble-me` and `--chat-bg` besid
 | Link code | the code in large type with a copy button, the app links, a strip that runs out; when it does, the code fades and "new code" appears |
 | Empty chat | her monogram, name and presence, and a wave button that says hi |
 | Event stream down | the dot on your avatar turns grey |
+| Idle | after `client_idle_minutes` without input the chat dims under a calm veil: a moon, "You are shown as away", what she sees, and "I'm back"; the dot on your avatar turns amber. Any key, tap or the button lifts it, focuses the input and fetches what came meanwhile |
 | Calendar connected | a row with a green edge, the number of events and when it was read; what she now knows fills the list under it |
 | Calendar not readable | the row has a red edge and the reason (private address, wrong password, no calendar there) |
 | Removing a calendar | the trash turns into a check; a second tap within 3 s removes it and the row slides away |
@@ -184,6 +186,7 @@ Timestamps appear next to a bubble on hover, or on tap on touch screens. Day sep
 | Move refused | the place card shakes and a red notice appears above the input |
 | Sent | the line moves into the dialogue box under a "You" plate |
 | Event stream down | the dot on the menu button turns grey; the state is fetched again on reconnect |
+| Idle | after `client_idle_minutes` without input the scene dims under a veil: "You stepped away", that she will not notice you meanwhile, and "I'm back" with a walking figure. Any input lifts it and the state is fetched again |
 
 Themes style the dialogue box, panels and menus; the scene keeps its own colours. On the part's own domain the menu links only to parts that have their own URL, since the paths of the main domain are not served there.
 

@@ -52,7 +52,31 @@ Each user is in one scene, kept in the settings table (`novel.place.<user id>`).
 
 A user left in a private scene after she went (or after the scene stopped being public) is put back in the first public scene. `go_to` moves the user with her, to any scene.
 
-She is present for a user when both are in the same scene.
+She is present for a user when both are in the same scene. The user stands in front of her when, on top of that, she is awake and their novel page is open and in use (`online` in `api.md`, People online). An idle page or a closed one means she no longer sees them: they do not count as company for others, and she does not greet them.
+
+## Who she sees
+
+Her prompt in a novel chat names the other users standing in front of her ("Bob is here too."), and says when the user she talks with went idle ("Ana has gone quiet and seems lost in thought.").
+
+When a user who stands in front of her writes from a phone app (web chat, Telegram, any private chat outside novel mode), she saw them type it:
+
+- the message is marked (`meta.in_front`) and tagged "typed right in front of you" in her prompt;
+- she does not pick up her phone for it: no availability check, no reply delay beyond the moment it takes to read;
+- "Where you are" says she is at the scene with the user right in front of her, and "Now" adds the `texting_in_person` template, so she can react to it ("why are you texting me, I'm right here");
+- the app's online line and the `note_whereabouts` tool are left out of that chat.
+
+She notices a user who comes to stand in front of her: they walk into her scene with the page open, or open the page while in her scene after it was closed. If the last line of their novel chat is theirs, she answers it (as when they meet). Otherwise she may greet them: a `walked_in` initiative in the novel chat (template `novel_greet`), within the limits of writing first (`life.initiative`, the `initiative` feature, `max_initiatives_per_day`, `min_initiative_gap_minutes`, the user's quiet hours), while she is awake and not talking with someone else in novel mode in the last 5 minutes. A recent message does not count against it, and her phone does not matter. The greeting is said in person or not at all; if they speak first, the reply greets them.
+
+## Where they went
+
+Where a user said they were going, or where she saw them go, is a short note per user in the settings table (`users.whereabouts.<user id>`), shown in "Right now" of every private chat with them:
+
+- `note_whereabouts {place, until?}` is an engine tool in private chats for users with the `memory` feature (not on a phone app while they stand in front of her). A place that names a scene ("the park" for Park) becomes that scene. `until` is a time of day; without it the note holds 3 hours. "Ana said at 15:20 they were going to Park and would be there until 18:00."
+- When she did not call it, the appraisal after the reply (`emotion.appraisal`) also asks for `going`; the engine keeps it only when a word of the place is in what the person wrote and she did not note anything during that turn.
+- `POST /v1/novel/move` while the user stands in front of her: from a park or a street she sees where they go ("You saw Ana walk off to Café 5 minutes ago."); from indoors only that they left. Something they said in the last hour stays over an exit she only half saw.
+- The note ends when `until` or the 3 hours pass, when a newer note replaces it, when they come to stand in front of her again, and when they speak in novel mode from another place than the one noted.
+
+It is not long memory. What they wrote is memorable like any message and reaches memory the normal way.
 
 ## Talking
 
@@ -69,7 +93,7 @@ What changes in her prompt for novel chats:
 - A "Where you are" section (template `novel`): the scene name and description, that she is face to face with the user, spoken lines with small actions in `*asterisks*`, no emoji or texting habits.
 - On the first reply of a meeting (template `novel_meet`): that they meet after some time apart, and that the last lines were said before she was there.
 - `send_message` (writing on another app) is not offered, and other chats cannot send into novel chats.
-- She starts conversations here (initiative) only with a user who is with her and while she is awake; then novel is the channel she prefers.
+- She starts conversations here (initiative) only with a user who stands in front of her (above); then novel is the channel she prefers.
 
 Memory works as everywhere else: what the user says and her lines are memorable; engine notices and events are not.
 

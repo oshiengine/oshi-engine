@@ -79,6 +79,7 @@ cargo run -p oshi-cli -- serve --home /tmp/oshi
 | Guardrails | `docs/watcher.md`, `crates/oshi-watcher` |
 | Web search and page reading | `docs/browser.md`, `modules/browser` |
 | Calendars, follow-ups, her schedule feed | `docs/calendar.md`, `crates/oshi-calendar`, `crates/oshi-runtime/src/calendar.rs` |
+| Whether people are online, idle pages, where people went | `docs/api.md` (People online), `docs/novel.md` (Who she sees, Where they went), `crates/oshi-runtime/src/user_presence.rs`, `whereabouts.rs`, `web-shared/src/idle.ts` |
 | Writing a module | `docs/modules.md`, `crates/oshi-module-sdk`, `modules/telegram` |
 | Web UI serving, logins, first-start setup | `docs/frontend.md`, `crates/oshi-api/src/ui.rs`, `crates/oshi-api/src/routes/auth.rs`, `modules/settings` |
 | API routes and events | `docs/api.md`, `crates/oshi-api/src/routes` |
