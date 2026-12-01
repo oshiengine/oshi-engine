@@ -17,6 +17,7 @@ background_night = "0193…"   # optional; used at night instead of background
 activities = ["social:coffee", "social:drinks"]
 public = true            # users can walk here on their own
 order = 20               # lower first, in pickers and when two scenes match
+place = "cafe-rosati"    # optional: the place it is at (travel.md)
 ```
 
 `description` is prompt text: she reads it while she is there, written to her ("your room"). `kind` is for the UI (icon, fallback colours); the engine does not use it.
@@ -54,6 +55,20 @@ A user left in a private scene after she went (or after the scene stopped being 
 
 She is present for a user when both are in the same scene. The user stands in front of her when, on top of that, she is awake and their novel page is open and in use (`online` in `api.md`, People online). An idle page or a closed one means she no longer sees them: they do not count as company for others, and she does not greet them.
 
+## Trips
+
+A scene can say which place it is at (`place`, travel.md). Moving between scenes at different places takes as long as the trip:
+
+- `POST /v1/novel/move` from a scene at one place to a scene at another puts the user on the way. They count as in the new scene, but she does not see them and they do not hear her until they arrive. Users travel on foot, by public transport or by taxi; the way they would usually take sets the time.
+- `go_to` with her from one place to another: both set off together, with her means (`character.travel`). She is told "You and Ana set off for Park by public transport; you get there in about 18 minutes. Keep talking on the way." While they travel, "Where you are" uses the `novel_trip` template (on the way, how long is left) instead of the scene's description, and they keep talking.
+- Scenes at the same place, or without a place, are a step away, and so is any trip shorter than `travel.novel_min_minutes` (2).
+- Messages sent on the way wait, with the notice "You are still on your way to Park. Your words wait until you meet Mika."; she answers them on arrival, as when they meet.
+- Arrival is checked by the life tick; the client also asks again when its countdown ends. `scene_changed` then has reason `arrived`.
+
+The trip is kept with the user's place (`novel.place.<id>`, `trip`) and, for a walk together, with hers (`novel.her`, `trip`). `NovelView.trip`, `her.trip` and `scene_changed.trip` carry it (below). The picker adds `minutes` and `mode` to scenes at other places, guessed from the distance with no lookup.
+
+The client blurs the scene ahead and shows a card with the way, the place and a countdown until arrival.
+
 ## Who she sees
 
 Her prompt in a novel chat names the other users standing in front of her ("Bob is here too."), and says when the user she talks with went idle ("Ana has gone quiet and seems lost in thought.").
@@ -71,7 +86,7 @@ She notices a user who comes to stand in front of her: they walk into her scene 
 
 Where a user said they were going, or where she saw them go, is a short note per user in the settings table (`users.whereabouts.<user id>`), shown in "Right now" of every private chat with them:
 
-- `note_whereabouts {place, until?}` is an engine tool in private chats for users with the `memory` feature (not on a phone app while they stand in front of her). A place that names a scene ("the park" for Park) becomes that scene. `until` is a time of day; without it the note holds 3 hours. "Ana said at 15:20 they were going to Park and would be there until 18:00."
+- `note_whereabouts {place, until?}` is an engine tool in private chats for users with the `memory` feature (not on a phone app while they stand in front of her). A place that names a scene ("the park" for Park) becomes that scene; one that names a place she knows (travel.md) is kept with its id, and with the scene at that place when there is one. "Home" and "work" are left as said, since they would mean hers. `until` is a time of day; without it the note holds 3 hours. "Ana said at 15:20 they were going to Park and would be there until 18:00."
 - When she did not call it, the appraisal after the reply (`emotion.appraisal`) also asks for `going`; the engine keeps it only when a word of the place is in what the person wrote and she did not note anything during that turn.
 - `POST /v1/novel/move` while the user stands in front of her: from a park or a street she sees where they go ("You saw Ana walk off to Café 5 minutes ago."); from indoors only that they left. Something they said in the last hour stays over an exit she only half saw.
 - The note ends when `until` or the 3 hours pass, when a newer note replaces it, when they come to stand in front of her again, and when they speak in novel mode from another place than the one noted.
@@ -164,7 +179,7 @@ The novel client opens `GET /v1/events?token=<user key>` (WebSocket). A user key
  "reason": "user_moved"}
 ```
 
-`reason` is `user_moved`, `she_moved`, `together` (`go_to`), `scene_edited`, `time` (night, sleep, next block) or `sync`. `background` and `background_url` are the image in use, the night one at night. `her_location` is null while she is away. Older clients that read only `chat_id`, `location`, `background` and `character_present` keep working.
+`reason` is `user_moved`, `she_moved`, `together` (`go_to`), `arrived` (a trip ended), `scene_edited`, `time` (night, sleep, next block) or `sync`. While the user is on the way it also has `trip`: `{"from", "from_name", "to", "to_name", "mode", "depart_at", "arrive_at", "together"}`, with `mode` one of `walk`, `bike`, `motorbike`, `car`, `transit`, `taxi`. `background` and `background_url` are the image in use, the night one at night. `her_location` is null while she is away. Older clients that read only `chat_id`, `location`, `background` and `character_present` keep working.
 
 ```json
 {"type": "animation", "chat_id": "0193…", "motion": "Tap:1", "expression": "smile",
@@ -223,13 +238,15 @@ POST /v1/novel/move            chat:send   {"scene": "park"} → NovelView   (ad
          "reason": "plan", "activity": "free time", "activity_kind": "free",
          "asleep": false, "until": "2026-11-30T17:30:00Z",
          "mood": {"dominant": "joy", "level": 0.42, "energy": 0.7, "valence": 0.39}},
- "scenes": [SceneOut + {"here": true, "her_here": false}]}
+ "scenes": [SceneOut + {"here": true, "her_here": false, "minutes": 18, "mode": "transit"}],
+ "trip": null}
 ```
 
 - `scene` is where the user is (null only when there is no public scene and she is not with them).
 - `her.reason`: `plan`, `together`, `leaving` (saying goodbye before her plan moves her), `left` (she left a conversation), `away` (no scene for her block).
 - `her.until`: when that can change next (end of the plan block or of the walk together).
-- `scenes` is the picker: public scenes, plus her scene while she is there and awake (or the user is already in it).
+- `scenes` is the picker: public scenes, plus her scene while she is there and awake (or the user is already in it). `minutes` and `mode` are there for scenes at another place than the user's.
+- `trip` is the user's trip while it lasts (Trips); `her.trip` is her walk with someone.
 
 Errors: 403 when the user has `novel` off or the scene is private and she is not there awake; 404 for an unknown scene; 400 for an admin key without a user and without `?user=`.
 

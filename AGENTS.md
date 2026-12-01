@@ -19,6 +19,7 @@ crates/
   oshi-emotion     emotion dynamics, appraisal, relationship updates
   oshi-life        simulated day, presence, reply delays, initiative
   oshi-calendar    iCalendar, repeating events, CalDAV, her schedule as a feed
+  oshi-travel      places, distances, estimates, MOTIS answers, which way she takes
   oshi-stance      stance ledger (anti-agreeableness)
   oshi-watcher     guardrails: loops, artifacts, tool call fixing, duplicate calls, compaction spam
   oshi-modules     module manifests, store registry, installer, supervisor
@@ -79,6 +80,7 @@ cargo run -p oshi-cli -- serve --home /tmp/oshi
 | Guardrails | `docs/watcher.md`, `crates/oshi-watcher` |
 | Web search and page reading | `docs/browser.md`, `modules/browser` |
 | Calendars, follow-ups, her schedule feed | `docs/calendar.md`, `crates/oshi-calendar`, `crates/oshi-runtime/src/calendar.rs` |
+| Places, travel times, trips between scenes | `docs/travel.md`, `crates/oshi-travel`, `crates/oshi-runtime/src/travel.rs`, `frontend/src/views/places.ts` |
 | Whether people are online, idle pages, where people went | `docs/api.md` (People online), `docs/novel.md` (Who she sees, Where they went), `crates/oshi-runtime/src/user_presence.rs`, `whereabouts.rs`, `web-shared/src/idle.ts` |
 | Writing a module | `docs/modules.md`, `crates/oshi-module-sdk`, `modules/telegram` |
 | Web UI serving, logins, first-start setup | `docs/frontend.md`, `crates/oshi-api/src/ui.rs`, `crates/oshi-api/src/routes/auth.rs`, `modules/settings` |

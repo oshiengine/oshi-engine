@@ -124,12 +124,12 @@ She keeps a coherent picture of where the user is and whether they are around.
 - [x] Novel mode: when the user says they are going to a certain place, she remembers it
 - [x] The novel and chat pages time out: a user who forgets the page open goes idle
 
-## Travel
+## 0.11 Travel
 
-- [ ] Travel tool: she works out how long it takes to get from one place to another
-- [ ] Real places, with routes from OpenStreetMap data
-- [ ] Fictional places made by the user, connected to the novel mode scenes
-- [ ] She can pick any available way to travel, on foot included
+- [x] Travel tool: she works out how long it takes to get from one place to another
+- [x] Real places, with routes from OpenStreetMap data
+- [x] Fictional places made by the user, connected to the novel mode scenes
+- [x] She can pick any available way to travel, on foot included
 
 ## Activities
 

@@ -25,6 +25,7 @@ There are three kinds of prompt text.
 | `user_profile.md` | update of a user profile; also gets `{{calendar}}` |
 | `describe_image.md` | description of a photo sent to her, for `llm.vision` |
 | `novel.md` | novel chats: the scene she shares with the user, face to face, spoken lines (`{{user}}`, `{{scene}}`, `{{description}}`, `{{others}}`: who else is there, or that the user went quiet) |
+| `novel_trip.md` | novel chats instead of `novel.md` while she and the user travel together (`{{user}}`, `{{scene}}`: where to, `{{how}}`: "by public transport", `{{left}}`: time left, `{{others}}`; `travel.md`) |
 | `novel_greet.md` | novel chats: she greets someone who walked in without a word (`{{user}}`, `{{gap}}`) |
 | `texting_in_person.md` | a phone chat: the person is standing right in front of her and texted anyway (`{{user}}`, `{{app}}`) |
 | `novel_meet.md` | novel chats: first reply of a meeting, after time apart, with words said before she was there |
@@ -40,8 +41,8 @@ One system message, in this order (`oshi-runtime/src/prompt.rs`); empty sections
 1. model profile prompt (prepended by `ModelHandle::build_request`)
 2. `core.md`
 3. Who you are: personality
-4. Right now: local date, time, season, current activity and what comes next; a warning when she has to stop soon (in novel chats: when she has to go, and nothing about her phone); in private chats what the app shows of the person (online, away, last seen, and other apps where they are online; `life.md`, People's presence) and where they said they were going or where she saw them go (`novel.md`, Where they went)
-   Where you are: novel chats, `novel.md` with the scene name and description (`novel.md` in docs); a phone chat with someone standing in front of her says so
+4. Right now: local date, time, season, current activity and what comes next; a warning when she has to stop soon (in novel chats: when she has to go, and nothing about her phone); in private chats what the app shows of the person (online, away, last seen, and other apps where they are online; `life.md`, People's presence) and where they said they were going or where she saw them go (`novel.md`, Where they went); where she lives and how she gets around, when her home is set or she has `travel_time` (`travel.md`)
+   Where you are: novel chats, `novel.md` with the scene name and description (`novel.md` in docs), or `novel_trip.md` while they travel there together; a phone chat with someone standing in front of her says so
 5. How you feel: emotion description and guidance
 6. Your recent days: short memory
 7. About <user>: user profile and relationship description
@@ -59,4 +60,6 @@ Then the conversation. User messages are tagged `[telegram · Sun 20:14]`, and `
 
 Models whose template has no system role get the system text folded into the first user message. Models without native tools get the tool list as text, before the engine text so the closing line stays last. Each tool gets a filled-in example call. Their calls are parsed from `<tool_call>` markup, from a tag named after the tool (`<recall_memory {...}>`, also without the `<` as Llama 3.1 8B writes it: `note_whereabouts>{...}</note_whereabouts>`), and each tool result ends with a line telling the model to answer the chat now.
 
-`core.md` asks her to note where people say they are going with the whereabouts tool. In private chats the appraisal instructions get one more rule asking for `going` (`whereabouts::GOING_RULE`), the fallback for models that answer without calling it (Mistral Small 3.2 did, in every run).
+`core.md` asks her to note where people say they are going with the whereabouts tool. In private chats the appraisal instructions get one more rule asking for `going` (`whereabouts::GOING_RULE`), the fallback for models that answer without calling it (Mistral Small 3.2 did, in every run). The rule says a question about a place, or about where she goes, is not where they are going: without it Mistral read "how long would it take you to get to the Colosseum?" as the person going there.
+
+The tools line of `core.md` lists looking up how long a trip takes among the things her tools do. The `travel_time` description asks her to answer from its result instead of guessing.

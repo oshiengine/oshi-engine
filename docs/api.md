@@ -96,6 +96,12 @@ GET      /v1/calendar/her/{token}.ics          public, by token: her schedule
 
 GET      /v1/scenes | /v1/scenes/{id}          character:read   novel mode places
 POST     /v1/scenes | PUT/DELETE /v1/scenes/{id}   character:write
+
+GET      /v1/places | /v1/places/{id}          character:read and users:read   places she knows (travel.md)
+POST     /v1/places | PUT/DELETE /v1/places/{id}   character:write
+GET      /v1/travel                            character:read   router, lookups today, map tiles, attribution
+GET      /v1/travel/geocode?q=                 character:write  addresses and places for a text (one lookup)
+POST     /v1/travel/route                      character:write  {"to", "from"?, "mode"?, "depart_at"?, "means"?, "learn"?} what her tool would answer
 GET      /v1/novel/state?user=                 chat:read   what a novel client draws (user key, or admin with ?user=)
 POST     /v1/novel/move                        chat:send   {"scene", "user"?} the user walks somewhere
 GET      /v1/novel/background/{token}          public, signed: a scene background
@@ -468,6 +474,9 @@ Novel events (shapes in [novel.md](novel.md#events)):
  "character_present": true, "scene_name": "Café", "background_url": "/v1/novel/background/…",
  "night": false, "her_location": "cafe", "activity": "meeting friends for coffee",
  "asleep": false, "reason": "she_moved"}
+{"type": "scene_changed", "chat_id": "0193…", "location": "park", "character_present": false,
+ "reason": "user_moved", "trip": {"from": "cafe", "from_name": "Café", "to": "park",
+ "to_name": "Park", "mode": "transit", "depart_at": "…", "arrive_at": "…", "together": false}}
 {"type": "animation", "chat_id": "0193…", "motion": "Tap:1", "expression": "smile",
  "start_at": "2026-11-30T15:00:00.600Z", "duration_ms": 1200}
 {"type": "live2d_changed", "model": "hiyori"}

@@ -46,6 +46,10 @@ OSHI_LIVE_NET=1 cargo test -p harness-engine --test live_live2d -- --nocapture
 
 OSHI_LIVE_BASE_URL=https://openrouter.ai/api/v1 OSHI_LIVE_MODEL=mistralai/mistral-small-3.2-24b-instruct \
   cargo test -p harness-engine --test live_orientation -- --nocapture
+
+OSHI_LIVE_NET=1 cargo test -p harness-engine --test live_travel transitous -- --nocapture
+OSHI_LIVE_NET=1 OSHI_LIVE_BASE_URL=https://openrouter.ai/api/v1 OSHI_LIVE_MODEL=google/gemma-3-12b-it \
+  cargo test -p harness-engine --test live_travel she_says -- --nocapture
 ```
 
 `live_live2d` downloads Cubism Core from the official Live2D URL through `POST /v1/live2d/core/fetch` and checks that `/v1/live2d/core.js` serves it.
@@ -53,6 +57,8 @@ OSHI_LIVE_BASE_URL=https://openrouter.ai/api/v1 OSHI_LIVE_MODEL=mistralai/mistra
 `live_media` draws a sign with ffmpeg and checks that the description copies its text, makes a speech clip with the TTS model (Opus in Ogg, like a Telegram voice note) and checks the transcript, then runs both through `Engine::receive`. `live_telegram` runs the real module binary against an engine on a local port and checks its hello: `link_url` from `getMe`, stickers from `getStickerSet`, and the link URL and `send_sticker` tool the engine builds from them. It also reads the private chat command menu back with `getMyCommands`. A second test polls `getUpdates` with the same token until the module gets 409 Conflict and the engine lists it as failing with `token_conflict`.
 
 `live_engine` starts a full engine on a `ManualClock` in a temp directory: a claim and pushback, personal news, 40 minutes of silence (the session ends and memory is consolidated), a later session that asks about the news, then a question about something she was never told with `auto_recall` off, so only the recall tool can help. It checks that she answers, that the stance is locked, that stored replies have `Origin::Character`, and that no engine terms reach the short memory, the profile or long memory. It prints each reply with style flags (markdown, assistant phrases, asterisk actions, tool markup).
+
+`live_travel` asks Transitous (about seven requests): an address in Rome, home to the Colosseum (walking, a bus or the metro, no car), the same trip again from the kept answer, Rome to Milan by train, and her tool told about Piazza Navona, which she saves as a place. `she_says_how_long_it_takes` puts Mika's home in Pigneto and asks her how long it takes to get to the Colosseum; it passes when she calls `travel_time` and gives a time.
 
 `live_orientation` tells her "I'm going to the park now" on the web chat and checks that she notes it (with the tool or through the appraisal), then has the person walk into her room with the novel page open and text her "check your phone", and prints what she says.
 
