@@ -11,7 +11,8 @@
 //!
 //! `?platform=<p>` says the socket is a browser client of that platform
 //! (`webchat`, `novel`). Its user counts as online there while it is open,
-//! and the page reports `{"type":"active"}` and `{"type":"idle"}`.
+//! and the page reports `{"type":"active"}` and `{"type":"idle"}`;
+//! `&idle=true` opens it idle. Its pongs carry `idle_minutes`.
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, State};
@@ -32,6 +33,9 @@ pub struct StreamQuery {
     /// The client platform the page belongs to, for presence.
     #[serde(default)]
     platform: Option<String>,
+    /// The page reconnects while idle.
+    #[serde(default)]
+    idle: bool,
 }
 
 pub async fn stream(
@@ -51,7 +55,8 @@ pub async fn stream(
         .filter(|_| principal.level != AccessLevel::Module)
         .zip(principal.user_id)
         .map(|(p, u)| (u, Platform::new(p.trim())));
-    Ok(ws.on_upgrade(move |socket| run(s, principal, client, socket)))
+    let active = !q.idle;
+    Ok(ws.on_upgrade(move |socket| run(s, principal, client, active, socket)))
 }
 
 fn visible(s: &ApiState, p: &Principal, env: &EventEnvelope) -> bool {
@@ -90,13 +95,19 @@ fn visible(s: &ApiState, p: &Principal, env: &EventEnvelope) -> bool {
     }
 }
 
-async fn run(s: ApiState, p: Principal, client: Option<(UserId, Platform)>, mut socket: WebSocket) {
+async fn run(
+    s: ApiState,
+    p: Principal,
+    client: Option<(UserId, Platform)>,
+    active: bool,
+    mut socket: WebSocket,
+) {
     let mut rx = s.engine.events().subscribe();
     // A browser client of a platform: its user is online there.
     let conn = match &client {
         Some((u, platform)) => s
             .engine
-            .client_opened(*u, platform)
+            .client_opened(*u, platform, active)
             .await
             .map(|id| (*u, platform.clone(), id)),
         None => None,
@@ -135,11 +146,16 @@ async fn run(s: ApiState, p: Principal, client: Option<(UserId, Platform)>, mut 
                     let v = serde_json::from_str::<serde_json::Value>(t.as_str()).unwrap_or_default();
                     match v.get("type").and_then(|x| x.as_str()) {
                         Some("ping") => {
-                            let pong = json!({
+                            let mut pong = json!({
                                 "type": "pong",
                                 "t": v.get("t").cloned().unwrap_or_default(),
                                 "server": s.engine.now().timestamp_millis(),
                             });
+                            // Chat pages follow a changed idle time without a reload.
+                            if conn.is_some() {
+                                pong["idle_minutes"] =
+                                    json!(s.engine.config().users.client_idle_minutes.clamp(1, 1440));
+                            }
                             if socket.send(Message::Text(pong.to_string().into())).await.is_err() {
                                 break;
                             }

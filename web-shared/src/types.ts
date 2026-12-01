@@ -34,6 +34,8 @@ export interface UiInfo {
   serve_ui: boolean;
   public_url: string | null;
   parts: UiPart[];
+  /** Chat and novel pages go idle after this many minutes without input. */
+  client_idle_minutes?: number;
 }
 
 /** A frame of the event stream (`/v1/events`). */

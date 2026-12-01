@@ -5,6 +5,7 @@ import { api } from "@shared/api";
 import { copyText, expand, fill, flash, h, input } from "@shared/dom";
 import { fmtNumber, has, t } from "@shared/i18n";
 import { calendarsCard } from "../components/calendars";
+import { type PlatformState, applyEvent, avatarDot, platformIcon, platformMark, presenceRows, whereLine } from "../components/people";
 import { act, avatar, badge, btn, card, chip, empty, errorLine, formToggle, segmented, toggle, tristate } from "../components/controls";
 import { textEditor } from "../components/editor";
 import { meterRow } from "../components/meters";
@@ -22,8 +23,11 @@ function featureLabel(f: string): string {
   return has(`ui-feature-name-${f}`) ? t(`ui-feature-name-${f}`) : f;
 }
 
-function platformIcon(p: string): string {
-  return p === "terminal" ? "terminal" : p === "webchat" ? "globe" : "chat";
+/** Platforms of the row: linked accounts and anywhere she has seen them. */
+function platformsOf(e: Json): string[] {
+  const out: string[] = e.identities.map((i: Json) => i.platform);
+  for (const p of (e.presence ?? []) as PlatformState[]) if (!out.includes(p.platform)) out.push(p.platform);
+  return out;
 }
 
 function isPending(u: Json): boolean {
@@ -73,16 +77,20 @@ function linkPanel(userId: string, onClose: () => void): HTMLElement {
   return panel;
 }
 
-async function detail(entry: Json, ctx: ViewCtx, profileMax: number | undefined, onChanged: (u?: Json) => void, onDeleted: () => void): Promise<HTMLElement> {
+async function detail(entry: Json, ctx: ViewCtx, profileMax: number | undefined, onChanged: (u?: Json) => void, onDeleted: () => void, presHost: HTMLElement): Promise<HTMLElement> {
   const u = entry.user;
   const id = u.id;
   const writable = can("users:write");
   const owner = u.role === "owner";
-  const [features, rel, profile] = await Promise.all([
+  const [features, rel, profile, one] = await Promise.all([
     api.get<Json[]>(`/v1/users/${id}/features`),
     api.get<Json>(`/v1/users/${id}/relationship`).catch(() => null),
     can("memory:read") ? api.get<{ text: string }>(`/v1/users/${id}/profile`).catch(() => null) : Promise.resolve(null),
+    api.get<Json>(`/v1/users/${id}`).catch(() => null),
   ]);
+  if (one?.presence) entry.presence = one.presence;
+  entry.whereabouts = one?.whereabouts ?? null;
+  paintPresence(entry, presHost);
 
   // header
   const name = input({ type: "text", value: u.display_name, class: "name-in", readonly: !writable });
@@ -275,6 +283,7 @@ async function detail(entry: Json, ctx: ViewCtx, profileMax: number | undefined,
       "div.ud-cols",
       h(
         "div.ud-col",
+        card(t("ui-users-presence"), { icon: "online", cls: "ppl-card" }, presHost),
         card(t("ui-users-identities"), { icon: "link", actions: [linkBtn] }, accounts, linkHost),
         card(t("ui-users-features"), { icon: "sliders", cls: "feat-card" }, h("div.tri-legend", icon("x"), h("span", t("ui-feature-default")), icon("check")), featList),
         calendars,
@@ -284,6 +293,11 @@ async function detail(entry: Json, ctx: ViewCtx, profileMax: number | undefined,
   );
 }
 
+/** The detail's presence card: one row per platform, and where they went. */
+function paintPresence(entry: Json, host: HTMLElement) {
+  fill(host, presenceRows((entry.presence ?? []) as PlatformState[]), whereLine(entry.whereabouts));
+}
+
 export async function users(ctx: ViewCtx): Promise<ViewResult> {
   let list = await api.get<Json[]>("/v1/users");
   const profileMax = can("settings:read")
@@ -291,6 +305,7 @@ export async function users(ctx: ViewCtx): Promise<ViewResult> {
     : undefined;
   const listEl = h("div.ulist");
   const detailEl = h("div.udetail");
+  const presHost = h("div.ppl-host");
   const root = h("div.view.users");
   let selected: string | null = ctx.params[0] ?? null;
 
@@ -299,14 +314,19 @@ export async function users(ctx: ViewCtx): Promise<ViewResult> {
     const others = list.filter((e) => !isPending(e.user));
     const item = (e: Json) => {
       const u = e.user;
+      const pres = (e.presence ?? []) as PlatformState[];
       const row = h(
         `a.urow${u.id === selected ? ".sel" : ""}${u.enabled ? "" : ".off"}`,
-        { href: `#users/${u.id}` },
-        avatar(u.display_name, u.id),
+        { href: `#users/${u.id}`, "data-id": u.id },
+        h("span.av-wrap", avatar(u.display_name, u.id), avatarDot(pres)),
         h(
           "span.urow-main",
           h("b", u.display_name),
-          h("span.urow-sub", badge(t(`ui-role-${u.role}`), u.role === "owner" ? "accent" : u.role === "admin" ? "info" : "muted"), ...e.identities.map((i: Json) => h("span.pf", { title: i.platform }, icon(platformIcon(i.platform))))),
+          h(
+            "span.urow-sub",
+            badge(t(`ui-role-${u.role}`), u.role === "owner" ? "accent" : u.role === "admin" ? "info" : "muted"),
+            ...platformsOf(e).map((p) => platformMark(p, pres.find((x) => x.platform === p))),
+          ),
         ),
       );
       if (isPending(u) && can("users:write")) {
@@ -360,7 +380,7 @@ export async function users(ctx: ViewCtx): Promise<ViewResult> {
       }, () => {
         list = list.filter((x) => x !== e);
         ctx.go("users");
-      });
+      }, presHost);
       fill(detailEl, h("div.ud-back", btn(t("ui-back"), "left", () => ctx.go("users"), { kind: "quiet" })), el);
       if (!matchMedia("(prefers-reduced-motion: reduce)").matches) el.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { duration: 180 });
     } catch (err) {
@@ -394,6 +414,24 @@ export async function users(ctx: ViewCtx): Promise<ViewResult> {
     h("div.users-grid", h("aside.ucol", card(t("ui-users-list"), { icon: "users", actions: [addToggle], cls: "fill scroll" }, addForm, listEl)), detailEl),
   );
   await showDetail(selected ?? (matchMedia("(min-aspect-ratio: 1/1)").matches ? (list.find((e) => e.user.role === "owner")?.user.id ?? null) : null));
+
+  // Someone came online, went idle or left: the row and the open card follow.
+  ctx.on("user_presence", (ev) => {
+    const e = list.find((x) => x.user.id === ev.user_id);
+    if (!e) return;
+    e.presence = applyEvent(e.presence ?? [], ev as unknown as PlatformState);
+    paintList();
+    const dot = listEl.querySelector(`.urow[data-id="${e.user.id}"] .pres-dot`);
+    if (dot) flash(dot as HTMLElement, "pop");
+    if (selected === e.user.id) {
+      // Back in front of her or in a new place: the note may be over.
+      void api
+        .get<Json>(`/v1/users/${e.user.id}`)
+        .then((one) => (e.whereabouts = one.whereabouts ?? null))
+        .catch(() => undefined)
+        .finally(() => paintPresence(e, presHost));
+    }
+  });
   return {
     el: root,
     update: (params) => {

@@ -368,6 +368,10 @@ input.code::placeholder {
   background: var(--muted);
   transition: background 200ms;
 }
+/* away: the same dot she sees */
+.live[data-on="true"][data-idle="true"] {
+  background: var(--warn);
+}
 
 /* ---- her presence ---- */
 .presence {

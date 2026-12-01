@@ -7,6 +7,7 @@ import { seed, serverNow } from "@shared/clock";
 import { fill, flash, h, wide } from "@shared/dom";
 import { Stream } from "@shared/events";
 import { loadLocale, t } from "@shared/i18n";
+import { idleVeil } from "@shared/idle";
 import { closePopup } from "@shared/popup";
 import { applyTheme, storedTheme } from "@shared/theme";
 import type { EngineEvent, Me, Outbound, Receipt, UiInfo } from "@shared/types";
@@ -65,8 +66,17 @@ class Session {
     this.dock.mapBtn.addEventListener("click", () => this.toggle("map"));
     this.dock.logBtn.addEventListener("click", () => this.toggle("backlog"));
 
+    // Idle: she no longer sees them; any input brings them back.
+    const veil = idleVeil({
+      icon: icon("away"),
+      title: t("novel-idle-title"),
+      text: t("novel-idle-text", { name: herName || t("novel-her") }),
+      action: t("novel-idle-back"),
+      actionIcon: icon("walk"),
+      onBack: () => this.stream.wake(),
+    });
     app.className = "novel";
-    app.replaceChildren(this.stage.el, h("header.top", this.where, h("span.grow"), this.hint.el, this.menu.el), this.dock.el, this.panel.scrim, this.panel.el);
+    app.replaceChildren(this.stage.el, h("header.top", this.where, h("span.grow"), this.hint.el, this.menu.el), this.dock.el, this.panel.scrim, this.panel.el, veil.el);
     addEventListener("resize", this.onResize);
     addEventListener("keydown", this.onKey);
 
@@ -80,6 +90,14 @@ class Session {
       onEvent: (e) => this.onEvent(e),
       onStale: () => void this.resync(),
       onLive: (on) => this.menu.setLive(on),
+      presence: {
+        platform: "novel",
+        minutes: ui?.client_idle_minutes ?? 10,
+        onIdle: (idle) => {
+          app.dataset.idle = String(idle);
+          veil.show(idle);
+        },
+      },
     });
   }
 
@@ -273,6 +291,7 @@ function endSession() {
   session?.stop();
   session = null;
   delete app.dataset.panel;
+  delete app.dataset.idle;
 }
 
 async function logout() {

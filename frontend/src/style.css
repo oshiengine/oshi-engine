@@ -2308,11 +2308,19 @@ label.in > .pw {
     grid-template-rows: auto auto minmax(0, 1fr);
     grid-template-areas:
       "mood act queue"
-      "mood pres inc"
+      "people pres inc"
       "day day day";
   }
   .ov-grid:not(:has(.ov-inc)) .ov-queue {
     grid-row: 1 / 3;
+  }
+  .ov-grid:not(:has(.ov-people)) .ov-mood {
+    grid-row: 1 / 3;
+  }
+  .ov-people {
+    grid-area: people;
+    max-height: 34dvh;
+    overflow: auto;
   }
   .ov-mood {
     grid-area: mood;
@@ -2576,6 +2584,125 @@ label.in > .pw {
 .pf .icon {
   width: 14px;
   height: 14px;
+}
+/* where people are: the colour of a dot or an app icon is their state there */
+.pf[data-state="online"] {
+  color: var(--ok);
+}
+.pf[data-state="idle"] {
+  color: var(--warn);
+}
+.av-wrap {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+}
+.pres-dot {
+  display: inline-block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--line);
+  transition: background-color var(--speed);
+}
+.av-wrap > .pres-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--panel);
+}
+.pres-dot[data-state="online"] {
+  background: var(--ok);
+}
+.pres-dot[data-state="idle"] {
+  background: var(--warn);
+}
+.ppl-rows,
+.ppl-list {
+  display: grid;
+  gap: 2px;
+}
+.ppl-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px;
+}
+.ppl-row > .icon {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+}
+.ppl-state {
+  color: var(--muted);
+}
+.ppl-row[data-state="online"] .ppl-state {
+  color: var(--ok);
+}
+.ppl-row[data-state="idle"] .ppl-state {
+  color: var(--warn);
+}
+.ppl-when {
+  display: inline-flex;
+  gap: 4px;
+  font-size: 12px;
+}
+.pres-none,
+.ppl-where {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px;
+}
+.ppl-where {
+  margin-top: 6px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.ppl-where .icon {
+  width: 15px;
+  height: 15px;
+  color: var(--info);
+}
+.ppl-where time {
+  color: var(--muted);
+  font-size: 12px;
+}
+.ppl-mini {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px;
+  border-radius: var(--r-m);
+  transition: background-color var(--speed);
+}
+.ppl-mini:hover {
+  background: var(--raised);
+}
+.ppl-mini.st-offline .avatar {
+  opacity: 0.7;
+}
+.ppl-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.ppl-name b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ppl-name .muted {
+  display: inline-flex;
+  gap: 4px;
+  font-size: 12px;
+}
+.ppl-pfs {
+  display: flex;
+  gap: 5px;
 }
 .urow-act {
   display: flex;

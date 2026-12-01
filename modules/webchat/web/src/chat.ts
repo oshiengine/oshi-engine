@@ -7,6 +7,7 @@ import { serverNow } from "@shared/clock";
 import { flash, h, reducedMotion } from "@shared/dom";
 import { Stream } from "@shared/events";
 import { locale, sameDay, t } from "@shared/i18n";
+import { idleVeil } from "@shared/idle";
 import { mediaUrl, seedMedia } from "@shared/media";
 import { closePopup } from "@shared/popup";
 import type { Attachment, EngineEvent, Me, Outbound, Receipt, StoredMessage, UiInfo } from "@shared/types";
@@ -138,7 +139,16 @@ export class ChatView {
     const main = h("main.conv", this.header(), h("div.stage", this.scroller, this.toBottom), this.composer.el);
     if (allows("image")) this.dropTarget(main);
     this.photoSec = h("section.side-sec", { hidden: true }, h("h3", icon("photo"), h("span", t("chat-her-photos"))), this.photoStrip);
-    this.el = h("div.chat", this.side(), main);
+    // Idle: shown as away; any input brings the page back.
+    const veil = idleVeil({
+      icon: icon("moon"),
+      title: t("chat-idle-title"),
+      text: t("chat-idle-text", { name: o.name }),
+      action: t("chat-idle-back"),
+      actionIcon: icon("right"),
+      onBack: () => this.stream.wake(),
+    });
+    this.el = h("div.chat", this.side(), main, veil.el);
 
     this.observer = new IntersectionObserver((e) => e.some((x) => x.isIntersecting) && void this.loadOlder(), { root: this.scroller, rootMargin: "600px 0px 0px 0px" });
     this.observer.observe(this.top);
@@ -156,6 +166,16 @@ export class ChatView {
       onEvent: (e) => this.onEvent(e),
       onStale: () => void this.resync(),
       onLive: (on) => this.liveDots.forEach((d) => (d.dataset.on = String(on))),
+      presence: {
+        platform: "webchat",
+        minutes: o.ui?.client_idle_minutes ?? 10,
+        onIdle: (idle) => {
+          this.el.dataset.idle = String(idle);
+          this.liveDots.forEach((d) => (d.dataset.idle = String(idle)));
+          veil.show(idle);
+          if (!idle) this.composer.focus();
+        },
+      },
     });
     this.updateTitle();
     void this.loadLatest(true);

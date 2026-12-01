@@ -1,17 +1,26 @@
 // Event stream: one WebSocket with backoff, clock pings, and a callback on
-// every reconnect so the page can fetch its state again.
+// every reconnect so the page can fetch its state again. A chat page also
+// says whether its person is using it (`active` and `idle` frames).
 
 import { token } from "./api";
 import { addPong } from "./clock";
+import { IdleWatch } from "./idle";
 import type { EngineEvent } from "./types";
 
 export interface StreamOpts {
   /** Ask for every chat's events (owner and admin keys). */
   mine: boolean;
   onEvent: (e: EngineEvent) => void;
-  /** After a reconnect or a `lagged` frame: state may be stale. */
+  /** After a reconnect, a `lagged` frame or coming back from idle: state may be stale. */
   onStale: () => void;
   onLive: (live: boolean) => void;
+  /** A chat page of this platform: its person counts as online there while it is in use. */
+  presence?: {
+    platform: string;
+    /** `client_idle_minutes` from `GET /v1/ui`; pongs carry later changes. */
+    minutes: number;
+    onIdle: (idle: boolean) => void;
+  };
 }
 
 export class Stream {
@@ -21,10 +30,33 @@ export class Stream {
   private opened = false;
   private timers: number[] = [];
   private reopen: number | undefined;
+  private watch: IdleWatch | null = null;
 
   constructor(private opts: StreamOpts) {
+    const p = opts.presence;
+    if (p) {
+      this.watch = new IdleWatch({
+        minutes: p.minutes,
+        onIdle: (idle) => {
+          this.send({ type: idle ? "idle" : "active" });
+          p.onIdle(idle);
+          if (!idle) opts.onStale();
+        },
+        onUse: () => this.send({ type: "active" }),
+      });
+    }
     this.open();
     document.addEventListener("visibilitychange", this.onVisible);
+  }
+
+  /** Whether the page counts as idle now. */
+  get idle(): boolean {
+    return this.watch?.idle ?? false;
+  }
+
+  /** Leaves the idle state, as any input would. */
+  wake() {
+    this.watch?.wake();
   }
 
   private onVisible = () => {
@@ -55,8 +87,9 @@ export class Stream {
     const tk = token();
     if (this.stopped || !tk) return;
     const proto = location.protocol === "https:" ? "wss" : "ws";
-    const mine = this.opts.mine ? "&mine=true" : "";
-    const sock = new WebSocket(`${proto}://${location.host}/v1/events?token=${encodeURIComponent(tk)}${mine}`);
+    let q = this.opts.mine ? "&mine=true" : "";
+    if (this.opts.presence) q += `&platform=${encodeURIComponent(this.opts.presence.platform)}${this.idle ? "&idle=true" : ""}`;
+    const sock = new WebSocket(`${proto}://${location.host}/v1/events?token=${encodeURIComponent(tk)}${q}`);
     this.ws = sock;
     sock.onopen = () => {
       this.retry = 1000;
@@ -72,13 +105,16 @@ export class Stream {
       this.opened = true;
     };
     sock.onmessage = (m) => {
-      let v: { type?: string; event?: EngineEvent; t?: number; server?: number };
+      let v: { type?: string; event?: EngineEvent; t?: number; server?: number; idle_minutes?: number };
       try {
         v = JSON.parse(m.data);
       } catch {
         return;
       }
-      if (v.type === "pong") return addPong(Number(v.t), Number(v.server));
+      if (v.type === "pong") {
+        if (v.idle_minutes) this.watch?.setMinutes(v.idle_minutes);
+        return addPong(Number(v.t), Number(v.server));
+      }
       if (v.type === "lagged") return this.opts.onStale();
       if (v.event) this.opts.onEvent(v.event);
     };
@@ -98,6 +134,7 @@ export class Stream {
     this.stopped = true;
     clearTimeout(this.reopen);
     this.clearTimers();
+    this.watch?.stop();
     document.removeEventListener("visibilitychange", this.onVisible);
     const ws = this.ws;
     this.ws = null;

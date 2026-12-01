@@ -3,8 +3,9 @@
 import { api } from "@shared/api";
 import { fill, flash, h } from "@shared/dom";
 import { fmtTime, t } from "@shared/i18n";
-import { badge, card, chip, dot, empty, moduleProblemText } from "../components/controls";
+import { avatar, badge, card, chip, dot, empty, moduleProblemText } from "../components/controls";
 import { bar, dominantEmotion, emotionBars, moodFace } from "../components/meters";
+import { type PlatformState, applyEvent, avatarDot, best, lastSeen, platformMark, stateLabel } from "../components/people";
 import { ago, countdown, now, setServerNow } from "../components/time";
 import { type Plan, agenda, blockAt, timeline } from "../components/timeline";
 import { icon } from "../icons";
@@ -143,6 +144,40 @@ export async function overview(ctx: ViewCtx): Promise<HTMLElement> {
   };
   if (can("status:read")) paintQueue(await api.get<Json>("/v1/queue"));
 
+  // the people she talks with: who is around now, then who was last
+  let peopleHost: HTMLElement | null = null;
+  let people: Json[] = [];
+  const paintPeople = () => {
+    if (!peopleHost) return;
+    const rank = { online: 0, idle: 1, offline: 2 };
+    const rows = people
+      .filter((e) => e.user.enabled && (e.presence ?? []).length)
+      .sort((a, b) => rank[best(a.presence)] - rank[best(b.presence)] || (lastSeen(b.presence) ?? "").localeCompare(lastSeen(a.presence) ?? ""))
+      .slice(0, 8);
+    fill(
+      peopleHost,
+      rows.length
+        ? rows.map((e) => {
+            const pres = e.presence as PlatformState[];
+            const s = best(pres);
+            const seen = lastSeen(pres);
+            return h(
+              `a.ppl-mini.st-${s}`,
+              { href: `#users/${e.user.id}`, "data-id": e.user.id },
+              h("span.av-wrap", avatar(e.user.display_name, e.user.id), avatarDot(pres)),
+              h("span.grow.ppl-name", h("b", e.user.display_name), h("span.muted", s === "offline" && seen ? [t("ui-people-last-seen"), " ", ago(seen)] : stateLabel(s))),
+              h("span.ppl-pfs", ...pres.map((p) => platformMark(p.platform, p))),
+            );
+          })
+        : empty(t("ui-overview-people-none"), "users"),
+    );
+  };
+  if (can("users:read")) {
+    peopleHost = h("div.ppl-list");
+    people = await api.get<Json[]>("/v1/users").catch(() => [] as Json[]);
+    paintPeople();
+  }
+
   // timeline
   const tlHost = h("div.tl-host");
   const paintTimeline = () => fill(tlHost, timeline(plan), agenda(plan));
@@ -183,6 +218,14 @@ export async function overview(ctx: ViewCtx): Promise<HTMLElement> {
     paintModules(await api.get<Json>("/v1/status"));
   });
   ctx.on("watcher_incident", () => paintIncidents());
+  ctx.on("user_presence", (ev) => {
+    const e = people.find((x) => x.user.id === ev.user_id);
+    if (!e) return;
+    e.presence = applyEvent(e.presence ?? [], ev as unknown as PlatformState);
+    paintPeople();
+    const row = peopleHost?.querySelector(`.ppl-mini[data-id="${e.user.id}"]`);
+    if (row) flash(row as HTMLElement, "pop");
+  });
   ctx.every(4000, async () => {
     if (can("status:read")) paintQueue(await api.get<Json>("/v1/queue").catch(() => ({ now: new Date().toISOString(), pending: [], running: null })));
   });
@@ -207,6 +250,7 @@ export async function overview(ctx: ViewCtx): Promise<HTMLElement> {
       card(t("ui-overview-mood"), { icon: "heart", cls: "ov-mood" }, h("div.mood-wrap", faceHost, emoHost)),
       card(t("ui-overview-doing"), { icon: "clock", cls: "ov-act" }, actHost),
       card(t("ui-overview-presence"), { icon: "online", cls: "ov-pres" }, presHost, h("div.sub-h", icon("box"), t("ui-nav-modules")), modHost, failHost),
+      peopleHost ? card(t("ui-overview-people"), { icon: "users", cls: "ov-people", actions: [h("a.btn.quiet", { href: "#users", title: t("ui-nav-users") }, icon("right"))] }, peopleHost) : null,
       card(t("ui-overview-queue"), { icon: "message", cls: "ov-queue", actions: [queueCount] }, queueHost),
       incHost ? card(t("ui-nav-watcher"), { icon: "watcher", cls: "ov-inc", actions: [h("a.btn.quiet", { href: "#watcher" }, icon("right"))] }, incHost) : null,
       card(t("ui-overview-day"), { icon: "calendar", cls: "ov-day", actions: [h("a.btn.quiet", { href: "#character/day", title: t("ui-character-day") }, icon("right"))] }, tlHost),

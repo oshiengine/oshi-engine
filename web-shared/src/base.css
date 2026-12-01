@@ -65,3 +65,65 @@ a {
     transition-duration: 1ms !important;
   }
 }
+
+/* idle page: the scene or chat stays visible, dimmed, with the way back */
+.idle-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgb(10 10 16 / 0.42);
+  backdrop-filter: blur(2px) saturate(0.5);
+  cursor: pointer;
+}
+.veil-card {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  max-width: 320px;
+  padding: 22px 26px;
+  border: 1px solid var(--glass-line);
+  border-radius: var(--r-l);
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  text-align: center;
+  cursor: default;
+}
+.veil-ic {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.veil-ic .icon {
+  width: 26px;
+  height: 26px;
+}
+.veil-title {
+  font-size: 1.1rem;
+}
+.veil-text {
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.4;
+}
+.veil-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 9px 18px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}

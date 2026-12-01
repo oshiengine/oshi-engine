@@ -231,10 +231,15 @@ impl Engine {
         self.publish_presence(changes).await;
     }
 
-    /// A browser client of `user` opened its event socket on `platform`.
-    /// Returns the connection id, or `None` when no browser client serves
-    /// that platform.
-    pub async fn client_opened(&self, user: UserId, platform: &Platform) -> Option<u64> {
+    /// A browser client of `user` opened its event socket on `platform`,
+    /// in use or already idle. Returns the connection id, or `None` when no
+    /// browser client serves that platform.
+    pub async fn client_opened(
+        &self,
+        user: UserId,
+        platform: &Platform,
+        active: bool,
+    ) -> Option<u64> {
         if !self.is_client_platform(platform) {
             return None;
         }
@@ -245,13 +250,15 @@ impl Engine {
             t.conns.insert(
                 id,
                 Conn {
-                    active: true,
+                    active,
                     last_active: now,
                 },
             );
             t.socket = true;
             t.hold_until = None;
-            t.touch(now);
+            if active {
+                t.touch(now);
+            }
         }
         self.settle(user, platform).await;
         Some(id)
