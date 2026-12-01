@@ -35,7 +35,7 @@ Rules:
 
 - One at a time. A new activity that overlaps a planned or running one is refused and the answer names the other one, so she moves or cancels it first. Starting something now (no time) ends the one running now instead.
 - At most 14 days ahead, 12 hours long and 8 parts.
-- A planned activity can be moved (the trips move with it), made longer or shorter (the trip back follows the end), renamed or cancelled. One part can be made longer or shorter (later parts move) or skipped. A running one cannot be moved; cancelling it stops it now. Nothing before now changes.
+- A planned activity can be moved (the trips move with it), made longer or shorter (the trip back follows the end), renamed or cancelled. One part can be made longer or shorter (later parts move) or skipped (later parts move up, and the time is free before the trip back). A running one cannot be moved; cancelling it stops it now. Nothing before now changes.
 - The life tick sets the stored status as time passes and sends `activity_changed` to admins when one starts, moves to its next part and ends.
 
 Her tools, in private chats with someone who has the `activities` feature (on by default):

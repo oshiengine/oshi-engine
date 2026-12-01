@@ -77,7 +77,7 @@ export async function overview(ctx: ViewCtx): Promise<HTMLElement> {
           actHref ? "a.act-cur.act-" + a.kind : "div.act-cur.act-" + a.kind,
           { href: actHref },
           h("span.act-ic", icon(a.kind)),
-          h("div", h("div.big", a.summary), h("div.muted", `${b!.label} · ${fmtTime(a.start, tz)}–${fmtTime(a.end, tz)}`)),
+          h("div", h("div.big", a.summary), h("div.muted", `${b!.label === a.title ? t(`ui-activity-${a.kind}`) : b!.label} · ${fmtTime(a.start, tz)}–${fmtTime(a.end, tz)}`)),
           h("span.grow"),
           countdown(a.end, { total: new Date(a.end).getTime() - new Date(a.start).getTime() }),
         ),

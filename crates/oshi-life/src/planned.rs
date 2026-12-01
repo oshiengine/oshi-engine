@@ -354,8 +354,9 @@ impl PlannedActivity {
         true
     }
 
-    /// Drops one step; a running one stops now and its time becomes free.
-    /// The end moves back when it was the last one.
+    /// Drops one step; a running one stops now. The parts after it move up
+    /// until the trip back, so the time left is free before it. The end
+    /// moves back when it was the last one.
     pub fn remove_step(&mut self, i: usize, now: DateTime<Utc>) -> bool {
         let Some(s) = self.steps.get(i).cloned() else {
             return false;
@@ -364,15 +365,28 @@ impl PlannedActivity {
             return false;
         }
         let last = i + 1 == self.steps.len();
-        if s.start < now {
+        let gone = if s.start < now {
             self.steps[i].end = now;
+            s.end - now
         } else {
             self.steps.remove(i);
             // No trip there: it starts with the next part.
             if i == 0
+                && s.travel.is_some()
                 && let Some(first) = self.steps.first()
             {
                 self.start = first.start;
+            }
+            s.end - s.start
+        };
+        if s.travel.is_none() {
+            let from = if s.start < now { i + 1 } else { i };
+            for st in self.steps.iter_mut().skip(from) {
+                if st.travel.is_some() {
+                    break;
+                }
+                st.start -= gone;
+                st.end -= gone;
             }
         }
         if last {
