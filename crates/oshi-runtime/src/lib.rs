@@ -61,7 +61,7 @@ pub use life::TickReport;
 pub use link::{LINK_CODE_MINUTES, LinkCode};
 pub use media::{PlatformCaps, plain_av_mime, servable_mime, sniff_mime};
 pub use oshi_core::message::{Receipt, ReceiptStatus};
-pub use oshi_core::module::{ModuleHello, ModuleTool};
+pub use oshi_core::module::{ModuleHealth, ModuleHello, ModuleTool};
 
 use crate::background::BackgroundJob;
 use crate::bus::EventBus;
@@ -73,6 +73,35 @@ use crate::tools::ToolRegistry;
 pub struct ModuleLink {
     pub hello: ModuleHello,
     pub connected_at: DateTime<Utc>,
+}
+
+/// A running module whose service refuses it, as the module reported.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ModuleProblem {
+    pub module_id: String,
+    /// Stable code from `oshi_core::module::reason`, when one was sent.
+    pub reason: Option<String>,
+    /// The reason in the default locale, or the service's own words.
+    pub message: String,
+    /// What the service answered, as the module sent it.
+    pub detail: Option<String>,
+    pub since: DateTime<Utc>,
+}
+
+/// Text for a failing module: the localized reason, else the detail.
+pub fn module_problem_text(reason: Option<&str>, detail: Option<&str>, locale: &str) -> String {
+    let i18n = oshi_i18n::global();
+    if let Some(r) = reason {
+        let key = format!("engine-module-failing-{}", r.replace('_', "-"));
+        let text = i18n.t(Some(locale), &key);
+        if text != key {
+            return text;
+        }
+    }
+    detail
+        .or(reason)
+        .map(str::to_string)
+        .unwrap_or_else(|| i18n.t(Some(locale), "engine-module-failing"))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -90,6 +119,8 @@ pub struct EngineStatus {
     pub open_sessions: usize,
     pub memories: u64,
     pub modules: Vec<String>,
+    /// Connected modules that say their service refuses them.
+    pub failing_modules: Vec<ModuleProblem>,
     pub chat_model: String,
     pub embeddings: bool,
 }
@@ -154,6 +185,8 @@ pub(crate) struct Inner {
     pub scheduler: Scheduler,
     pub tools: ToolRegistry,
     pub modules: RwLock<HashMap<String, ModuleLink>>,
+    /// Failing states reported by running modules, by module id.
+    pub module_problems: RwLock<HashMap<String, ModuleProblem>>,
     pub presence: Mutex<HashMap<Platform, PresenceTrack>>,
     pub background: mpsc::UnboundedSender<BackgroundJob>,
     /// Attachments being read and link attempts.
@@ -306,6 +339,7 @@ impl Engine {
             scheduler: Scheduler::new(),
             tools: ToolRegistry::default(),
             modules: RwLock::new(HashMap::new()),
+            module_problems: RwLock::new(HashMap::new()),
             presence: Mutex::new(HashMap::new()),
             background: bg_tx,
             media: Default::default(),
@@ -561,6 +595,7 @@ impl Engine {
                 .read()
                 .map(|m| m.keys().cloned().collect())
                 .unwrap_or_default(),
+            failing_modules: self.module_problems(),
             chat_model: {
                 let llm = self.llm();
                 format!("{}/{}", llm.chat.provider_name, llm.chat.model)
@@ -975,6 +1010,10 @@ impl Engine {
         if let Ok(mut m) = self.inner.modules.write() {
             m.remove(module_id);
         }
+        // A new process reports again if the problem is still there.
+        if let Ok(mut p) = self.inner.module_problems.write() {
+            p.remove(module_id);
+        }
         self.inner.bus.publish(
             Audience::Admin,
             EngineEvent::ModuleStatus {
@@ -991,6 +1030,86 @@ impl Engine {
             .read()
             .map(|m| m.values().cloned().collect())
             .unwrap_or_default()
+    }
+
+    /// Records what a running module says about its service. A failing
+    /// state stays until the module reports ok or its process stops.
+    /// Changes go out as `module_status` events (`failing`, `recovered`).
+    pub fn set_module_health(
+        &self,
+        module_id: &str,
+        health: ModuleHealth,
+    ) -> Option<ModuleProblem> {
+        let now = self.now();
+        let locale = self.config().locale.default;
+        let failing = health.is_failing();
+        // Codes look like `token_conflict`; anything else is not a code.
+        let reason = health.reason.filter(|r| {
+            !r.is_empty()
+                && r.len() <= 40
+                && r.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        });
+        let detail = health
+            .detail
+            .map(|d| {
+                oshi_core::text::truncate_chars(
+                    &d.split_whitespace().collect::<Vec<_>>().join(" "),
+                    300,
+                )
+            })
+            .filter(|d| !d.is_empty());
+        let (current, change) = {
+            let Ok(mut map) = self.inner.module_problems.write() else {
+                return None;
+            };
+            if !failing {
+                let gone = map.remove(module_id).is_some();
+                (None, gone.then_some(("recovered", None)))
+            } else {
+                let message = module_problem_text(reason.as_deref(), detail.as_deref(), &locale);
+                let new = map.get(module_id).is_none_or(|p| p.reason != reason);
+                let since = map.get(module_id).filter(|_| !new).map_or(now, |p| p.since);
+                let p = ModuleProblem {
+                    module_id: module_id.to_string(),
+                    reason,
+                    message: message.clone(),
+                    detail,
+                    since,
+                };
+                map.insert(module_id.to_string(), p.clone());
+                (Some(p), new.then_some(("failing", Some(message))))
+            }
+        };
+        if let Some((status, detail)) = change {
+            match &detail {
+                Some(d) => {
+                    tracing::warn!(module = module_id, detail = %d, "module reports a failing service")
+                }
+                None => tracing::info!(module = module_id, "module service works again"),
+            }
+            self.inner.bus.publish(
+                Audience::Admin,
+                EngineEvent::ModuleStatus {
+                    module_id: module_id.into(),
+                    status: status.into(),
+                    detail,
+                },
+            );
+        }
+        current
+    }
+
+    /// Modules whose service refuses them, by id.
+    pub fn module_problems(&self) -> Vec<ModuleProblem> {
+        let mut list: Vec<ModuleProblem> = self
+            .inner
+            .module_problems
+            .read()
+            .map(|m| m.values().cloned().collect())
+            .unwrap_or_default();
+        list.sort_by(|a, b| a.module_id.cmp(&b.module_id));
+        list
     }
 
     /// A module answered a tool call.

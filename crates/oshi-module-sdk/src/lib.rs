@@ -5,6 +5,7 @@
 //! variables, says hello, then:
 //!
 //! - forwards platform messages with [`ModuleClient::send`];
+//! - says when its service refuses it with [`ModuleClient::report_health`];
 //! - receives events (`message_outbound`, `typing`, `presence`,
 //!   `tool_invoke`, ...) through [`ModuleClient::run`].
 //!
@@ -20,6 +21,7 @@
 //! ```
 
 use std::future::Future;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::{SinkExt, StreamExt};
@@ -32,7 +34,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 pub use oshi_core;
-pub use oshi_core::module::{ModuleHello, ModuleTool};
+pub use oshi_core::module::{ModuleHealth, ModuleHello, ModuleTool, reason};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SdkError {
@@ -56,6 +58,8 @@ pub struct ModuleClient {
     base: String,
     token: String,
     module_id: String,
+    /// Last health report, sent again after each reconnect.
+    health: Arc<Mutex<Option<ModuleHealth>>>,
 }
 
 impl ModuleClient {
@@ -72,6 +76,7 @@ impl ModuleClient {
             base: base.into().trim_end_matches('/').to_string(),
             token: token.into(),
             module_id: module_id.into(),
+            health: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -127,6 +132,19 @@ impl ModuleClient {
     /// Registers platforms, tools and features with the engine.
     pub async fn hello(&self, hello: &ModuleHello) -> Result<()> {
         self.post("/v1/modules/hello", hello).await?;
+        Ok(())
+    }
+
+    /// Tells the engine whether the service behind the module works, e.g.
+    /// `ModuleHealth::failing(reason::TOKEN_CONFLICT, "...")`, then
+    /// `ModuleHealth::ok()` once it works again. The last report is kept
+    /// and sent again after every reconnect, so it also reaches an engine
+    /// that restarted or could not be reached the first time.
+    pub async fn report_health(&self, health: ModuleHealth) -> Result<()> {
+        if let Ok(mut h) = self.health.lock() {
+            *h = Some(health.clone());
+        }
+        self.post("/v1/modules/self/health", &health).await?;
         Ok(())
     }
 
@@ -265,6 +283,17 @@ impl ModuleClient {
             .map_err(|e| SdkError::Ws(e.to_string()))?;
         self.hello(hello).await?;
         tracing::info!(module = %self.module_id, "connected to engine");
+        let failing = self
+            .health
+            .lock()
+            .ok()
+            .and_then(|h| h.clone())
+            .filter(ModuleHealth::is_failing);
+        if let Some(h) = failing
+            && let Err(e) = self.post("/v1/modules/self/health", &h).await
+        {
+            tracing::warn!(error = %e, "could not report health");
+        }
         let (mut tx, mut rx) = ws.split();
         let mut ping = tokio::time::interval(Duration::from_secs(25));
         loop {

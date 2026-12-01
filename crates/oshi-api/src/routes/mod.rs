@@ -76,6 +76,7 @@ pub fn all() -> Router<ApiState> {
         // modules talking to the engine
         .route("/v1/modules/hello", post(modules::hello))
         .route("/v1/modules/self/settings", get(modules::self_settings))
+        .route("/v1/modules/self/health", post(modules::self_health))
         // users and keys
         .route(
             "/v1/users",

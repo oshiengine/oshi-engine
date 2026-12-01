@@ -3,7 +3,10 @@
 //! Long-polls the Telegram Bot API, forwards messages to the engine and
 //! delivers her replies with a typing indicator. Photos and voice messages
 //! are uploaded to the engine, which describes and transcribes them. The
-//! "/" menu of private chats lists the commands the engine answers.
+//! "/" menu of private chats lists the commands the engine answers. When
+//! Telegram refuses to poll (another instance on the same token, a
+//! webhook, a revoked token) the module reports it to the engine and
+//! keeps retrying with a backoff.
 //! Settings come from the engine (`bot_token`), so the token never sits in
 //! this process's command line or environment.
 
@@ -11,7 +14,7 @@ mod telegram;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use oshi_core::event::{EngineEvent, EventEnvelope};
@@ -20,7 +23,7 @@ use oshi_core::message::{
 };
 use oshi_core::module::capability;
 use oshi_core::platform::{ChatKind, Platform};
-use oshi_module_sdk::{ModuleClient, ModuleHello};
+use oshi_module_sdk::{ModuleClient, ModuleHealth, ModuleHello, reason};
 use serde::Deserialize;
 use tokio::sync::{Mutex, mpsc};
 
@@ -178,14 +181,65 @@ async fn load_stickers(bot: &Bot, sets: &[String]) -> BTreeMap<String, Vec<Strin
     out
 }
 
+/// First wait after Telegram refused to poll; doubles up to `REFUSED_MAX_WAIT`.
+const REFUSED_FIRST_WAIT: Duration = Duration::from_secs(10);
+const REFUSED_MAX_WAIT: Duration = Duration::from_secs(120);
+/// Two instances take turns, so a poll can work between two conflicts.
+/// The conflict counts as over after this long without one; it must be
+/// longer than two waits at the maximum.
+const CONFLICT_OVER_AFTER: Duration = Duration::from_secs(300);
+
+/// Why Telegram refuses to poll, since when it last did.
+struct Refused {
+    reason: &'static str,
+    last: Instant,
+}
+
+/// Sends a health report; the SDK sends it again after a reconnect.
+async fn report(client: &ModuleClient, health: ModuleHealth) {
+    if let Err(e) = client.report_health(health).await {
+        tracing::warn!(error = %e, "could not report health to the engine");
+    }
+}
+
 async fn poll(client: &ModuleClient, state: &Arc<State>, allowed: &[i64]) {
     let mut offset: i64 = 0;
+    let mut refused: Option<Refused> = None;
+    let mut wait = REFUSED_FIRST_WAIT;
     loop {
         let updates = match state.bot.get_updates(offset, 50).await {
-            Ok(u) => u,
+            Ok(u) => {
+                let over = refused.as_ref().is_some_and(|r| {
+                    r.reason != reason::TOKEN_CONFLICT || r.last.elapsed() >= CONFLICT_OVER_AFTER
+                });
+                if over {
+                    tracing::info!("telegram accepts polling again");
+                    refused = None;
+                    wait = REFUSED_FIRST_WAIT;
+                    report(client, ModuleHealth::ok()).await;
+                }
+                u
+            }
             Err(e) => {
-                tracing::warn!(error = %e, "getUpdates failed");
-                tokio::time::sleep(Duration::from_secs(5)).await;
+                let api = e.downcast_ref::<telegram::ApiError>();
+                match api.and_then(|a| a.reason().map(|r| (r, a.description.clone()))) {
+                    Some((why, detail)) => {
+                        if refused.as_ref().is_none_or(|r| r.reason != why) {
+                            tracing::warn!(reason = why, %detail, "telegram refuses getUpdates, retrying with backoff");
+                            report(client, ModuleHealth::failing(why, detail)).await;
+                        }
+                        refused = Some(Refused {
+                            reason: why,
+                            last: Instant::now(),
+                        });
+                        tokio::time::sleep(wait).await;
+                        wait = (wait * 2).min(REFUSED_MAX_WAIT);
+                    }
+                    None => {
+                        tracing::warn!(error = %e, "getUpdates failed");
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                    }
+                }
                 continue;
             }
         };

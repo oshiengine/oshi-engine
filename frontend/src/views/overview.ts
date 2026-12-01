@@ -3,7 +3,7 @@
 import { api } from "@shared/api";
 import { fill, flash, h } from "@shared/dom";
 import { fmtTime, t } from "@shared/i18n";
-import { badge, card, chip, dot, empty } from "../components/controls";
+import { badge, card, chip, dot, empty, moduleProblemText } from "../components/controls";
 import { bar, dominantEmotion, emotionBars, moodFace } from "../components/meters";
 import { ago, countdown, now, setServerNow } from "../components/time";
 import { type Plan, agenda, blockAt, timeline } from "../components/timeline";
@@ -105,12 +105,32 @@ export async function overview(ctx: ViewCtx): Promise<HTMLElement> {
   };
   paintPresence(status.presence ?? []);
 
-  // modules connected
+  // modules connected, and the ones whose service refuses them
   const modHost = h("div.mod-dots");
-  const paintModules = (mods: string[]) => {
-    fill(modHost, mods.length ? mods.map((m) => chip(m, { icon: "box", cls: "on" })) : h("span.muted", t("ui-overview-no-modules")));
+  const failHost = h("div.mod-fails");
+  let failingNow: string | null = null;
+  const paintModules = (s: Json) => {
+    const failing: Json[] = s.failing_modules ?? [];
+    const bad = new Set(failing.map((p) => p.module_id));
+    const ok = ((s.modules ?? []) as string[]).filter((m) => !bad.has(m));
+    fill(
+      modHost,
+      ok.length || failing.length
+        ? [...failing.map((p) => chip(p.module_id, { icon: "alert", cls: "fail", title: moduleProblemText(p) })), ...ok.map((m) => chip(m, { icon: "box", cls: "on" }))]
+        : h("span.muted", t("ui-overview-no-modules")),
+    );
+    fill(
+      failHost,
+      failing.map((p) =>
+        h("a.mod-fail", { href: `#modules/${encodeURIComponent(p.module_id)}`, title: p.detail ?? "" }, icon("alert"), h("span.grow", h("b", p.module_id), " ", moduleProblemText(p)), ago(p.since)),
+      ),
+    );
+    // Show where it changed when a module starts or stops failing.
+    const key = failing.map((p) => `${p.module_id}:${p.reason}`).join(",");
+    if (failingNow !== null && key !== failingNow) flash(modHost, key ? "shake" : "restored");
+    failingNow = key;
   };
-  paintModules(status.modules ?? []);
+  paintModules(status);
 
   // queue
   const queueHost = h("div.q-list");
@@ -160,8 +180,7 @@ export async function overview(ctx: ViewCtx): Promise<HTMLElement> {
     flash(presHost, "restored");
   });
   ctx.on("module_status", async () => {
-    const s = await api.get<Json>("/v1/status");
-    paintModules(s.modules ?? []);
+    paintModules(await api.get<Json>("/v1/status"));
   });
   ctx.on("watcher_incident", () => paintIncidents());
   ctx.every(4000, async () => {
@@ -187,7 +206,7 @@ export async function overview(ctx: ViewCtx): Promise<HTMLElement> {
       "div.ov-grid",
       card(t("ui-overview-mood"), { icon: "heart", cls: "ov-mood" }, h("div.mood-wrap", faceHost, emoHost)),
       card(t("ui-overview-doing"), { icon: "clock", cls: "ov-act" }, actHost),
-      card(t("ui-overview-presence"), { icon: "online", cls: "ov-pres" }, presHost, h("div.sub-h", icon("box"), t("ui-nav-modules")), modHost),
+      card(t("ui-overview-presence"), { icon: "online", cls: "ov-pres" }, presHost, h("div.sub-h", icon("box"), t("ui-nav-modules")), modHost, failHost),
       card(t("ui-overview-queue"), { icon: "message", cls: "ov-queue", actions: [queueCount] }, queueHost),
       incHost ? card(t("ui-nav-watcher"), { icon: "watcher", cls: "ov-inc", actions: [h("a.btn.quiet", { href: "#watcher" }, icon("right"))] }, incHost) : null,
       card(t("ui-overview-day"), { icon: "calendar", cls: "ov-day", actions: [h("a.btn.quiet", { href: "#character/day", title: t("ui-character-day") }, icon("right"))] }, tlHost),

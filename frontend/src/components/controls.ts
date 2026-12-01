@@ -2,7 +2,7 @@
 
 import { errorText } from "@shared/api";
 import { type Attrs, type Child, expand, flash, h } from "@shared/dom";
-import { t } from "@shared/i18n";
+import { has, t } from "@shared/i18n";
 import { icon } from "../icons";
 
 /** Engine detail of an error (English, for diagnostics). */
@@ -13,6 +13,12 @@ export function errorDetail(err: unknown): string {
 /** Error line shown in place, next to what failed. */
 export function errorLine(err: unknown): HTMLElement {
   return h("div.err", { role: "alert" }, icon("alert"), h("span", errorText(err)), h("span.err-detail", errorDetail(err)));
+}
+
+/** Why a running module's service refuses it, in the UI's language when the reason is known. */
+export function moduleProblemText(p: { reason?: string | null; message: string }): string {
+  const key = `engine-module-failing-${String(p.reason ?? "").replace(/_/g, "-")}`;
+  return p.reason && has(key) ? t(key) : p.message;
 }
 
 export function btn(

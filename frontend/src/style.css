@@ -2194,6 +2194,44 @@ label.in > .pw {
   flex-wrap: wrap;
   gap: 6px;
 }
+.chip.fail {
+  background: var(--bad-soft);
+  border-color: color-mix(in srgb, var(--bad) 40%, transparent);
+}
+.chip.fail .icon {
+  color: var(--bad);
+}
+.mod-fails {
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
+}
+.mod-fails:empty {
+  display: none;
+}
+.mod-fail {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--r-m);
+  background: var(--bad-soft);
+  color: var(--text);
+  text-decoration: none;
+  font-size: 13px;
+}
+.mod-fail > .icon {
+  color: var(--bad);
+  flex: none;
+}
+.mod-fail .grow {
+  min-width: 0;
+}
+.mod-fail .muted,
+.mod-fail time {
+  color: var(--muted);
+  white-space: nowrap;
+}
 .q-row {
   display: grid;
   grid-template-columns: 30px minmax(0, 1fr) auto 54px auto;

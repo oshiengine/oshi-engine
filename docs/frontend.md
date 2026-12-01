@@ -98,12 +98,12 @@ For each screen, the design answers four questions without words: what can I do 
 
 | View | Hash | Shows |
 |---|---|---|
-| Overview | `#overview` | mood face and emotion bars, what she is doing with a countdown, presence per platform, connected modules, the reply queue with countdowns, recent watcher incidents, the day timeline with a now marker |
+| Overview | `#overview` | mood face and emotion bars, what she is doing with a countdown, presence per platform, connected modules with the failing ones in red and their reason (a link to the module), the reply queue with countdowns, recent watcher incidents, the day timeline with a now marker |
 | Character | `#character` | personality editor, profile form (`character.*` from the schema), day plan for any date, photo album |
 | Users | `#users/<id>` | people with role and linked platforms, pending users with approve and deny, one person's linked accounts, link codes, features, calendars (state, read now, remove, add one, also on a private address), relationship and her notes |
 | Memory | `#memory` | short memory editor, long memory search with kind filters and a recall test, opinions with score bars and lock timers |
 | Models | `#models` | providers with status lights, the five model routes, the profiles in use |
-| Modules | `#modules/<id>` | installed modules with status, switches, update, rollback and remove, settings from the module schema, the store; an extension module shows what it adds (theme swatches, its stickers, attachment kinds) |
+| Modules | `#modules/<id>` | installed modules with status (and the reason when a running module's service refuses it), switches, update, rollback and remove, settings from the module schema, the store; an extension module shows what it adds (theme swatches, its stickers, attachment kinds) |
 | Access | `#keys/<panel>` | web logins, invites for the web chat (with the sign-up switch), API keys |
 | Updates | `#updates` | core version and release, the two update switches and channel, which modules follow the next core, backups |
 | Watcher | `#watcher/<kind>` | incidents with a per-kind count, filterable |

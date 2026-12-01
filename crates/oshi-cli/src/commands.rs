@@ -113,7 +113,34 @@ pub async fn status(api: &Api) -> anyhow::Result<()> {
             }
         );
     }
+    for p in v["failing_modules"].as_array().into_iter().flatten() {
+        println!(
+            "  {:<8} {}",
+            oshi_i18n::t("cli-status-failing"),
+            failing_line(p)
+        );
+    }
     Ok(())
+}
+
+/// "telegram: Another instance is using this bot token (since 10:42)".
+fn failing_line(p: &Value) -> String {
+    let message = s(p, "/message");
+    let since = p["since"]
+        .as_str()
+        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+        .map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string());
+    match since {
+        Some(at) => oshi_i18n::ta(
+            "cli-module-failing-since",
+            &[
+                ("module", &s(p, "/module_id")),
+                ("message", &message),
+                ("time", &at),
+            ],
+        ),
+        None => format!("{}: {message}", s(p, "/module_id")),
+    }
 }
 
 pub async fn doctor(
@@ -229,18 +256,46 @@ pub async fn doctor(
         Err(e) => println!("{model}{fail}  {e}"),
     }
     print!("{}", row("cli-doctor-label-engine"));
-    match Api::new(paths, url, key) {
-        Ok(api) => match api.get::<Value>("/health").await {
-            Ok(v) => println!(
-                "{ok}  {}",
-                oshi_i18n::ta(
-                    "cli-doctor-engine-running",
-                    &[("version", &s(&v, "/version")), ("url", &api.base)]
-                )
-            ),
-            Err(e) => println!("-  {e}"),
-        },
-        Err(e) => println!("-  {e}"),
+    let api = match Api::new(paths, url, key) {
+        Ok(api) => api,
+        Err(e) => {
+            println!("-  {e}");
+            return Ok(());
+        }
+    };
+    match api.get::<Value>("/health").await {
+        Ok(v) => println!(
+            "{ok}  {}",
+            oshi_i18n::ta(
+                "cli-doctor-engine-running",
+                &[("version", &s(&v, "/version")), ("url", &api.base)]
+            )
+        ),
+        Err(e) => {
+            println!("-  {e}");
+            return Ok(());
+        }
+    }
+    let modules = row("cli-doctor-label-modules");
+    match api.get::<Value>("/v1/status").await {
+        Ok(v) => {
+            let failing: Vec<&Value> = v["failing_modules"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .collect();
+            if failing.is_empty() {
+                let count = v["modules"].as_array().map_or(0, Vec::len);
+                println!(
+                    "{modules}{ok}  {}",
+                    oshi_i18n::ta("cli-doctor-modules", &[("count", &count.to_string())])
+                );
+            }
+            for p in failing {
+                println!("{modules}{fail}  {}", failing_line(p));
+            }
+        }
+        Err(e) => println!("{modules}-  {e}"),
     }
     Ok(())
 }
@@ -1081,6 +1136,12 @@ pub async fn module(api: &Api, c: ModuleCmd) -> anyhow::Result<()> {
                 let mut notes: Vec<String> = Vec::new();
                 if !held.is_empty() {
                     notes.push(oshi_i18n::ta("cli-module-held", &[("core", &held)]));
+                }
+                if m["failing"].is_object() {
+                    notes.push(oshi_i18n::ta(
+                        "cli-module-failing",
+                        &[("message", &s(m, "/failing/message"))],
+                    ));
                 }
                 let route = s(m, "/module/manifest/ui/route");
                 if !route.is_empty() {

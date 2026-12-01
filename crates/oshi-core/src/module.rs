@@ -42,6 +42,62 @@ pub mod capability {
     pub const AUDIO_IN: &str = "audio_in";
 }
 
+/// Whether the service behind a running module works
+/// (`POST /v1/modules/self/health`). A process can be up and connected
+/// while its platform refuses it, e.g. a bot token in use elsewhere.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModuleHealth {
+    pub state: HealthState,
+    /// Stable code from [`reason`]; the engine shows it in the reader's
+    /// language. Other codes are shown as `detail`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// What the service answered, as is. For logs and as a fallback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HealthState {
+    Ok,
+    Failing,
+}
+
+impl ModuleHealth {
+    pub fn ok() -> Self {
+        Self {
+            state: HealthState::Ok,
+            reason: None,
+            detail: None,
+        }
+    }
+
+    pub fn failing(reason: &str, detail: impl Into<String>) -> Self {
+        let detail: String = detail.into();
+        Self {
+            state: HealthState::Failing,
+            reason: Some(reason.to_string()),
+            detail: (!detail.trim().is_empty()).then_some(detail),
+        }
+    }
+
+    pub fn is_failing(&self) -> bool {
+        self.state == HealthState::Failing
+    }
+}
+
+/// Values for [`ModuleHealth::reason`]. Each has a message
+/// `engine-module-failing-<code with - for _>` in `locales/`.
+pub mod reason {
+    /// Another process polls with the same bot token (Telegram 409).
+    pub const TOKEN_CONFLICT: &str = "token_conflict";
+    /// A webhook is set for the bot token, so updates go to another server.
+    pub const WEBHOOK_SET: &str = "webhook_set";
+    /// The service refused the module's credentials.
+    pub const AUTH_FAILED: &str = "auth_failed";
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModuleTool {
     pub name: String,

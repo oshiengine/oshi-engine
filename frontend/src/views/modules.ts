@@ -3,7 +3,7 @@
 import { api, qs } from "@shared/api";
 import { debounce, fill, flash, h, input } from "@shared/dom";
 import { t } from "@shared/i18n";
-import { act, badge, btn, card, confirmButton, dot, empty, errorLine, toggle } from "../components/controls";
+import { act, badge, btn, card, confirmButton, dot, empty, errorLine, moduleProblemText, toggle } from "../components/controls";
 import { moduleForm } from "../components/moduleForm";
 import { icon } from "../icons";
 import { can } from "../session";
@@ -164,12 +164,12 @@ export async function modules(ctx: ViewCtx): Promise<ViewResult> {
       return;
     }
     if (!formToo && headHost?.isConnected) {
-      fill(headHost, headCard(entry.module));
+      fill(headHost, headCard(entry.module, entry.failing));
       return;
     }
     const m = entry.module;
     const settingsHost = h("div.mod-settings", h("div.muted", t("ui-loading")));
-    headHost = h("div.mod-head", headCard(m));
+    headHost = h("div.mod-head", headCard(m, entry.failing));
     fill(
       detailEl,
       h("div.ud-back", btn(t("ui-back"), "left", () => ctx.go("modules"), { kind: "quiet" })),
@@ -183,7 +183,7 @@ export async function modules(ctx: ViewCtx): Promise<ViewResult> {
     }
   };
 
-  const headCard = (m: Json): HTMLElement => {
+  const headCard = (m: Json, failing?: Json): HTMLElement => {
     const id = m.installed.id;
     const enc = encodeURIComponent(id);
     const up = updateAvailable(m);
@@ -231,6 +231,7 @@ export async function modules(ctx: ViewCtx): Promise<ViewResult> {
         ),
         extAdds(m),
         h("div.mod-badges", ...modBadges(m)),
+        failing ? h("div.err", { title: failing.detail ?? "" }, icon("alert"), h("span.err-detail", moduleProblemText(failing))) : null,
         m.installed.last_error && !m.missing_settings?.length ? h("div.err", icon("alert"), h("span.err-detail", m.installed.last_error)) : null,
         actions,
       );

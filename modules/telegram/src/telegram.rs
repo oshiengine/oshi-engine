@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, bail};
+use oshi_module_sdk::reason;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -19,8 +20,41 @@ pub struct Bot {
 struct ApiResponse<T> {
     ok: bool,
     result: Option<T>,
+    error_code: Option<i64>,
     description: Option<String>,
     parameters: Option<ResponseParameters>,
+}
+
+/// An error answer from the Bot API, with its HTTP-like code.
+#[derive(Debug)]
+pub struct ApiError {
+    pub method: String,
+    pub code: Option<i64>,
+    pub description: String,
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.method, self.description)
+    }
+}
+
+impl std::error::Error for ApiError {}
+
+impl ApiError {
+    /// Why the bot cannot work, as a reason code the engine shows. 409 means
+    /// another getUpdates caller or a webhook took the updates; 401 a token
+    /// Telegram no longer accepts.
+    pub fn reason(&self) -> Option<&'static str> {
+        match self.code {
+            Some(409) if self.description.to_lowercase().contains("webhook") => {
+                Some(reason::WEBHOOK_SET)
+            }
+            Some(409) => Some(reason::TOKEN_CONFLICT),
+            Some(401) => Some(reason::AUTH_FAILED),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -142,7 +176,12 @@ impl Bot {
         if let Some(wait) = parsed.parameters.and_then(|p| p.retry_after) {
             return Ok(Err(Some(wait)));
         }
-        bail!("{method}: {}", parsed.description.unwrap_or_default())
+        Err(ApiError {
+            method: method.to_string(),
+            code: parsed.error_code,
+            description: parsed.description.unwrap_or_default(),
+        }
+        .into())
     }
 
     async fn call<T: for<'de> Deserialize<'de>>(

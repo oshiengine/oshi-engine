@@ -62,6 +62,7 @@ GET  /v1/events                                events:subscribe (WebSocket)
 
 POST /v1/modules/hello                         module key for itself, or admin
 GET  /v1/modules/self/settings                 module-level key only
+POST /v1/modules/self/health                   module-level key only: whether its service works
 
 GET/POST          /v1/users                    users:read / users:write
 GET/PATCH/DELETE  /v1/users/{id}
@@ -270,7 +271,7 @@ Browsers may call the API from `server.public_url`, `server.chat_url`, `server.n
 
 ## Modules and updates
 
-`GET /v1/modules` returns `{"installed": [{"module": ModuleInfo, "connected"}], "connected"}`. `ModuleInfo.status` is `held`, `disabled`, `stopped`, `error`, `broken`, `active` (an enabled module without a process, e.g. a UI part) or a supervisor status (`starting`, `running`, `crashed`, `failed`, `rolled_back`). `installed.held` is `{"core", "since"}` while the module waits for a release for the running core. `store` is set for store installs:
+`GET /v1/modules` returns `{"installed": [{"module": ModuleInfo, "connected", "failing"}], "connected", "failing"}`. `ModuleInfo.status` is `held`, `disabled`, `stopped`, `error`, `broken`, `active` (an enabled module without a process, e.g. a UI part), `failing` (running, but its service refuses it, see below) or a supervisor status (`starting`, `running`, `crashed`, `failed`, `rolled_back`). `installed.held` is `{"core", "since"}` while the module waits for a release for the running core. `store` is set for store installs:
 
 ```json
 {"compatible": "0.3.0", "needs_core": {"version": "0.4.0", "engine": ">=0.2.0", "core": "0.2.0"}}
@@ -285,6 +286,17 @@ Browsers may call the API from `server.public_url`, `server.chat_url`, `server.n
 ```
 
 `capabilities`, `stickers` and `link_url` are optional. `photos` and `stickers` turn on the `send_photo` and `send_sticker` tools for chats on the module's platforms (see `modules.md`); `link_url` is used for link codes.
+
+A running module whose service refuses it says so with `POST /v1/modules/self/health`:
+
+```json
+{"state": "failing", "reason": "token_conflict",
+ "detail": "Conflict: terminated by other getUpdates request; make sure that only one bot instance is running"}
+```
+
+and `{"state": "ok"}` once it works again. `reason` is a code from `oshi_core::module::reason` (`token_conflict`, `webhook_set`, `auth_failed`); the engine has a text for each in `locales/` (`engine-module-failing-<code>`) and shows `detail` for codes it does not know. The answer is `{"failing": ModuleProblem}`, or `{"failing": null}` after ok. The state is kept in memory and dropped when the module's process starts, stops or is disabled.
+
+A `ModuleProblem` is `{"module_id", "reason", "message", "detail", "since"}`, where `message` is the text in `locale.default`. `GET /v1/status` lists them in `failing_modules` next to the connected `modules`. `GET /v1/modules` puts the module's problem in `failing` on its entry (null otherwise), lists all of them in `failing`, and shows the status of a running module that has one as `failing`. Admins get a `module_status` event with `status: "failing"` and the message in `detail` when a problem starts or its reason changes, and `status: "recovered"` when it ends.
 
 `POST /v1/modules/{id}/update` answers `{"updated_to", "resumed", "held"}`; `resumed` is true when a held module got a release and was enabled again.
 

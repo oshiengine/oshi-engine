@@ -319,6 +319,7 @@ ui-mod-status-broken = broken
 ui-mod-status-crashed = crashed
 ui-mod-status-failed = failed
 ui-mod-status-rolled-back = rolled back
+ui-mod-status-failing = service failing
 ui-store-search = Search the store
 ui-store-empty = Nothing in the store
 ui-store-install = Install

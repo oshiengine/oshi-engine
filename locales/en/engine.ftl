@@ -25,6 +25,12 @@ engine-command-link-args = <code>
 engine-novel-not-here = { $name } is not here. Your words wait until you meet.
 engine-novel-asleep = { $name } is asleep. Your words wait until { $name } wakes up.
 
+# Why a running module says its service refuses it (oshi status, doctor, settings UI)
+engine-module-failing = The service behind this module does not work
+engine-module-failing-token-conflict = Another instance is using this bot token
+engine-module-failing-webhook-set = A webhook is set for this bot token, so messages go to another server
+engine-module-failing-auth-failed = The service refused the token or password
+
 # First start and web UI serving
 engine-setup-code = No login exists yet. Open the settings UI and enter this setup code to create the owner login: { $code }
 engine-ui-none = No web UI is installed. Install the settings UI with `oshi module install settings`.

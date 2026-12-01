@@ -2,7 +2,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use oshi_core::Error;
 use oshi_core::event::{Audience, EngineEvent};
-use oshi_core::module::ModuleHello;
+use oshi_core::module::{ModuleHealth, ModuleHello};
 use oshi_core::scope::{AccessLevel, Scope};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -31,15 +31,30 @@ pub async fn hello(
     to_json(json!({ "engine_version": oshi_core::ENGINE_VERSION }))
 }
 
-/// Settings of the calling module, secrets included.
-pub async fn self_settings(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
-    let id = auth
-        .0
+/// The module id of a real module key.
+fn own_module(auth: &Auth) -> Result<String, Error> {
+    auth.0
         .module_id
         .clone()
         .filter(|_| auth.0.level == AccessLevel::Module)
-        .ok_or_else(|| Error::forbidden("not a module key"))?;
+        .ok_or_else(|| Error::forbidden("not a module key"))
+}
+
+/// Settings of the calling module, secrets included.
+pub async fn self_settings(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
+    let id = own_module(&auth)?;
     to_json(s.modules.settings(&id, false)?)
+}
+
+/// `POST /v1/modules/self/health`: the calling module says whether the
+/// service behind it works.
+pub async fn self_health(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Json(h): Json<ModuleHealth>,
+) -> ApiResult<Json<Value>> {
+    let id = own_module(&auth)?;
+    to_json(json!({ "failing": s.engine.set_module_health(&id, h) }))
 }
 
 pub async fn list(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
@@ -50,17 +65,22 @@ pub async fn list(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value
         .into_iter()
         .map(|m| m.hello.module_id)
         .collect();
+    let problems = s.engine.module_problems();
     let out: Vec<Value> = s
         .modules
         .list_with_store()
         .await
         .into_iter()
-        .map(|m| {
+        .map(|mut m| {
             let id = m.installed.id.clone();
-            json!({ "module": m, "connected": connected.contains(&id) })
+            let failing = problems.iter().find(|p| p.module_id == id);
+            if failing.is_some() && m.running {
+                m.status = "failing".into();
+            }
+            json!({ "module": m, "connected": connected.contains(&id), "failing": failing })
         })
         .collect();
-    to_json(json!({ "installed": out, "connected": connected }))
+    to_json(json!({ "installed": out, "connected": connected, "failing": problems }))
 }
 
 #[derive(Deserialize)]
