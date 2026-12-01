@@ -171,7 +171,7 @@ She has a contact for every person she knows: the users of the engine, and peopl
 - [x] For a social event she may invite people from her contact list. A user is invited on one of the apps she has for them and can say yes or no; the answer goes in the event
 - [x] She talks about her events before and after they happen, and what happened there becomes a memory
 
-## Avatars from games
+## 0.16 Avatars from games
 
 Her model in novel mode can be a Live2D or a Spine rig taken from a gacha game, imported as the extractor wrote it and shown without setup. Most of the games people take rigs from use Spine: NIKKE, Blue Archive, Brown Dust 2, Last Origin, and Azur Lane for its dynamic skins and chibis. Live2D covers Azur Lane's Live2D skins, MementoMori, Path to Nowhere and Reverse: 1999.
 
