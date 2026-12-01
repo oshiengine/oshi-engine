@@ -256,10 +256,12 @@ fn routed(plan: &Planned, depart: DateTime<Utc>) -> Vec<RouteOption> {
             d.distance_m,
         );
     }
+    // Waiting for the first connection counts: the time is until arrival.
     if let Some(t) = plan.transit_after(depart) {
+        let wait = (t.info.leave_at - depart).num_seconds().max(0) as f64;
         out.push(RouteOption {
             mode: Mode::Transit,
-            minutes: geo::round_min(t.seconds as f64 / 60.0),
+            minutes: geo::round_min((t.seconds as f64 + wait) / 60.0),
             distance_m: None,
             transit: Some(t.info.clone()),
             estimate: false,
@@ -821,12 +823,7 @@ impl Engine {
         let j = self.journey_between(&a, &b, &req).await.ok()?;
         let o = j.chosen()?;
         let now = self.now();
-        let wait = o
-            .transit
-            .as_ref()
-            .map(|t| (t.leave_at - now).max(Duration::zero()))
-            .unwrap_or_else(Duration::zero);
-        let arrive = now + wait + Duration::minutes(o.minutes as i64);
+        let arrive = now + Duration::minutes(o.minutes as i64);
         let min = self.config().travel.novel_min_minutes as i64;
         if arrive - now < Duration::minutes(min) {
             return None;

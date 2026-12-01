@@ -31,7 +31,7 @@ pub struct TransitInfo {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RouteOption {
     pub mode: Mode,
-    /// Door to door.
+    /// Door to door from the time asked, waiting for a connection included.
     pub minutes: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub distance_m: Option<u32>,
