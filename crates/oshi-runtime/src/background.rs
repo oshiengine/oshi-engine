@@ -6,6 +6,7 @@ use chrono::{DateTime, Duration, Utc};
 use oshi_core::Result;
 use oshi_core::ids::{ChatId, SessionId, UserId};
 use oshi_core::message::{Role, StoredMessage};
+use oshi_core::platform::Platform;
 use oshi_emotion::{Appraisal, apply_relationship};
 use oshi_memory::maintain::{self, ExtractInput};
 use oshi_memory::{TopicTracker, TranscriptLine};
@@ -22,6 +23,9 @@ pub enum BackgroundJob {
         user_id: UserId,
         user_text: String,
         reply: String,
+        /// Private chats: where the words were said, so the same call can
+        /// catch where they said they were going when she did not note it.
+        whereabouts: Option<(Platform, DateTime<Utc>)>,
     },
     /// Feed the topic tracker; may request a compaction.
     ObserveTopic { chat_id: ChatId, text: String },
@@ -82,7 +86,8 @@ async fn run(engine: &Engine, job: BackgroundJob) -> Result<()> {
             user_id,
             user_text,
             reply,
-        } => appraise(engine, user_id, &user_text, &reply).await,
+            whereabouts,
+        } => appraise(engine, user_id, &user_text, &reply, whereabouts).await,
         BackgroundJob::ObserveTopic { chat_id, text } => {
             observe_topic(engine, chat_id, &text).await
         }
@@ -120,13 +125,24 @@ async fn run(engine: &Engine, job: BackgroundJob) -> Result<()> {
     }
 }
 
-async fn appraise(engine: &Engine, user_id: UserId, user_text: &str, reply: &str) -> Result<()> {
+async fn appraise(
+    engine: &Engine,
+    user_id: UserId,
+    user_text: &str,
+    reply: &str,
+    whereabouts: Option<(Platform, DateTime<Utc>)>,
+) -> Result<()> {
     let cfg = engine.config();
     let now = engine.now();
     let appraisal: Appraisal = if cfg.emotion.appraisal {
         let persona = oshi_core::text::truncate_chars(&engine.personality_for_prompt(), 1200);
+        let going = if whereabouts.is_some() {
+            crate::whereabouts::GOING_RULE
+        } else {
+            ""
+        };
         let system = format!(
-            "{}\n\nCharacter: {}\n{}\n\nHow she felt before: {}",
+            "{}{going}\n\nCharacter: {}\n{}\n\nHow she felt before: {}",
             oshi_emotion::appraisal_instructions(),
             cfg.character.name,
             persona,
@@ -139,8 +155,15 @@ async fn appraise(engine: &Engine, user_id: UserId, user_text: &str, reply: &str
             .complete_json(&system, &prompt)
             .await
         {
-            Ok(v) => oshi_emotion::parse_appraisal(&v.to_string())
-                .unwrap_or_else(|_| oshi_emotion::heuristic_appraisal(user_text)),
+            Ok(v) => {
+                if let Some((platform, said_at)) = &whereabouts {
+                    engine
+                        .whereabouts_from_appraisal(user_id, platform, *said_at, user_text, &v)
+                        .await;
+                }
+                oshi_emotion::parse_appraisal(&v.to_string())
+                    .unwrap_or_else(|_| oshi_emotion::heuristic_appraisal(user_text))
+            }
             Err(e) => {
                 tracing::debug!(error = %e, "appraisal call failed, using heuristic");
                 oshi_emotion::heuristic_appraisal(user_text)

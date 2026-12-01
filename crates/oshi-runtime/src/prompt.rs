@@ -139,8 +139,14 @@ pub(crate) fn tag_user_message(
     } else {
         String::new()
     };
+    // She watched them type it, standing in front of her.
+    let seen = if m.meta.get("in_front").and_then(|v| v.as_bool()) == Some(true) {
+        " · typed right in front of you"
+    } else {
+        ""
+    };
     format!(
-        "[{} · {}] {speaker}{}",
+        "[{} · {}{seen}] {speaker}{}",
         m.platform,
         when(m.created_at, now, tz),
         m.content

@@ -13,7 +13,7 @@ use oshi_core::ids::UserId;
 use oshi_core::platform::Platform;
 use oshi_core::tool::{ToolOwner, ToolSpec};
 use oshi_core::user::User;
-use oshi_store::settings;
+use oshi_store::{settings, users};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -65,10 +65,23 @@ pub struct Whereabouts {
 
 pub const NOTE_WHEREABOUTS: &str = "note_whereabouts";
 
+/// Added to the appraisal instructions in private chats: the same call
+/// catches where the person said they were going when she did not note
+/// it in her reply.
+pub(crate) const GOING_RULE: &str = "\n- Also add \"going\": when the user says in this exchange where they are going or where they will be now or in the next hours, {\"place\": \"the place in their words\", \"until\": \"HH:MM if they said when they leave there, else empty\"}; otherwise null.";
+
+/// Words of `s`, lowercased, at least three letters long.
+fn long_words(s: &str) -> Vec<String> {
+    s.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 3)
+        .map(str::to_lowercase)
+        .collect()
+}
+
 pub fn whereabouts_tool() -> ToolSpec {
     ToolSpec {
         name: NOTE_WHEREABOUTS.into(),
-        description: "Remember where the person you are talking with is going or will be, as soon as they tell you (\"I'm heading to the park\", \"at work until 6\"). Call it in the same reply as your answer.".into(),
+        description: "Call this whenever the person you are talking with says where they are going or where they will be (\"I'm going to the park now\", \"at work until 6\"), so you know later where they are. Call it together with your reply.".into(),
         parameters: json!({
             "type": "object",
             "properties": {
@@ -287,6 +300,47 @@ impl Engine {
         if here.is_none() || w.scene != here {
             self.clear_whereabouts(user).await;
         }
+    }
+
+    /// The appraisal found where they said they were going. Kept only when
+    /// a word of the place is in what they wrote, and when she did not
+    /// note it herself during the turn.
+    pub(crate) async fn whereabouts_from_appraisal(
+        &self,
+        user: UserId,
+        platform: &Platform,
+        said_at: DateTime<Utc>,
+        user_text: &str,
+        v: &serde_json::Value,
+    ) {
+        let Some(going) = v.get("going").filter(|g| g.is_object()) else {
+            return;
+        };
+        let text = |k: &str| {
+            going
+                .get(k)
+                .and_then(|x| x.as_str())
+                .unwrap_or_default()
+                .trim()
+                .to_string()
+        };
+        let place = text("place");
+        let said = long_words(user_text);
+        if place.is_empty() || !long_words(&place).iter().any(|w| said.contains(w)) {
+            return;
+        }
+        if self
+            .whereabouts(user)
+            .await
+            .is_some_and(|w| w.at >= said_at)
+        {
+            return;
+        }
+        let Ok(Some(u)) = self.inner.db.call(move |c| users::get(c, &user)).await else {
+            return;
+        };
+        tracing::debug!(user = %u.display_name, place, "noted where someone is going after the reply");
+        self.note_said(&u, platform, &place, &text("until")).await;
     }
 
     /// She watched `user` walk off from `from` to `to` in novel mode. From

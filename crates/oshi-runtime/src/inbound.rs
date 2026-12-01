@@ -272,6 +272,10 @@ impl Engine {
         if !attachments.is_empty() {
             meta["attachments"] = attachments_meta(&attachments, &[]);
         }
+        // Typed on a phone while standing in front of her in novel mode.
+        if !novel && kind == ChatKind::Private && self.in_front(user.id).await {
+            meta["in_front"] = true.into();
+        }
         let stored = StoredMessage {
             id: MessageId::new(),
             chat_id: chat.id,

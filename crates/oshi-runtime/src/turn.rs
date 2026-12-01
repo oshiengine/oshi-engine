@@ -721,14 +721,21 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
                 ));
             }
             // What the app shows of them, unless they are right there.
-            if let (Some(u), ChatKind::Private, None) = (&user, chat.kind, &in_front_at) {
-                let seen = engine.presence_lines(u, &chat.platform, tz);
-                if !seen.is_empty() {
-                    now_block.push('\n');
-                    now_block.push_str(&seen);
+            match (&user, chat.kind, &in_front_at) {
+                (Some(u), ChatKind::Private, None) => {
+                    let seen = engine.presence_lines(u, &chat.platform, tz);
+                    if !seen.is_empty() {
+                        now_block.push('\n');
+                        now_block.push_str(&seen);
+                    }
+                    String::new()
                 }
+                (Some(u), ChatKind::Private, Some(scene)) => format!(
+                    "You are at {scene}, and {} is standing right in front of you with their phone.",
+                    oshi_core::text::clean_name(&u.display_name)
+                ),
+                _ => String::new(),
             }
-            String::new()
         };
         if let (Some(u), ChatKind::Private) = (&user, chat.kind)
             && let Some(w) = engine.whereabouts(u.id).await
@@ -1776,7 +1783,7 @@ async fn after_turn(
         .map(|m| m.content.as_str())
         .collect::<Vec<_>>()
         .join("\n");
-    let (user_text, consolidate) = engine
+    let (user_text, said_at, consolidate) = engine
         .inner
         .sessions
         .lock()
@@ -1792,17 +1799,26 @@ async fn after_turn(
                     .collect();
                 let text = latest_user_text(&before);
                 let consolidate = s.since_consolidation >= 20;
-                (text, consolidate)
+                (text, first_unanswered(&before), consolidate)
             })
         })
         .unwrap_or_default();
 
     let bg = &engine.inner.background;
     if let Some(u) = &ctx.user {
+        // Private chats where she may note where people go.
+        let whereabouts = (ctx.chat.kind == ChatKind::Private
+            && !user_text.trim().is_empty()
+            && ctx
+                .tools
+                .iter()
+                .any(|t| t.name == crate::whereabouts::NOTE_WHEREABOUTS))
+        .then(|| (ctx.chat.platform.clone(), said_at.unwrap_or(now)));
         let _ = bg.send(BackgroundJob::Appraise {
             user_id: u.id,
             user_text: user_text.clone(),
             reply: reply.clone(),
+            whereabouts,
         });
     }
     if !user_text.trim().is_empty() {

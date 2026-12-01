@@ -209,10 +209,13 @@ pub(crate) async fn for_chat(
     }
     tools.extend(media_tools(engine, &chat.platform, enabled).await);
     tools.extend(novel_tools(engine, chat, enabled).await);
-    // Where the person she talks with is going; one person per chat.
+    // Where the person she talks with is going; one person per chat. Not
+    // on a phone app while they stand in front of her; said in person, it
+    // counts.
     if chat.kind == oshi_core::platform::ChatKind::Private
-        && chat.user_id.is_some()
         && enabled(feature::MEMORY)
+        && let Some(uid) = chat.user_id
+        && (crate::novel::is_novel(&chat.platform) || !engine.in_front(uid).await)
     {
         tools.push(crate::whereabouts::whereabouts_tool());
     }

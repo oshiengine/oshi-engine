@@ -470,7 +470,8 @@ fn find_mistral(text: &str) -> Vec<Found> {
 }
 
 /// A tool name written as plain text and followed by its arguments:
-/// `send_sticker{"emoji": "😊"}`, `send_photo("1")`, `send_sticker emoji: 😊`.
+/// `send_sticker{"emoji": "😊"}`, `send_photo("1")`, `send_sticker emoji: 😊`,
+/// or a tag that lost its `<`: `note_whereabouts>{...}</note_whereabouts>`.
 /// Small models do this when a host drops native tool calls. Only names
 /// with an underscore count, so ordinary words are never read as calls.
 fn find_bare_named(text: &str, names: &[String]) -> Vec<Found> {
@@ -492,11 +493,24 @@ fn find_bare_named(text: &str, names: &[String]) -> Vec<Found> {
             if word_before || word_after {
                 continue;
             }
+            // `name>{...}`, a tag with its `<` missing.
+            let tag = text[p..].starts_with('>');
+            if tag {
+                p += 1;
+            }
             p += text[p..].len() - text[p..].trim_start_matches([' ', ':']).len();
             let rest = &text[p..];
             let (args, end) = if rest.starts_with('{') {
-                let end = balanced_end(text, p).unwrap_or(text.len());
-                (text[p..end].to_string(), end)
+                let mut end = balanced_end(text, p).unwrap_or(text.len());
+                let args = text[p..end].to_string();
+                let close = format!("</{name}>");
+                let gap = text[end..].len() - text[end..].trim_start().len();
+                if text[end + gap..].starts_with(&close) {
+                    end += gap + close.len();
+                }
+                (args, end)
+            } else if tag {
+                continue;
             } else if let Some(inner) = rest.strip_prefix('(') {
                 let Some(close) = inner.find(')') else {
                     continue;
