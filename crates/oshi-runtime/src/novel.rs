@@ -1217,14 +1217,14 @@ impl Engine {
     }
 
     /// Her strongest emotion changed: novel chats in person show the
-    /// expression mapped to it in `live2d.emotion_expressions`.
+    /// expression mapped to it in `avatar.emotion_expressions`.
     pub(crate) fn novel_emotion_expression(&self, state: &EmotionState) {
         let Some((emotion, _)) = state.dominant() else {
             return;
         };
         let cfg = self.config();
         let Some(expr) = cfg
-            .live2d
+            .avatar
             .emotion_expressions
             .get(emotion.as_str())
             .cloned()
@@ -1233,7 +1233,7 @@ impl Engine {
         };
         let engine = self.clone();
         tokio::spawn(async move {
-            let Some(model) = engine.live2d_active() else {
+            let Some(model) = engine.avatar_active() else {
                 return;
             };
             if !model.expressions.contains(&expr) {
@@ -1267,7 +1267,7 @@ impl Engine {
                     .await
                     .ok()
                     .flatten();
-                let on = user.is_some_and(|u| engine.feature_enabled(&u, feature::LIVE2D));
+                let on = user.is_some_and(|u| engine.feature_enabled(&u, feature::AVATAR));
                 if present && on {
                     engine.publish_animation(chat_id, uid, None, Some(expr.clone()), None);
                 }

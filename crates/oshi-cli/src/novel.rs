@@ -156,16 +156,17 @@ pub async fn scene(api: &Api, c: SceneCmd) -> anyhow::Result<()> {
 }
 
 #[derive(Subcommand)]
-pub enum Live2dCmd {
-    /// Uploaded models
+pub enum AvatarCmd {
+    /// Uploaded avatars
     List,
-    /// Upload a model zip (Cubism 3 or later: .model3.json, .moc3, textures)
+    /// Upload an avatar zip: a Live2D model (.model3.json, .moc3, textures)
+    /// or Spine skeletons (.skel or .json, .atlas, textures)
     Add {
         file: PathBuf,
         #[arg(long)]
         name: Option<String>,
     },
-    /// Make a model the one she uses (live2d.model)
+    /// Make an avatar the one she uses (avatar.model)
     Use {
         id: String,
     },
@@ -174,7 +175,7 @@ pub enum Live2dCmd {
     },
     /// Cubism Core: show status, --fetch it from Live2D, or --file to upload a copy
     Core {
-        /// Download it from live2d.core_url
+        /// Download it from avatar.core_url
         #[arg(long)]
         fetch: bool,
         /// Agree to the Live2D Proprietary Software License, needed with --fetch
@@ -186,100 +187,113 @@ pub enum Live2dCmd {
     },
 }
 
-pub async fn live2d(api: &Api, c: Live2dCmd) -> anyhow::Result<()> {
+fn names(v: &Value, key: &str) -> Vec<String> {
+    v[key]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.as_str().map(str::to_string))
+        .collect()
+}
+
+pub async fn avatar(api: &Api, c: AvatarCmd) -> anyhow::Result<()> {
     match c {
-        Live2dCmd::List => {
-            let list: Value = api.get("/v1/live2d/models").await?;
+        AvatarCmd::List => {
+            let list: Value = api.get("/v1/avatars").await?;
             let list = list.as_array().cloned().unwrap_or_default();
             if list.is_empty() {
-                println!("{}", oshi_i18n::t("cli-live2d-empty"));
+                println!("{}", oshi_i18n::t("cli-avatar-empty"));
             }
             for m in list {
+                let mark = if m["active"].as_bool() == Some(true) {
+                    "*"
+                } else {
+                    " "
+                };
+                println!(
+                    "{mark} {:<24} {:<8} {}",
+                    s(&m, "/id"),
+                    s(&m, "/kind"),
+                    s(&m, "/name")
+                );
                 let groups: Vec<String> = m["motions"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .map(|g| format!("{} ({})", s(g, "/group"), s(g, "/count")))
                     .collect();
-                let mark = if m["active"].as_bool() == Some(true) {
-                    "*"
-                } else {
-                    " "
-                };
-                println!("{mark} {:<24} {}", s(&m, "/id"), s(&m, "/name"));
-                println!(
-                    "    {}",
-                    oshi_i18n::ta("cli-live2d-motions", &[("list", &groups.join(", "))])
-                );
-                let ex: Vec<String> = m["expressions"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|e| e.as_str().map(str::to_string))
-                    .collect();
-                println!(
-                    "    {}",
-                    oshi_i18n::ta("cli-live2d-expressions", &[("list", &ex.join(", "))])
-                );
+                if !groups.is_empty() {
+                    println!(
+                        "    {}",
+                        oshi_i18n::ta("cli-avatar-motions", &[("list", &groups.join(", "))])
+                    );
+                }
+                let ex = names(&m, "expressions");
+                if !ex.is_empty() {
+                    println!(
+                        "    {}",
+                        oshi_i18n::ta("cli-avatar-expressions", &[("list", &ex.join(", "))])
+                    );
+                }
             }
         }
-        Live2dCmd::Add { file, name } => {
+        AvatarCmd::Add { file, name } => {
             let bytes = std::fs::read(&file).with_context(|| format!("read {}", file.display()))?;
             let mut q: Vec<(&str, &str)> = Vec::new();
             if let Some(n) = name.as_deref() {
                 q.push(("name", n));
             }
             let v: Value = api
-                .post_bytes("/v1/live2d/models", &q, bytes, "application/zip")
+                .post_bytes("/v1/avatars", &q, bytes, "application/zip")
                 .await?;
             println!(
                 "{}",
-                oshi_i18n::ta("cli-live2d-added", &[("id", &s(&v, "/id"))])
+                oshi_i18n::ta("cli-avatar-added", &[("id", &s(&v, "/id"))])
             );
         }
-        Live2dCmd::Use { id } => {
-            let _: Value = api.get(&format!("/v1/live2d/models/{id}")).await?;
+        AvatarCmd::Use { id } => {
+            let _: Value = api.get(&format!("/v1/avatars/{id}")).await?;
             let mut cfg: Value = api.get("/v1/settings").await?;
-            cfg["live2d"]["model"] = json!(id);
+            cfg["avatar"]["model"] = json!(id);
             let _: Value = api.put("/v1/settings", &cfg).await?;
-            println!("{}", oshi_i18n::ta("cli-live2d-active", &[("id", &id)]));
+            println!("{}", oshi_i18n::ta("cli-avatar-active", &[("id", &id)]));
         }
-        Live2dCmd::Remove { id } => {
-            let _: Value = api.delete(&format!("/v1/live2d/models/{id}")).await?;
-            println!("{}", oshi_i18n::t("cli-live2d-removed"));
+        AvatarCmd::Remove { id } => {
+            let _: Value = api.delete(&format!("/v1/avatars/{id}")).await?;
+            println!("{}", oshi_i18n::t("cli-avatar-removed"));
         }
-        Live2dCmd::Core {
+        AvatarCmd::Core {
             fetch,
             accept_license,
             file,
         } => {
+            let base = "/v1/avatars/runtimes/cubism-core";
             let v: Value = if let Some(f) = file {
                 let bytes = std::fs::read(&f).with_context(|| format!("read {}", f.display()))?;
-                api.put_bytes("/v1/live2d/core", bytes, "text/javascript")
-                    .await?
+                api.put_bytes(base, bytes, "text/javascript").await?
             } else if fetch {
                 if !accept_license {
-                    let st: Value = api.get("/v1/live2d/core").await?;
+                    let st: Value = api.get(base).await?;
                     anyhow::bail!(oshi_i18n::ta(
-                        "cli-live2d-license",
+                        "cli-avatar-core-license",
                         &[("url", &s(&st, "/license_url"))]
                     ));
                 }
-                api.post("/v1/live2d/core/fetch", &json!({ "accept_license": true }))
+                api.post(&format!("{base}/fetch"), &json!({ "accept_license": true }))
                     .await?
             } else {
-                api.get("/v1/live2d/core").await?
+                api.get(base).await?
             };
             if v["installed"].as_bool() == Some(true) {
                 println!(
                     "{}",
                     oshi_i18n::ta(
-                        "cli-live2d-core-installed",
+                        "cli-avatar-core-installed",
                         &[("size", &s(&v, "/size")), ("sha256", &s(&v, "/sha256"))]
                     )
                 );
             } else {
-                println!("{}", oshi_i18n::t("cli-live2d-core-missing"));
+                println!("{}", oshi_i18n::t("cli-avatar-core-missing"));
             }
         }
     }

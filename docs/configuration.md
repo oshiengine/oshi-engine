@@ -23,7 +23,7 @@ What a save does to work that is already running:
 - `llm.embedding`: memories embedded with another model, or with another `dimensions`, drop out of vector search and are embedded again in the background. Vectors from two models are never compared.
 - `llm.vision`, `llm.transcription`: the next photo or voice message uses the new model. Removing one leaves photos as `[photo]` and voice messages untranscribed.
 - `media`: the next upload checks the new size limit; the next hourly pass uses the new retention.
-- `live2d`: the next `GET /v1/live2d/active` returns the new model and settings, and the next turn offers `act` with that model's motions. Open novel pages pick it up when they reload the model. `max_model_mb` applies to the next upload.
+- `avatar`: the next `GET /v1/avatars/active` returns the new avatar and settings, and the next turn offers `act` with its motions or animations. Open novel pages hear `avatar_changed` and load it again. `max_model_mb` applies to the next upload.
 - `watcher`: new checks use the new limits at once, open chats included. Incidents and correction stats stay.
 - `stance`: new ratings use the new lock times. Opinions that are already locked keep their end time.
 - `character`: her plan, presence, availability windows and novel scene follow at once. `character.week` is saved whole: the list in a save replaces the one before, and the routes in `api.md` (Her week) change one block by sending the whole list.
@@ -75,6 +75,8 @@ Deployment settings also have short names. When both forms are set, the long one
 | `OSHI_BIND` | `server.bind` | read at start only |
 | `OSHI_PUBLIC_URL` | `server.public_url` | main domain of the UI and API |
 | `OSHI_CHAT_URL`, `OSHI_NOVEL_URL`, `OSHI_SETTINGS_URL` | `server.chat_url`, `server.novel_url`, `server.settings_url` | optional separate domains for those parts of the UI (`deployment.md`) |
+
+Sections that were renamed keep their old names for compatibility: `[live2d]` in `oshi.toml` and `OSHI_LIVE2D__*` set `avatar.*`, and a `PUT /v1/settings` body with `live2d` is read as `avatar`. The next save writes `[avatar]`. When an old and a new env name set the same path, the new one wins.
 
 These variables are not settings and are never locked:
 
@@ -258,12 +260,12 @@ novel_min_minutes = 2            # novel mode trips shorter than this take no ti
 max_upload_mb = 25               # largest file for POST /v1/media and the album
 retention_days = 30              # uploaded files older than this are removed; album photos stay; 0 keeps all
 
-[live2d]                         # novel mode, see novel.md
-# model = "hiyori"               # active model id from GET /v1/live2d/models; unset: none
-scale = 1.0                      # 0.1..5; 1 fits the model to the scene height
-idle_motion_group = "Idle"       # plays when nothing else does; not offered to her
+[avatar]                         # novel mode, see novel.md; [live2d] is its old name and still read
+# model = "hiyori"               # active avatar id from GET /v1/avatars; unset: none
+scale = 1.0                      # 0.1..5; 1 fits the avatar to the scene height
+idle_motion_group = "Idle"       # Live2D idle group unless the avatar names one; not offered to her
 emotion_expressions = {}         # e.g. { joy = "smile", anger = "angry" }
-max_model_mb = 100               # largest model, unpacked
+max_model_mb = 100               # largest avatar, unpacked
 core_url = "https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js"
 
 [emotion]
@@ -328,7 +330,7 @@ file = true
 
 ## Per-user features
 
-Features are switches checked per user: `chat`, `initiative`, `memory`, `stance`, `novel`, `live2d`, `browser`, `calendar`, `attachments`, `travel`, `activities`, plus any a module declares. `attachments` covers reading photos and voice messages and the `send_sticker` and `send_photo` tools. `travel` gives her the `travel_time` tool and is off by default, since each call may ask an outside server. `activities` (on by default) lets her plan, start and change her activities in private chats with that person; `activity_history` is offered wherever it is on (`life.md`, Activities). `novel` lets the user into novel mode and gives her `go_to` there; `live2d` adds the model and the `act` tool on top. Resolution order: the user's override, `users.default_features`, then the built-in or module default. Guests get only `users.guest_features`.
+Features are switches checked per user: `chat`, `initiative`, `memory`, `stance`, `novel`, `avatar`, `browser`, `calendar`, `attachments`, `travel`, `activities`, plus any a module declares. `attachments` covers reading photos and voice messages and the `send_sticker` and `send_photo` tools. `travel` gives her the `travel_time` tool and is off by default, since each call may ask an outside server. `activities` (on by default) lets her plan, start and change her activities in private chats with that person; `activity_history` is offered wherever it is on (`life.md`, Activities). `novel` lets the user into novel mode and gives her `go_to` there; `avatar` adds her model and the `act` tool on top. `live2d` is its old name: overrides, `users.default_features` and `users.guest_features` that use it still count, and setting it stores `avatar`. Resolution order: the user's override, `users.default_features`, then the built-in or module default. Guests get only `users.guest_features`.
 
 ```
 oshi user feature <id> initiative off

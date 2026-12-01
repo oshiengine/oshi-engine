@@ -13,7 +13,9 @@ pub const MEMORY: &str = "memory";
 pub const STANCE: &str = "stance";
 /// Novel mode (shared virtual world).
 pub const NOVEL: &str = "novel";
-/// Live2D presence inside novel mode.
+/// Her avatar (a Live2D or Spine model) inside novel mode.
+pub const AVATAR: &str = "avatar";
+/// Old name of [`AVATAR`]. Overrides and defaults set with it still count.
 pub const LIVE2D: &str = "live2d";
 /// Browser and internet tools.
 pub const BROWSER: &str = "browser";
@@ -33,10 +35,35 @@ pub const BUILTIN: &[(&str, bool)] = &[
     (MEMORY, true),
     (STANCE, true),
     (NOVEL, true),
-    (LIVE2D, true),
+    (AVATAR, true),
     (BROWSER, false),
     (CALENDAR, false),
     (ATTACHMENTS, true),
     (TRAVEL, false),
     (ACTIVITIES, true),
 ];
+
+/// Old feature names and the ones that replaced them.
+pub const ALIASES: &[(&str, &str)] = &[(LIVE2D, AVATAR)];
+
+/// The current name of a feature: `live2d` is `avatar`.
+pub fn canonical(name: &str) -> &str {
+    ALIASES
+        .iter()
+        .find(|(old, _)| *old == name)
+        .map(|(_, new)| *new)
+        .unwrap_or(name)
+}
+
+/// Every name a feature is known by, the current one first.
+pub fn names_of(name: &str) -> Vec<&str> {
+    let name = canonical(name);
+    let mut out = vec![name];
+    out.extend(
+        ALIASES
+            .iter()
+            .filter(|(_, new)| *new == name)
+            .map(|(old, _)| *old),
+    );
+    out
+}

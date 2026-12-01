@@ -1,4 +1,4 @@
-// Live2D controller. Asks the engine which model is active and, only while
+// Avatar controller. Asks the engine which avatar is active and, only while
 // she is on screen, loads Cubism Core (script tag) and then the renderer
 // chunk. Animations start on the engine clock.
 
@@ -37,7 +37,7 @@ function splitMotion(m: string): [string, number | undefined] {
   return [m, undefined];
 }
 
-export class Live2D {
+export class Avatar {
   info: ActiveModel | null = null;
   /** The model is loaded and drawn. */
   ready = false;
@@ -68,7 +68,7 @@ export class Live2D {
   async refresh(): Promise<void> {
     clearTimeout(this.timer);
     try {
-      this.info = await api.get<ActiveModel>("/v1/live2d/active");
+      this.info = await api.get<ActiveModel>("/v1/avatars/active");
     } catch {
       this.timer = window.setTimeout(() => this.refresh(), 60000);
       return;
@@ -129,7 +129,7 @@ export class Live2D {
           // a file may have failed because its signed URL ran out
           retried = true;
           try {
-            this.info = await api.get<ActiveModel>("/v1/live2d/active");
+            this.info = await api.get<ActiveModel>("/v1/avatars/active");
           } catch {
             /* keep the old answer */
           }

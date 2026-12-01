@@ -151,8 +151,19 @@ pub enum EngineEvent {
     ModuleSettingsChanged {
         module_id: String,
     },
-    /// Novel mode: the Live2D setup changed (`live2d.*`, the active model,
-    /// its notes, Cubism Core). Clients fetch `GET /v1/live2d/active` again.
+    /// Novel mode: the avatar setup changed (`avatar.*`, the active avatar,
+    /// its notes or choices, a runtime). Clients fetch
+    /// `GET /v1/avatars/active` again.
+    AvatarChanged {
+        /// The active avatar id now.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        /// `live2d`, `cubism2` or `spine`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
+    },
+    /// Old name of [`EngineEvent::AvatarChanged`], sent with it so older
+    /// novel pages fetch `GET /v1/live2d/active` again.
     Live2dChanged {
         /// The active model id now.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -198,6 +209,7 @@ impl EngineEvent {
             EngineEvent::ModuleStatus { .. } => "module_status",
             EngineEvent::UpdateStatus { .. } => "update_status",
             EngineEvent::ModuleSettingsChanged { .. } => "module_settings_changed",
+            EngineEvent::AvatarChanged { .. } => "avatar_changed",
             EngineEvent::Live2dChanged { .. } => "live2d_changed",
             EngineEvent::UserPresence { .. } => "user_presence",
             EngineEvent::ActivityChanged { .. } => "activity_changed",

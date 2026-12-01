@@ -5,7 +5,7 @@ One web UI, served by the engine on one domain. It has three parts:
 | Part | Path | Built from |
 |---|---|---|
 | Chat | `/` | `webchat` module |
-| Novel mode | `/novel/` | `novel` module (Live2D runs inside it) |
+| Novel mode | `/novel/` | `novel` module (her avatar is drawn inside it) |
 | Settings | `/settings/` | `frontend/` in this repository, shipped as the `settings` module |
 
 Chat, novel and settings can each be served on their own domain or subdomain instead (`OSHI_CHAT_URL`, `OSHI_NOVEL_URL`, `OSHI_SETTINGS_URL`, see `deployment.md`). A part on its own domain is served at that domain's root, still talks to the same API, and links to the other parts by their configured URLs. Each part must therefore work standalone: no shared global state between parts except the API session.
@@ -18,7 +18,7 @@ Each part is a module with a `[ui]` section in its manifest: route, entry file, 
 - Route on the client with the hash (`#users`, `#memory/123`). Paths without a file extension fall back to `index.html`, but a part cannot know whether it sits at `/settings/` or `/`, so the hash is the reliable way.
 - Call the API same-origin at `/v1/...` (an absolute path). The event stream is `ws(s)://<location.host>/v1/events`.
 - Find the other parts with `GET /v1/ui` and link to their `url`.
-- Content Security Policy: scripts and styles from the same origin only (inline styles are allowed, inline scripts are not), images from the same origin, `data:` and `blob:`, WebSocket to the same host. The novel part may also compile WebAssembly (`'wasm-unsafe-eval'`) for Cubism Core, which it loads from `/v1/live2d/core.js`.
+- Content Security Policy: scripts and styles from the same origin only (inline styles are allowed, inline scripts are not), images from the same origin, `data:` and `blob:`, WebSocket to the same host. The novel part may also compile WebAssembly (`'wasm-unsafe-eval'`) for Cubism Core, which it loads from `/v1/avatars/runtimes/cubism-core.js`.
 - Files under `assets/` are cached for a year, so their names must carry a content hash (Vite does this). `index.html` is never cached.
 
 The settings UI lives in `frontend/`. `npm run build` writes it to `modules/settings/ui/`, next to `modules/settings/oshi-module.toml`. For development, build once and link the module, so every later build shows up on reload:

@@ -1,8 +1,8 @@
 # Novel mode
 
-In novel mode a user meets her in person. The world is a set of scenes (her room, a café, a park). She is in one of them, or away, depending on her day plan. Each user is in one scene too. They can talk only while they are in the same place; she answers in spoken lines, can suggest going somewhere else with `go_to`, and, with a Live2D model, moves and changes expression with `act`.
+In novel mode a user meets her in person. The world is a set of scenes (her room, a café, a park). She is in one of them, or away, depending on her day plan. Each user is in one scene too. They can talk only while they are in the same place; she answers in spoken lines, can suggest going somewhere else with `go_to`, and, with an avatar (a Live2D or Spine model), moves and changes expression with `act`.
 
-The engine holds all of this. The novel UI part (`modules/novel`, route `/novel`) draws it and posts what the user says. Code: `crates/oshi-runtime/src/novel.rs`, `scenes.rs`, `live2d.rs`, `signing.rs`; routes in `crates/oshi-api/src/routes/novel.rs` and `live2d.rs`.
+The engine holds all of this. The novel UI part (`modules/novel`, route `/novel`) draws it and posts what the user says. Code: `crates/oshi-runtime/src/novel.rs`, `scenes.rs`, `avatar/`, `signing.rs`; routes in `crates/oshi-api/src/routes/novel.rs` and `avatars.rs`.
 
 ## Scenes
 
@@ -118,51 +118,59 @@ Memory works as everywhere else: what the user says and her lines are memorable;
 
 `go_to {scene}` is offered in novel chats while she is with the user and awake, when there is another scene. The enum lists every other scene, with names and short descriptions. It moves both, sends `scene_changed` (reason `together`), and tells her "You and Ana are now at Park. Carry on talking there." This is how the conversation changes the scene.
 
-`act {motion?, expression?}` is offered in novel chats while she is with the user, the user has the `live2d` feature on, and an active model exists. `motion` is a motion group of the model (the idle group is left out) or `group:index` for a motion that has a note; `expression` is an expression name. She gets "Done. It shows while you say your line." The engine sends one `animation` right after her line goes out, with the motion resolved to `group:index` (a bare group picks one motion from the call id) and `duration_ms` from the motion's `Meta.Duration`. Several `act` calls in one reply merge; the last one for each part wins.
+`act {motion?, expression?}` is offered in novel chats while she is with the user, the user has the `avatar` feature on, and an active avatar exists. `motion` is a motion group of the model (the idle group is left out) or `group:index` for a motion that has a note; `expression` is an expression name. She gets "Done. It shows while you say your line." The engine sends one `animation` right after her line goes out, with the motion resolved to `group:index` (a bare group picks one motion from the call id) and `duration_ms` from the motion's `Meta.Duration`. Several `act` calls in one reply merge; the last one for each part wins.
 
 Text-tool profiles (`native_tools = false`) get both tools in the prompt as text, like every other tool.
 
-When her strongest emotion changes and `live2d.emotion_expressions` maps it to an expression of the active model, every user who is with her in a running novel conversation gets an `animation` with only `expression`.
+When her strongest emotion changes and `avatar.emotion_expressions` maps it to an expression of the active avatar, every user who is with her in a running novel conversation gets an `animation` with only `expression`.
 
-Both tools belong to feature `novel` / `live2d` and are engine tools; they do not appear for modules.
+Both tools belong to feature `novel` / `avatar` and are engine tools; they do not appear for modules.
 
-## Live2D
+## Avatars
 
-There is no separate Live2D module. The engine keeps the models, Cubism Core, the `act` tool and the animation events. The novel part renders the model, and the `live2d` feature switches it per user. The renderer needs the scene, her presence and the clock sync the novel page already has, and the engine needs the model's motion names to build the tool, so a third process would only pass data between the two.
+Her model in novel mode is an avatar: a Live2D model, or Spine skeletons taken from a game. There is no separate module for it. The engine keeps the avatars, the runtimes that draw them, the `act` tool and the animation events. The novel part renders, and the `avatar` feature switches it per user. Before 0.16 this was "Live2D", and the old names stay for compatibility: the `live2d` feature, `[live2d]` and `OSHI_LIVE2D__*` settings (`configuration.md`), the `/v1/live2d/*` routes and the `live2d_changed` event (below).
 
-### Models
+### Uploading
 
-The owner uploads a model as one zip: `POST /v1/live2d/models?name=Mika` (admin, raw body, `Content-Type: application/zip`), or `oshi live2d add model.zip`. Cubism 3 and later only: the archive needs one `*.model3.json` at its top level (a single folder is fine) with the `.moc3`, textures, and the physics, pose, expression and motion files it names. A Cubism 2 model (`.model.json`, `.moc`) gets a clear 400.
+The owner uploads an avatar as one zip, as the extractor wrote it: `POST /v1/avatars?name=Mika` (admin, raw body, `Content-Type: application/zip`), or `oshi avatar add avatar.zip`. A Live2D upload needs a `*.model3.json` (a single folder is fine) with the `.moc3`, textures, and the physics, pose, expression and motion files it names. A Cubism 2 model (`.model.json`, `.moc`) gets a clear 400.
 
-The upload is unpacked to `<data>/live2d/models/<id>/files/`, rooted at the folder of the `model3.json`, with `info.json` next to it. Rules:
+Files are recognised by their content, not their names: Unity extractors write `x.skel.bytes`, `x.atlas.txt`, `x.moc3.bytes`, `x.asset` and `x.prefab`. Those suffixes are stripped. Exports from AssetStudioMod import as they are: motions in a group with no name, or present only as `motion3.json` files the `model3.json` does not list, become groups named after their files, and expression files nobody listed become expressions. A lone `.moc3` with no `model3.json` gets one written from the textures next to it.
+
+The upload is unpacked to `<data>/avatars/<id>/files/`, rooted at the folder of the model, with `info.json` next to it. Rules:
 
 - entries with `..`, absolute paths, drive letters or links reject the whole upload; nothing is left behind;
-- only `json`, `moc3`, `png`, `jpg`, `jpeg`, `webp`, `wav`, `mp3`, `ogg`, `m4a` are kept; other files are skipped and listed in `skipped`; `__MACOSX`, `.DS_Store` and `._*` are dropped silently;
-- the body and the unpacked size are limited by `live2d.max_model_mb` (100); at most 4000 entries; encrypted archives are refused;
+- only images, sounds, models, skeletons, atlases, motions and JSON are kept; other files are skipped and listed in `skipped`; `__MACOSX`, `.DS_Store` and `._*` are dropped silently;
+- the body and the unpacked size are limited by `avatar.max_model_mb` (100); at most 4000 entries; encrypted archives are refused;
 - every file the `model3.json` names must be present.
 
-The engine reads motion groups (with counts and durations) and expression names from it. `PATCH /v1/live2d/models/{id}` sets `name` and `notes`: a short text per expression, group or `group:index` ("a small bow") that she sees in the `act` description.
+The engine does not decrypt game files and has no extractor. Rigs from games that pack or encrypt their assets have to be extracted with community tools first.
 
-`live2d.model` selects the active model (`oshi live2d use <id>`, or the settings UI). Deleting the active model clears it. Other settings: `live2d.scale`, `live2d.idle_motion_group` (default `Idle`, played by the client when nothing else plays), `live2d.emotion_expressions` (emotion → expression name). All apply live; clients hear `live2d_changed`.
+The engine reads motion groups (with counts and durations), expression names and hit areas from the model. `PATCH /v1/avatars/{id}` sets `name`, `notes` (a short text per expression, group or `group:index`, "a small bow", that she sees in the `act` description) and `idle` (the idle motion group, when it is not `avatar.idle_motion_group`; an empty string clears it).
+
+`avatar.model` selects the active avatar (`oshi avatar use <id>`, or the settings UI). Deleting the active avatar clears it. Other settings: `avatar.scale`, `avatar.idle_motion_group` (default `Idle`, played by the client when nothing else plays; a model with no `Idle` group but one starting with `idle` uses that), `avatar.emotion_expressions` (emotion → expression name). All apply live; clients hear `avatar_changed`.
+
+Data from before 0.16 under `<data>/live2d/` moves to `<data>/avatars/` and `<data>/runtimes/cubism-core/` on the first start.
 
 ### Files for the browser
 
-The renderer loads `model3.json` and resolves the paths inside it, so it cannot send an API key. `GET /v1/live2d/active` (any key with `character:read`) returns a signed base URL; everything under it is served without a key:
+The runtimes load the model file and resolve the paths inside it, so they cannot send an API key. `GET /v1/avatars/active` (any key with `character:read`) returns a signed base URL; everything under it is served without a key:
 
 ```
-/v1/live2d/files/<model id>.<expires unix>.<mac>/<path inside the model>
+/v1/avatars/files/<avatar id>.<expires unix>.<mac>/<path inside the avatar>
 ```
 
-The MAC is the first 16 bytes of HMAC-SHA256 over `live2d:<id>:<expires>` with a key made once and kept in the settings table. Expiry is rounded up to six-hour steps, so a URL stays the same for a while (browsers cache the files) and lives 12 to 18 hours. Only plain paths inside `files/` are served, with their content type, `nosniff` and `Cache-Control: private, max-age=43200`. Scene backgrounds use the same scheme (`/v1/novel/background/<media id>.<expires>.<mac>`).
+The MAC is the first 16 bytes of HMAC-SHA256 over `live2d:<id>:<expires>` with a key made once and kept in the settings table (the tag kept its old name so links made before 0.16 still work). Expiry is rounded up to six-hour steps, so a URL stays the same for a while (browsers cache the files) and lives 12 to 18 hours. Only plain paths inside `files/` are served, with their content type, `nosniff` and `Cache-Control: private, max-age=43200`. Scene backgrounds use the same scheme (`/v1/novel/background/<media id>.<expires>.<mac>`).
 
-### Cubism Core
+### Runtimes
 
-`live2dcubismcore.min.js` is proprietary Live2D software. It is not in the repository, the release or the Docker image. The owner gets it once:
+Nothing that draws an avatar and is not free to ship is in the repository, the release or the Docker image. The owner gets each runtime once, and the engine serves it same-origin.
 
-- `POST /v1/live2d/core/fetch {"accept_license": true}` (admin) downloads it from `live2d.core_url`, by default `https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js`. Without `accept_license: true` the call is refused with the license link (`https://www.live2d.com/eula/live2d-proprietary-software-license-agreement_en.html`). CLI: `oshi live2d core --fetch --accept-license`.
-- Or, offline: `PUT /v1/live2d/core` with the file as the raw body (`oshi live2d core --file live2dcubismcore.min.js`).
+Cubism Core (`live2dcubismcore.min.js`) is proprietary Live2D software:
 
-The engine checks it looks like Cubism Core (text, names `Live2DCubismCore`, at most 8 MB), stores it in `<data>/live2d/core/` and serves it at `GET /v1/live2d/core.js` without a key (`text/javascript`, cached a day). `GET /v1/live2d/core` reports `installed`, `size`, `sha256`, `installed_at`, `source_url`. The license allows redistributing this file with a product; the owner accepts it on their own install, and the novel UI should show the license link next to the fetch button.
+- `POST /v1/avatars/runtimes/cubism-core/fetch {"accept_license": true}` (owner) downloads it from `avatar.core_url`, by default `https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js`. Without `accept_license: true` the call is refused with the license link (`https://www.live2d.com/eula/live2d-proprietary-software-license-agreement_en.html`). CLI: `oshi avatar core --fetch --accept-license`.
+- Or, offline: `PUT /v1/avatars/runtimes/cubism-core` with the file as the raw body (`oshi avatar core --file live2dcubismcore.min.js`).
+
+The engine checks it looks like Cubism Core (text, names `Live2DCubismCore`, at most 8 MB), stores it in `<data>/runtimes/cubism-core/` and serves it at `GET /v1/avatars/runtimes/cubism-core.js` without a key (`text/javascript`, cached a day). `GET /v1/avatars/runtimes/cubism-core` reports `installed`, `size`, `sha256`, `installed_at`, `source_url`. The license allows redistributing this file with a product; the owner accepts it on their own install, and the novel UI shows the license link next to the fetch button.
 
 Cubism Core compiles WebAssembly, so pages of the novel part get `script-src 'self' 'wasm-unsafe-eval'`. Other parts keep `script-src 'self'`.
 
@@ -191,10 +199,10 @@ The novel client opens `GET /v1/events?token=<user key>` (WebSocket). A user key
 `motion` and `expression` can each be null. `start_at` is 600 ms after the engine sent it, on the engine clock.
 
 ```json
-{"type": "live2d_changed", "model": "hiyori"}
+{"type": "avatar_changed", "model": "hiyori", "kind": "live2d"}
 ```
 
-Sent to every client when `live2d.*` is saved, the active model is renamed, gets notes or is deleted, or Cubism Core is installed or removed. `model` is the active model id, left out when there is none. Fetch `GET /v1/live2d/active` again and reload the model if it changed.
+Sent to every client when `avatar.*` is saved, the active avatar is renamed, gets notes or other choices or is deleted, or a runtime is installed or removed. `model` is the active avatar id and `kind` its kind, both left out when there is none. Fetch `GET /v1/avatars/active` again and reload the avatar if it changed. `{"type": "live2d_changed", "model"}` goes out with it for novel pages of before 0.16.
 
 ### Starting animations together
 
@@ -261,57 +269,62 @@ GET  /v1/chats/{chat_id}/messages?before=&limit=   chat:read   history for the n
 
 Receipt: `{"status": "accepted", "chat_id", "message_id", "user_id", "notice"}`. `notice` is set when she cannot hear it; show it in the scene. `ignored` with a notice means `chat` or `novel` is off for the user.
 
-### Live2D
+### Avatars
 
 ```
-GET    /v1/live2d/models               character:read   [Live2dModel + {"active"}]
-GET    /v1/live2d/models/{id}          character:read   Live2dModel
-POST   /v1/live2d/models?name=         admin   raw zip → 201 Live2dModel   (413 over the size limit)
-PATCH  /v1/live2d/models/{id}          admin   {"name"?, "notes"?} → Live2dModel
-DELETE /v1/live2d/models/{id}          admin   {"deleted": true}
-GET    /v1/live2d/active               character:read   ActiveModel
-GET    /v1/live2d/files/{token}/{*path}   public, signed
-GET    /v1/live2d/core                 character:read   CoreStatus
-POST   /v1/live2d/core/fetch           admin   {"accept_license": true} → CoreStatus
-PUT    /v1/live2d/core                 admin   raw file → CoreStatus
-DELETE /v1/live2d/core                 admin   {"deleted": bool}
-GET    /v1/live2d/core.js              public
+GET    /v1/avatars                     character:read   [Avatar + {"active"}]
+GET    /v1/avatars/{id}                character:read   Avatar
+POST   /v1/avatars?name=               admin   raw zip → 201 Avatar   (413 over the size limit)
+PATCH  /v1/avatars/{id}                admin   {"name"?, "notes"?, "idle"?} → Avatar
+DELETE /v1/avatars/{id}                admin   {"deleted": true}
+GET    /v1/avatars/active              character:read   ActiveAvatar
+GET    /v1/avatars/files/{token}/{*path}   public, signed
+GET    /v1/avatars/runtimes            character:read   {"cubism_core": CoreStatus}
+GET    /v1/avatars/runtimes/cubism-core          character:read   CoreStatus
+POST   /v1/avatars/runtimes/cubism-core/fetch    owner   {"accept_license": true} → CoreStatus
+PUT    /v1/avatars/runtimes/cubism-core          owner   raw file → CoreStatus
+DELETE /v1/avatars/runtimes/cubism-core          admin   {"deleted": bool}
+GET    /v1/avatars/runtimes/cubism-core.js       public
 ```
 
 ```json
-Live2dModel:
-{"id": "hiyori", "name": "Hiyori", "model_file": "Hiyori.model3.json",
+Avatar:
+{"id": "hiyori", "name": "Hiyori", "kind": "live2d", "model_file": "Hiyori.model3.json",
  "motions": [{"group": "Idle", "count": 1, "durations_ms": [4000]},
              {"group": "Tap", "count": 2, "durations_ms": [2500, 1200]}],
- "expressions": ["smile", "angry"], "notes": {"Tap": "a small bow"},
+ "expressions": ["smile", "angry"], "hit_areas": ["Head", "Body"],
+ "notes": {"Tap": "a small bow"},
  "size": 1834201, "files": 9, "skipped": ["Hiyori/readme.txt"],
  "created_at": "2026-11-30T10:00:00Z"}
 
-ActiveModel:
-{"model": Live2dModel | null,
- "url": "/v1/live2d/files/hiyori.1796061600.9efb…/Hiyori.model3.json",
- "base_url": "/v1/live2d/files/hiyori.1796061600.9efb…/",
+ActiveAvatar:
+{"model": Avatar | null,
+ "url": "/v1/avatars/files/hiyori.1796061600.9efb…/Hiyori.model3.json",
+ "base_url": "/v1/avatars/files/hiyori.1796061600.9efb…/",
  "expires_at": "2026-11-30T18:00:00Z",
  "scale": 1.0, "idle_motion_group": "Idle", "emotion_expressions": {"joy": "smile"},
  "enabled": true,
- "core": {"installed": true, "url": "/v1/live2d/core.js"}}
+ "runtime": {"id": "cubism-core", "installed": true, "url": "/v1/avatars/runtimes/cubism-core.js"},
+ "core": {"installed": true, "url": "/v1/avatars/runtimes/cubism-core.js"}}
 
 CoreStatus:
 {"installed": true, "size": 207155, "sha256": "25ae…", "installed_at": "…",
- "source_url": "https://cubism.live2d.com/…", "url": "/v1/live2d/core.js",
+ "source_url": "https://cubism.live2d.com/…", "url": "/v1/avatars/runtimes/cubism-core.js",
  "fetch_url": "https://cubism.live2d.com/…", "license_url": "https://www.live2d.com/eula/…"}
 ```
 
-Without an active model `/v1/live2d/active` answers `{"model": null, "enabled", "core"}`. `enabled` is the `live2d` feature of the key's user (true for admin keys without a user).
+Without an active avatar `/v1/avatars/active` answers `{"model": null, "enabled", "runtime", "core"}`. `enabled` is the `avatar` feature of the key's user (true for admin keys without a user). `idle_motion_group` is the avatar's own idle when it has one.
+
+The routes of before 0.16 stay for older clients: `GET`/`POST /v1/live2d/models` (the list holds Live2D avatars only), `GET`/`PATCH`/`DELETE /v1/live2d/models/{id}`, `GET /v1/live2d/active` (the active avatar when it is a Live2D model, with file URLs under `/v1/live2d/files/` and `core.url` `/v1/live2d/core.js`), `GET /v1/live2d/files/{token}/{*path}`, `GET`/`PUT`/`DELETE /v1/live2d/core`, `POST /v1/live2d/core/fetch` and `GET /v1/live2d/core.js`. They answer as before.
 
 ## What the novel client does
 
 1. Sign in (`POST /v1/auth/login`) and keep the session key. Members get user keys; an owner login is bound to the owner user.
 2. `GET /v1/novel/state`, draw `scene` with `background_url` (a gradient by `scene.kind` without one), the picker from `scenes`, and her when `her.present`. When she is not there, show where she is or that she is away, with `her.activity`.
-3. Open `/v1/events?token=…` (`&mine=true` for owner and admin logins), start the clock sync, and handle `scene_changed` (redraw; animate the change by `reason`), `message_outbound` for `chat_id` (show her line, paced by `typing_ms`), `typing`, `animation` and `live2d_changed`. After a reconnect, or a `lagged` frame, fetch the state again.
+3. Open `/v1/events?token=…` (`&mine=true` for owner and admin logins), start the clock sync, and handle `scene_changed` (redraw; animate the change by `reason`), `message_outbound` for `chat_id` (show her line, paced by `typing_ms`), `typing`, `animation` and `avatar_changed`. After a reconnect, or a `lagged` frame, fetch the state again.
 4. Send what the user says with `POST /v1/messages` `{"platform": "novel", "text"}`; show `notice` when it is set.
 5. Move with `POST /v1/novel/move`; the answer is the new state.
-6. When `her.present` and `GET /v1/live2d/active` has a model with `enabled` and `core.installed`: load `/v1/live2d/core.js` with a script tag, then the model from `url`; play `idle_motion_group`; play `animation` events at `start_at`. Call `/v1/live2d/active` again on `live2d_changed`, before `expires_at`, and after a failed file load.
+6. When `her.present` and `GET /v1/avatars/active` has a model with `enabled` and its runtime installed: load the runtime with a script tag, then the model from `url`; play the idle; play `animation` events at `start_at`. Call `/v1/avatars/active` again on `avatar_changed`, before `expires_at`, and after a failed file load.
 7. Load history with `GET /v1/chats/{chat_id}/messages`.
 
 ## The novel UI part
@@ -326,29 +339,29 @@ Without an active model `/v1/live2d/active` answers `{"model": null, "enabled", 
 | `dock.ts` | the dialogue box: name plate, typed line, notice, input |
 | `text.ts` | `*action*` parsing and the typewriter |
 | `panels.ts` | the side panel or bottom sheet with places and the backlog |
-| `menu.ts` | corner menu (other parts, theme, sign out) and the owner's Live2D hint |
+| `menu.ts` | corner menu (other parts, theme, sign out) and the owner's avatar hint |
 | `mood.ts` | her mood face on the placeholder |
-| `live2d.ts` | asks `/v1/live2d/active`, loads Core and the renderer when she is on screen, plays `animation` events |
+| `avatar.ts` | asks `/v1/avatars/active`, loads the runtime and the renderer when she is on screen, plays `animation` events |
 | `live2d-render.ts` | PixiJS 8 and `untitled-pixi-live2d-engine` (its own chunk, loaded on demand) |
 
 What the user sees:
 
 - Not signed in: a username and password card over a blurred scene. The key goes to `oshi.key`, shared with the settings part on the same domain. Before the owner login exists the card links to the settings part, where setup happens.
 - The scene fills the screen: `background_url`, or a gradient by `kind` (a darker one at night). A day picture at night gets a dark veil. A change of scene crossfades in 250 ms.
-- She is there: her Live2D model, or a silhouette with her name and a mood face while there is no model. She is away: a pill with where she is and what she is doing; when her scene is in the picker it is a button that walks there. Asleep, she is dimmed and a sleep badge shows. Model, placeholder and pill crossfade in place.
+- She is there: her avatar, or a silhouette with her name and a mood face while there is no model. She is away: a pill with where she is and what she is doing; when her scene is in the picker it is a button that walks there. Asleep, she is dimmed and a sleep badge shows. Model, placeholder and pill crossfade in place.
 - Her lines are typed out over `typing_ms`, with `*actions*` in italic and dimmed. A tap on the line shows the rest; lines that arrive while one is typing wait behind it (an arrow shows there is more). While she types, a "Mika …" chip sits next to the name plate. A `notice` from the receipt (she is not here, she is asleep) shows above the input.
 - Places: thumbnails of every scene in the picker with "you are here" and "she is here" marks and a lock on private ones; tapping one moves there. The backlog pages back through `GET /v1/chats/{chat_id}/messages` with an "Earlier" button. On 16:9 both open as a side panel and the stage and dialogue box make room; on 1:2 they are bottom sheets (closed after a move). The place pill at the top left also opens the places.
 - Corner menu: who is signed in, links to the other parts from `GET /v1/ui`, the three themes, sign out. A dot on it shows whether the event stream is connected.
-- Owners and admins see a small sparkle button while Cubism Core or a model is missing. For Core it opens the license link and an "Accept and download" button (`POST /v1/live2d/core/fetch`); for a model, a link to `#settings/live2d` in the settings part.
+- Owners and admins see a small sparkle button while a runtime or an avatar is missing. For a runtime it opens the license link and an "Accept and download" button; for an avatar, a link to `#settings/avatar` in the settings part.
 
 Live2D details:
 
-- The renderer loads only when she is in the scene, the feature is on, Core is installed and a model is active. Core comes first (a script tag for `/v1/live2d/core.js`, since the library checks for it on import), then the renderer chunk (about 710 KB, 195 KB gzipped) with a dynamic import. The page itself is about 40 KB of script, so the scene shows before any of it.
+- The renderer loads only when she is in the scene, the feature is on, Core is installed and a model is active. Core comes first (a script tag for `/v1/avatars/runtimes/cubism-core.js`, since the library checks for it on import), then the renderer chunk (about 710 KB, 195 KB gzipped) with a dynamic import. The page itself is about 40 KB of script, so the scene shows before any of it.
 - `pixi.js/unsafe-eval` is imported so Pixi does not need `new Function`; the page CSP allows WebAssembly only. WebGL is required. Without it the placeholder stays.
 - The renderer chunk contains the Cubism Web Framework through `untitled-pixi-live2d-engine` (MIT). The Framework itself is under the Live2D Open Software License, which allows shipping it in an app; Cubism Core is never in the bundle.
 - She is asked to show gestures with `act`. When a model writes motion or expression names as an action instead (`*exp_01, TapBody*`), the engine plays them and takes them out of the line; other actions (`*laughs*`) stay.
-- All motions and expressions are loaded with the model, because the signed file URLs run out after some hours. `/v1/live2d/active` is asked again 30 minutes before `expires_at`, on `live2d_changed`, and once after a failed load.
-- The model is scaled to the stage height times `live2d.scale` (larger in portrait) and follows the free centre when a side panel opens. Her eyes follow the pointer.
+- All motions and expressions are loaded with the model, because the signed file URLs run out after some hours. `/v1/avatars/active` is asked again 30 minutes before `expires_at`, on `avatar_changed`, and once after a failed load.
+- The model is scaled to the stage height times `avatar.scale` (larger in portrait) and follows the free centre when a side panel opens. Her eyes follow the pointer.
 - `animation` events start at `start_at` on the server clock (pings as in "Starting animations together"); a motion already over by `duration_ms` is skipped. `group` without an index plays a random motion of the group. The library returns to `idle_motion_group` by itself.
 - `emotion_expressions` maps her dominant mood to an expression, applied when the state is fetched again after each of her lines.
 - While a spoken part of her line is typed, the mouth parameters from the model's `LipSync` group (or `ParamMouthOpenY`) open and close; `*actions*` keep the mouth still.

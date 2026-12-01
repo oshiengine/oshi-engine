@@ -80,9 +80,9 @@ enum Command {
     /// Novel mode places
     #[command(subcommand)]
     Scene(novel::SceneCmd),
-    /// Live2D models and Cubism Core for novel mode
-    #[command(subcommand)]
-    Live2d(novel::Live2dCmd),
+    /// Her avatar in novel mode (Live2D or Spine) and the runtimes that draw it
+    #[command(subcommand, alias = "live2d")]
+    Avatar(novel::AvatarCmd),
     /// Places she knows: her home, work, people's homes, made-up places
     #[command(subcommand)]
     Place(travel::PlaceCmd),
@@ -185,7 +185,7 @@ async fn run(cli: Cli, paths: DataPaths) -> anyhow::Result<u8> {
         Command::Memory(c) => commands::memory(&paths, &api()?, c).await.map(|_| 0),
         Command::Life(c) => commands::life(&api()?, c).await.map(|_| 0),
         Command::Scene(c) => novel::scene(&api()?, c).await.map(|_| 0),
-        Command::Live2d(c) => novel::live2d(&api()?, c).await.map(|_| 0),
+        Command::Avatar(c) => novel::avatar(&api()?, c).await.map(|_| 0),
         Command::Place(c) => travel::place(&api()?, c).await.map(|_| 0),
         Command::Travel(c) => travel::travel(&api()?, c).await.map(|_| 0),
         Command::Module(c) => commands::module(&api()?, c).await.map(|_| 0),

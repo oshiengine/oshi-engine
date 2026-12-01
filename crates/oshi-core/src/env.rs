@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use toml::{Table, Value};
 
-use crate::config::EngineConfig;
+use crate::config::{EngineConfig, LEGACY_SECTIONS};
 use crate::paths::DataPaths;
 use crate::{Error, Result};
 
@@ -95,7 +95,8 @@ const SECTION_ORDER: &[&str] = &[
     "memory",
     "media",
     "calendar",
-    "live2d",
+    "travel",
+    "avatar",
     "emotion",
     "life",
     "stance",
@@ -130,11 +131,22 @@ fn classify(var: &str) -> Name {
     if !rest.contains("__") {
         return Name::Unknown;
     }
-    let parts: Vec<String> = rest.split("__").map(|p| p.to_ascii_lowercase()).collect();
+    let mut parts: Vec<String> = rest.split("__").map(|p| p.to_ascii_lowercase()).collect();
     if parts.iter().any(|p| p.is_empty()) {
         return Name::Unknown;
     }
+    // `OSHI_LIVE2D__*` is the old name of `OSHI_AVATAR__*`.
+    if let Some((_, new)) = LEGACY_SECTIONS.iter().find(|(old, _)| *old == parts[0]) {
+        parts[0] = new.to_string();
+    }
     Name::Setting(parts.join("."))
+}
+
+/// Whether a variable uses an old section name, like `OSHI_LIVE2D__MODEL`.
+fn is_legacy(var: &str) -> bool {
+    LEGACY_SECTIONS
+        .iter()
+        .any(|(old, _)| var.starts_with(&format!("OSHI_{}__", old.to_ascii_uppercase())))
 }
 
 /// TOML path an env variable sets, or `None` when it is not a setting.
@@ -432,8 +444,12 @@ impl EnvLayer {
                     path: None,
                 }),
                 Name::Setting(path) => {
-                    let short = SHORT_NAMES.iter().any(|(n, _)| *n == var);
-                    if short && found.contains_key(&path) {
+                    // Short and old names give way to the long current one.
+                    let weak = SHORT_NAMES.iter().any(|(n, _)| *n == var) || is_legacy(var);
+                    let taken_by_strong = found.get(&path).is_some_and(|(v, _)| {
+                        !(SHORT_NAMES.iter().any(|(n, _)| n == v) || is_legacy(v))
+                    });
+                    if weak && taken_by_strong {
                         continue;
                     }
                     found.insert(path, (var.to_string(), raw.to_string()));
@@ -602,10 +618,18 @@ pub fn read_table(path: &Path) -> Result<Table> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Table::new()),
         Err(e) => return Err(Error::from(e).context(path.display())),
     };
-    // The typed parse first: its errors point at the line.
-    toml::from_str::<EngineConfig>(&raw)
+    let mut t = toml::from_str::<Table>(&raw)
         .map_err(|e| Error::config(format!("{}: {e}", path.display())))?;
-    toml::from_str::<Table>(&raw).map_err(|e| Error::config(format!("{}: {e}", path.display())))
+    if crate::config::migrate_legacy_toml(&mut t) {
+        // `[live2d]` is read as `[avatar]`; the next save writes the new name.
+        to_config(t.clone())
+            .map_err(|e| Error::config(format!("{}: {}", path.display(), e.message())))?;
+    } else {
+        // The typed parse of the text: its errors point at the line.
+        toml::from_str::<EngineConfig>(&raw)
+            .map_err(|e| Error::config(format!("{}: {e}", path.display())))?;
+    }
+    Ok(t)
 }
 
 /// Serializes a config table with the sections in their usual order.

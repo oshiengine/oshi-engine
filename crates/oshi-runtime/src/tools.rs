@@ -172,7 +172,7 @@ pub(crate) async fn media_tools(
 }
 
 /// Novel chats while she is with the user: `go_to`, and `act` when the
-/// user has `live2d` on and a model is active. Elsewhere none.
+/// user has `avatar` on and an avatar is active. Elsewhere none.
 pub(crate) async fn novel_tools(
     engine: &crate::Engine,
     chat: &Chat,
@@ -190,7 +190,7 @@ pub(crate) async fn novel_tools(
         None => false,
     };
     if present
-        && enabled(feature::LIVE2D)
+        && enabled(feature::AVATAR)
         && let Some(t) = engine.act_tool()
     {
         out.push(t);

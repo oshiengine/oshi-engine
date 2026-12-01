@@ -175,7 +175,7 @@ She has a contact for every person she knows: the users of the engine, and peopl
 
 Her model in novel mode can be a Live2D or a Spine rig taken from a gacha game, imported as the extractor wrote it and shown without setup. Most of the games people take rigs from use Spine: NIKKE, Blue Archive, Brown Dust 2, Last Origin, and Azur Lane for its dynamic skins and chibis. Live2D covers Azur Lane's Live2D skins, MementoMori, Path to Nowhere and Reverse: 1999.
 
-- [ ] Live2D becomes one kind of avatar. Settings, the feature switch, routes, events and CLI get `avatar` names; the `live2d` names keep working
+- [x] Live2D becomes one kind of avatar. Settings, the feature switch, routes, events and CLI get `avatar` names; the `live2d` names keep working
 - [ ] Spine import: a zip or a dropped folder with `.skel` or `.json`, `.atlas` and its texture pages. Unity suffixes (`.skel.bytes`, `.atlas.txt`, `.asset`) are stripped and files are recognised by their content
 - [ ] The Spine version comes from the skeleton (binary header or `skeleton.spine`), premultiplied alpha from the atlas (`pma:`; for 3.x atlases a guess the owner can flip in the preview)
 - [ ] One avatar can hold several skeletons drawn in order: a Blue Archive memorial lobby with its background, Azur Lane's `_T`, `_B` and `_M` parts
@@ -183,7 +183,7 @@ Her model in novel mode can be a Live2D or a Spine rig taken from a gacha game, 
 - [ ] The Spine runtime is never shipped. The owner accepts the Spine Runtimes License once, and the engine downloads the builds the imported avatars need and serves them, like Cubism Core
 - [ ] `act` on Spine rigs: animations instead of motion groups, played on their track (Blue Archive pairs `_A` and `_M` animations on two tracks), skins as outfits. Idle and talk animations are found by name and can be changed
 - [ ] Her mouth moves while she speaks: the talk animation or mouth slot on Spine, the lip sync parameters on Live2D
-- [ ] Live2D exports from AssetStudioMod (`model3.json` with `motion3.json`) import as they are. Azur Lane and MementoMori keep their motions as Unity AnimationClips, which that export converts
+- [x] Live2D exports from AssetStudioMod (`model3.json` with `motion3.json`) import as they are. Azur Lane and MementoMori keep their motions as Unity AnimationClips, which that export converts
 - [ ] Touch: tap and head-pat areas from the rig (Live2D hit areas, Spine bounding boxes and touch or pat animations). The rig reacts, and she is told what the user did
 - [ ] Head and eyes follow the pointer on both kinds. Parameters or bones the owner marks follow a drag, for rigs like Azur Lane's skins with full parameter control
 - [ ] Preview in the settings UI: the avatar plays right after the import, with its animations, expressions and touch areas to try and to describe for her

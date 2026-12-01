@@ -146,6 +146,7 @@ fn log_path(uri: &Uri) -> String {
         "/v1/calendar/her/",
         "/v1/novel/background/",
         "/v1/live2d/files/",
+        "/v1/avatars/files/",
     ] {
         if path.starts_with(prefix) {
             return format!("{prefix}…");

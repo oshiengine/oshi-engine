@@ -25,7 +25,9 @@ pub struct EngineConfig {
     pub media: MediaConfig,
     pub calendar: CalendarConfig,
     pub travel: TravelConfig,
-    pub live2d: Live2dConfig,
+    /// Her model in novel mode. `[live2d]` is its old name and still read.
+    #[serde(alias = "live2d")]
+    pub avatar: AvatarConfig,
     pub emotion: EmotionConfig,
     pub life: LifeConfig,
     pub stance: StanceConfig,
@@ -35,14 +37,65 @@ pub struct EngineConfig {
     pub logging: LoggingConfig,
 }
 
+/// Sections that were renamed: the old name is still read as the new one.
+pub const LEGACY_SECTIONS: &[(&str, &str)] = &[("live2d", "avatar")];
+
+/// Moves sections with an old name (`[live2d]`) under their new name
+/// (`[avatar]`). Keys already under the new name win. True when something moved.
+pub fn migrate_legacy_toml(t: &mut toml::Table) -> bool {
+    let mut moved = false;
+    for (old, new) in LEGACY_SECTIONS {
+        let Some(toml::Value::Table(legacy)) = t.remove(*old) else {
+            continue;
+        };
+        moved = true;
+        let entry = t
+            .entry(new.to_string())
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+        if let toml::Value::Table(cur) = entry {
+            for (k, v) in legacy {
+                cur.entry(k).or_insert(v);
+            }
+        }
+    }
+    moved
+}
+
+/// The same for a JSON body of `PUT /v1/settings`. Here the old keys win,
+/// because an older client changes them on top of what it read.
+pub fn migrate_legacy_json(v: &mut serde_json::Value) {
+    let Some(obj) = v.as_object_mut() else {
+        return;
+    };
+    for (old, new) in LEGACY_SECTIONS {
+        let Some(serde_json::Value::Object(legacy)) = obj.remove(*old) else {
+            continue;
+        };
+        let entry = obj
+            .entry(new.to_string())
+            .or_insert_with(|| serde_json::Value::Object(Default::default()));
+        if let serde_json::Value::Object(cur) = entry {
+            for (k, v) in legacy {
+                cur.insert(k, v);
+            }
+        }
+    }
+}
+
 impl EngineConfig {
     pub fn load(path: &Path) -> Result<Self> {
         if !path.exists() {
             return Ok(Self::default());
         }
         let raw = std::fs::read_to_string(path)?;
-        let cfg: Self =
+        let mut t: toml::Table =
             toml::from_str(&raw).map_err(|e| Error::config(format!("{}: {e}", path.display())))?;
+        migrate_legacy_toml(&mut t);
+        let cfg: Self = toml::Value::Table(t)
+            .try_into()
+            .map_err(|e: toml::de::Error| {
+                Error::config(format!("{}: {}", path.display(), e.message()))
+            })?;
         cfg.validate()?;
         Ok(cfg)
     }
@@ -67,7 +120,7 @@ impl EngineConfig {
             crate::week::validate(week).map_err(|e| Error::config(e.message))?;
         }
         self.server.validate()?;
-        self.live2d.validate()?;
+        self.avatar.validate()?;
         self.travel.validate()?;
         for (name, p) in &self.llm.providers {
             if p.base_url.trim().is_empty() {
@@ -568,25 +621,27 @@ impl TravelConfig {
 pub const CUBISM_CORE_URL: &str =
     "https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js";
 
-/// Live2D in novel mode: the model she uses and how it reacts.
+/// Her avatar in novel mode (a Live2D or Spine model): the one she uses
+/// and how it reacts. Was `[live2d]`, which is still read.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Live2dConfig {
-    /// Id of the active model (`GET /v1/live2d/models`). Unset: no model.
+pub struct AvatarConfig {
+    /// Id of the active avatar (`GET /v1/avatars`). Unset: none.
     pub model: Option<String>,
     /// Size on screen; 1.0 fits the model to the scene height.
     pub scale: f32,
-    /// Motion group that plays while nothing else does.
+    /// Live2D motion group that plays while nothing else does, unless the
+    /// avatar names its own idle.
     pub idle_motion_group: String,
     /// Expression shown for her strongest emotion, e.g. `{ joy = "smile" }`.
     pub emotion_expressions: BTreeMap<String, String>,
-    /// Largest unpacked model accepted, in megabytes.
+    /// Largest unpacked avatar accepted, in megabytes.
     pub max_model_mb: u64,
-    /// Where `POST /v1/live2d/core/fetch` downloads Cubism Core from.
+    /// Where Cubism Core is downloaded from.
     pub core_url: String,
 }
 
-impl Default for Live2dConfig {
+impl Default for AvatarConfig {
     fn default() -> Self {
         Self {
             model: None,
@@ -599,8 +654,8 @@ impl Default for Live2dConfig {
     }
 }
 
-impl Live2dConfig {
-    /// The active model id, when one is set.
+impl AvatarConfig {
+    /// The active avatar id, when one is set.
     pub fn active_model(&self) -> Option<&str> {
         self.model
             .as_deref()
@@ -610,29 +665,29 @@ impl Live2dConfig {
 
     fn validate(&self) -> Result<()> {
         if !(self.scale.is_finite() && (0.1..=5.0).contains(&self.scale)) {
-            return Err(Error::config("live2d.scale must be between 0.1 and 5"));
+            return Err(Error::config("avatar.scale must be between 0.1 and 5"));
         }
         if let Some(id) = self.active_model()
             && !crate::text::is_slug(id)
         {
             return Err(Error::config(format!(
-                "live2d.model `{id}` is not a model id (lowercase letters, digits and -)"
+                "avatar.model `{id}` is not an avatar id (lowercase letters, digits and -)"
             )));
         }
         for key in self.emotion_expressions.keys() {
             if crate::emotion::Emotion::parse(key).is_none() {
                 return Err(Error::config(format!(
-                    "live2d.emotion_expressions: `{key}` is not an emotion"
+                    "avatar.emotion_expressions: `{key}` is not an emotion"
                 )));
             }
         }
         if self.max_model_mb == 0 {
-            return Err(Error::config("live2d.max_model_mb must be at least 1"));
+            return Err(Error::config("avatar.max_model_mb must be at least 1"));
         }
         let url = self.core_url.trim();
         if !url.is_empty() && origin_of(url).is_none() {
             return Err(Error::config(format!(
-                "live2d.core_url `{url}` is not an http or https URL"
+                "avatar.core_url `{url}` is not an http or https URL"
             )));
         }
         Ok(())

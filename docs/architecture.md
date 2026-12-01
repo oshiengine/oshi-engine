@@ -45,8 +45,8 @@ memory/short.md           short memory note
 memory/users/<id>.md      her notes about each user
 memory/stances.json       stance ledger
 media/<id>                photos and voice messages sent to her, her album photos, scene backgrounds
-live2d/models/<id>/       uploaded Live2D models: info.json and files/
-live2d/core/              Cubism Core, fetched or uploaded by the owner (never shipped)
+avatars/<id>/             uploaded avatars (Live2D, Spine): info.json and files/
+runtimes/                 Cubism Core and other avatar runtimes, fetched or uploaded by the owner (never shipped)
 prompts/engine/*.md       overrides for assets/prompts/engine
 prompts/models/*.toml     overrides and additions for model profiles
 modules/<id>/             installed versions (UI parts included), state.json, settings.json, data/
@@ -67,7 +67,7 @@ bin/oshi                  Docker only: core binary written by the updater
 7. The reply is stored with `Origin::Character`, split into chat bubbles where natural, and published as `message_outbound` with a typing delay.
 8. Background jobs are queued: emotion appraisal, topic tracking, and memory consolidation every 20 messages.
 
-In novel chats (`novel.md`) step 1 also checks that she is in the same scene as the user and awake. If not, the message is stored without a reply job and the receipt carries a notice; the reply comes when they meet. Otherwise the delay is a second or two. The prompt gets a "Where you are" section, and she has `go_to` and, with a Live2D model, `act`; `act` turns into an `animation` event sent right after her line.
+In novel chats (`novel.md`) step 1 also checks that she is in the same scene as the user and awake. If not, the message is stored without a reply job and the receipt carries a notice; the reply comes when they meet. Otherwise the delay is a second or two. The prompt gets a "Where you are" section, and she has `go_to` and, with an avatar, `act`; `act` turns into an `animation` event sent right after her line.
 
 ## Loops inside the engine
 

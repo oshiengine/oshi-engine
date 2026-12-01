@@ -478,8 +478,8 @@ struct TurnContext {
     priority: f32,
     /// Stickers and photos her tools picked for the reply.
     outgoing: std::sync::Mutex<Vec<Attachment>>,
-    /// Live2D motion and expression from `act`, sent with the reply.
-    animation: std::sync::Mutex<Option<crate::live2d::Act>>,
+    /// Avatar motion and expression from `act`, sent with the reply.
+    animation: std::sync::Mutex<Option<crate::avatar::Act>>,
     /// She started something that takes her away from the phone now.
     leaving: std::sync::Mutex<Option<String>>,
 }

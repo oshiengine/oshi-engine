@@ -302,7 +302,7 @@ pub async fn features(
         .engine
         .features_of(&u)
         .into_iter()
-        .map(|(name, on)| json!({ "feature": name, "enabled": on, "overridden": u.features.contains_key(&name) }))
+        .map(|(name, on)| json!({ "feature": name, "enabled": on, "overridden": oshi_core::feature::names_of(&name).iter().any(|n| u.features.contains_key(*n)) }))
         .collect();
     to_json(list)
 }
@@ -321,10 +321,18 @@ pub async fn set_feature(
 ) -> ApiResult<Json<Value>> {
     auth.require(Scope::UsersWrite)?;
     load_user(&s, id).await?;
+    // Stored under the current name (`avatar` for `live2d`); an override
+    // under an old name goes, so the two cannot disagree.
+    let feature = oshi_core::feature::canonical(&feature).to_string();
     let f = feature.clone();
     s.engine
         .db()
-        .call(move |c| users::set_feature(c, &id, &f, b.enabled))
+        .call(move |c| {
+            for old in oshi_core::feature::names_of(&f).into_iter().skip(1) {
+                users::set_feature(c, &id, old, None)?;
+            }
+            users::set_feature(c, &id, &f, b.enabled)
+        })
         .await?;
     let u = load_user(&s, id).await?;
     to_json(json!({ "feature": feature, "enabled": s.engine.feature_enabled(&u, &feature) }))

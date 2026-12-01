@@ -1,6 +1,6 @@
 //! Signed file URLs.
 //!
-//! Browsers load scene backgrounds and Live2D files by plain URL (`<img>`,
+//! Browsers load scene backgrounds and avatar files by plain URL (`<img>`,
 //! CSS, the Live2D loader resolving paths inside `model3.json`), so they
 //! cannot send an API key. Those URLs carry a token instead:
 //! `<id>.<expires unix>.<mac>`, where the MAC is the first 16 bytes of
@@ -24,8 +24,9 @@ const STEPS: i64 = 3;
 /// What a token unlocks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileKind {
-    /// Every file of one Live2D model.
-    Live2d,
+    /// Every file of one avatar. Its tag stays `live2d`, so URLs signed
+    /// before avatars had their name keep working.
+    Avatar,
     /// One media file used as a scene background.
     Background,
 }
@@ -33,7 +34,7 @@ pub enum FileKind {
 impl FileKind {
     fn tag(self) -> &'static str {
         match self {
-            FileKind::Live2d => "live2d",
+            FileKind::Avatar => "live2d",
             FileKind::Background => "background",
         }
     }

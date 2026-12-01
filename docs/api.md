@@ -20,7 +20,7 @@ Scopes can be narrowed at creation. Nobody can create a key above their own leve
 
 A `user` key whose user is turned off, or waits for approval, gets 403 everywhere except `/v1/auth/me`, `/v1/auth/logout`, `/v1/events`, `POST /v1/messages` (which answers `pending` or `ignored`), and reading its own chats, the clock, her profile and presence. Turning a user off or on, or deleting it, takes effect on the next request.
 
-Some things decide what code runs on the server, so only an `owner` key may do them, even though admins have the scope: changing `updates.*`, `modules.registry_url` or `live2d.core_url` in `PUT /v1/settings`, installing a module from a `path`, installing Cubism Core, and adding, moving or removing accounts of the owner user (and link codes for it).
+Some things decide what code runs on the server, so only an `owner` key may do them, even though admins have the scope: changing `updates.*`, `modules.registry_url` or `avatar.core_url` in `PUT /v1/settings`, installing a module from a `path`, installing an avatar runtime (Cubism Core, Spine, the Cubism 2 runtime), and adding, moving or removing accounts of the owner user (and link codes for it).
 
 A login session from the web UI is an ordinary key of this kind, named `session <username>`, with `login_id` set and an expiry (see [Logins](#logins-and-the-first-start-setup)).
 
@@ -130,16 +130,20 @@ POST     /v1/travel/route                      character:write  {"to", "from"?, 
 GET      /v1/novel/state?user=                 chat:read   what a novel client draws (user key, or admin with ?user=)
 POST     /v1/novel/move                        chat:send   {"scene", "user"?} the user walks somewhere
 GET      /v1/novel/background/{token}          public, signed: a scene background
-GET      /v1/live2d/models | /v1/live2d/models/{id}   character:read
-POST     /v1/live2d/models?name=               admin: raw zip body → model
-PATCH/DELETE /v1/live2d/models/{id}            admin
-GET      /v1/live2d/active                     character:read   the active model with signed URLs
-GET      /v1/live2d/files/{token}/{*path}      public, signed: files of the active model
-GET      /v1/live2d/core                       character:read   Cubism Core status
-POST     /v1/live2d/core/fetch                 owner: {"accept_license": true}
-PUT      /v1/live2d/core                       owner: raw live2dcubismcore.min.js body
-DELETE   /v1/live2d/core                       admin
-GET      /v1/live2d/core.js                    public: Cubism Core for the browser
+GET      /v1/avatars | /v1/avatars/{id}        character:read   avatars (Live2D and Spine), with `active`
+POST     /v1/avatars?name=                     admin: raw zip body → avatar
+PATCH/DELETE /v1/avatars/{id}                  admin
+GET      /v1/avatars/active                    character:read   the active avatar with signed URLs and its runtime
+GET      /v1/avatars/files/{token}/{*path}     public, signed: files of the active avatar
+GET      /v1/avatars/runtimes                  character:read   every runtime and its state
+GET      /v1/avatars/runtimes/cubism-core      character:read   Cubism Core status
+POST     /v1/avatars/runtimes/cubism-core/fetch   owner: {"accept_license": true}
+PUT      /v1/avatars/runtimes/cubism-core      owner: raw live2dcubismcore.min.js body
+DELETE   /v1/avatars/runtimes/cubism-core      admin
+GET      /v1/avatars/runtimes/cubism-core.js   public: Cubism Core for the browser
+GET/POST /v1/live2d/models, GET/PATCH/DELETE /v1/live2d/models/{id}, GET /v1/live2d/active,
+GET      /v1/live2d/files/…, /v1/live2d/core, /v1/live2d/core/fetch, /v1/live2d/core.js
+                                               the routes of before 0.16, kept for older clients (novel.md)
 
 GET  /v1/modules | /v1/store?q=                modules:read
 POST /v1/modules/install                       {"id", "version"} or {"path", "link"}
@@ -487,7 +491,7 @@ Short memory is her own notes about her life and stays as it is; consolidation r
 
 `POST /v1/media` takes the file as the raw body. `Content-Type` is the type the client claims and `?name=` the file name. The answer is `{"id", "mime", "size", "name"}`. The stored type comes from the file's first bytes: JPEG, PNG, GIF, WebP, BMP, HEIC/HEIF/AVIF, Ogg, MP3/AAC, M4A/MP4, WebM, WAV, FLAC, AMR, PDF. Audio and video that cannot be recognised keep the claimed type only when it is a plain `audio/<name>` or `video/<name>` (lowercase letters, digits, `.+-`, no parameters or commas); anything else becomes `application/octet-stream`, so nothing uploaded is ever served as HTML or SVG. Files larger than `media.max_upload_mb` get 413. A file uploaded by a user key, or by an admin key that belongs to a user (the owner signed in to the web chat), is that user's and can be attached to their message. A user key can upload only while its user has `attachments` on and a chat client takes files (an extension turns on photos or voice), and at most 100 files and ten times `media.max_upload_mb` a day (429 after that).
 
-`GET /v1/media/{id}` returns the bytes with their type, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox` and a `Content-Disposition` (inline for images, audio, video and PDF). A stored type outside that list is sent as `application/octet-stream`. Scene backgrounds, Live2D files and extension files get the same headers. Module keys and admins can read every file. A user key can read files it uploaded and files sent in that user's chats, including her album photos. Viewer keys get 403.
+`GET /v1/media/{id}` returns the bytes with their type, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox` and a `Content-Disposition` (inline for images, audio, video and PDF). A stored type outside that list is sent as `application/octet-stream`. Scene backgrounds, avatar files and extension files get the same headers. Module keys and admins can read every file. A user key can read files it uploaded and files sent in that user's chats, including her album photos. Viewer keys get 403.
 
 Files are kept for `media.retention_days` (30); the life tick removes older ones every hour. Album photos are pinned and never removed.
 
@@ -553,7 +557,7 @@ The engine keeps, per person and platform, whether they are `online`, `idle` or 
 
 ## Events
 
-Each WebSocket text frame is an envelope `{"seq", "at", "audience", "event"}`. `event.type` is one of `message_outbound`, `typing`, `presence`, `emotion_changed`, `scene_changed`, `animation`, `live2d_changed`, `tool_invoke`, `watcher_incident`, `module_status`, `update_status`, `module_settings_changed`, `user_presence`, `activity_changed`, `contact_changed`. Each key only gets the events meant for it: a module key sees events for its own platforms and module; a user key sees `message_outbound` addressed to its user, `typing` in its private chats on client platforms, `presence`, and the `scene_changed` and `animation` sent to its user; admins see everything. With `?mine=true` a key bound to a user (an owner or admin login playing in novel mode) gets only what a user key of that user gets.
+Each WebSocket text frame is an envelope `{"seq", "at", "audience", "event"}`. `event.type` is one of `message_outbound`, `typing`, `presence`, `emotion_changed`, `scene_changed`, `animation`, `avatar_changed`, `live2d_changed`, `tool_invoke`, `watcher_incident`, `module_status`, `update_status`, `module_settings_changed`, `user_presence`, `activity_changed`, `contact_changed`. Each key only gets the events meant for it: a module key sees events for its own platforms and module; a user key sees `message_outbound` addressed to its user, `typing` in its private chats on client platforms, `presence`, and the `scene_changed` and `animation` sent to its user; admins see everything. With `?mine=true` a key bound to a user (an owner or admin login playing in novel mode) gets only what a user key of that user gets.
 
 `presence` is her own presence. `user_presence` goes to admins only, when a person's state on a platform changes:
 
@@ -617,9 +621,10 @@ Novel events (shapes in [novel.md](novel.md#events)):
  "to_name": "Park", "mode": "transit", "depart_at": "…", "arrive_at": "…", "together": false}}
 {"type": "animation", "chat_id": "0193…", "motion": "Tap:1", "expression": "smile",
  "start_at": "2026-11-30T15:00:00.600Z", "duration_ms": 1200}
+{"type": "avatar_changed", "model": "hiyori", "kind": "live2d"}
 {"type": "live2d_changed", "model": "hiyori"}
 ```
 
 ## Novel mode
 
-Scenes, positions, the novel state and Live2D are described in [novel.md](novel.md), with request and response shapes.
+Scenes, positions, the novel state and avatars are described in [novel.md](novel.md), with request and response shapes.

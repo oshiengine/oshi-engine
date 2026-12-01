@@ -19,7 +19,7 @@ const SECTION_ICON: Record<string, string> = {
   media: "image",
   calendar: "calendar",
   travel: "route",
-  live2d: "character",
+  avatar: "character",
   emotion: "heart",
   life: "calendar",
   stance: "spark",
@@ -32,7 +32,7 @@ const SECTION_ICON: Record<string, string> = {
 /** Sections edited in their own view. */
 const ELSEWHERE: Record<string, string> = { llm: "models", character: "character/profile" };
 
-const ORDER = ["server", "auth", "users", "memory", "calendar", "travel", "media", "live2d", "emotion", "life", "stance", "watcher", "modules", "updates", "logging", "locale", "llm", "character"];
+const ORDER = ["server", "auth", "users", "memory", "calendar", "travel", "media", "avatar", "emotion", "life", "stance", "watcher", "modules", "updates", "logging", "locale", "llm", "character"];
 
 export async function settings(ctx: ViewCtx): Promise<ViewResult> {
   const s: SettingsCtx = await loadSettings(can("settings:write"));

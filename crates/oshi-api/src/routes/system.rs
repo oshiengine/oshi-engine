@@ -85,8 +85,8 @@ pub async fn get_settings(State(s): State<ApiState>, auth: Auth) -> ApiResult<Js
 }
 
 /// Settings that decide which code runs on the server (engine updates,
-/// the module store, the Live2D runtime); admins cannot change them.
-const OWNER_SETTINGS: [&str; 3] = ["/updates", "/modules/registry_url", "/live2d/core_url"];
+/// the module store, avatar runtimes); admins cannot change them.
+const OWNER_SETTINGS: [&str; 3] = ["/updates", "/modules/registry_url", "/avatar/core_url"];
 
 /// Replaces the whole config and applies it live. Only a changed
 /// `server.bind` needs a restart. Values set from env cannot change here;
@@ -97,6 +97,8 @@ pub async fn put_settings(
     Json(mut body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
     auth.require(Scope::SettingsWrite)?;
+    // `live2d` is the old name of `avatar`.
+    oshi_core::config::migrate_legacy_json(&mut body);
     let current = serde_json::to_value(s.engine.config()).map_err(Error::from)?;
     unmask(&mut body, &current);
     if auth.0.level < AccessLevel::Owner

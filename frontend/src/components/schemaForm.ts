@@ -152,7 +152,7 @@ function slug(key: string): string {
 
 const MAP_KEY_LABELS: Record<string, string> = {
   "emotion.baseline": "ui-emotion-",
-  "live2d.emotion_expressions": "ui-emotion-",
+  "avatar.emotion_expressions": "ui-emotion-",
   "users.default_features": "ui-feature-name-",
 };
 
@@ -298,7 +298,7 @@ function stringEditor(ctx: FormCtx, spec: FieldSpec, v: unknown, commit: Commit,
     attrs.class = "mono";
     attrs.placeholder = "OSHI_…";
     lead = icon("key");
-  } else if (["address", "log_filter", "repo", "origin", "profile", "language", "live2d_model"].includes(spec.format ?? "")) {
+  } else if (["address", "log_filter", "repo", "origin", "profile", "language", "avatar"].includes(spec.format ?? "")) {
     attrs.class = "mono";
   }
   if (spec.optional) attrs.placeholder = attrs.placeholder ?? t("ui-auto");

@@ -119,17 +119,19 @@ impl DataPaths {
     pub fn media_file(&self, id: &MediaId) -> PathBuf {
         self.media_dir().join(id.to_string())
     }
-    /// Live2D models and Cubism Core.
+    /// Her avatars, one directory each: `<id>/info.json` and `<id>/files/`.
+    pub fn avatars_dir(&self) -> PathBuf {
+        self.root.join("avatars")
+    }
+    /// Runtimes the browser loads to draw avatars (Cubism Core, Spine,
+    /// the Cubism 2 runtime), fetched or uploaded by the owner. Never shipped.
+    pub fn runtimes_dir(&self) -> PathBuf {
+        self.root.join("runtimes")
+    }
+    /// Before 0.16: Live2D models and Cubism Core. Moved to
+    /// [`Self::avatars_dir`] and [`Self::runtimes_dir`] on start.
     pub fn live2d_dir(&self) -> PathBuf {
         self.root.join("live2d")
-    }
-    /// One directory per model: `<id>/info.json` and `<id>/files/`.
-    pub fn live2d_models_dir(&self) -> PathBuf {
-        self.live2d_dir().join("models")
-    }
-    /// Cubism Core for Web, fetched or uploaded by the owner. Never shipped.
-    pub fn live2d_core_dir(&self) -> PathBuf {
-        self.live2d_dir().join("core")
     }
 
     /// Creates every directory the engine writes to.
@@ -148,8 +150,8 @@ impl DataPaths {
             self.logs_dir(),
             self.run_dir(),
             self.media_dir(),
-            self.live2d_models_dir(),
-            self.live2d_core_dir(),
+            self.avatars_dir(),
+            self.runtimes_dir(),
         ] {
             std::fs::create_dir_all(d)?;
         }

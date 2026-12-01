@@ -10,6 +10,7 @@
 //! methods on [`Engine`], usually via the HTTP API.
 
 pub mod activities;
+pub mod avatar;
 pub mod background;
 pub mod bus;
 pub mod calendar;
@@ -20,7 +21,6 @@ mod inbound;
 mod life;
 pub mod life_events;
 mod link;
-pub mod live2d;
 mod media;
 pub mod novel;
 mod prompt;
@@ -310,6 +310,12 @@ impl Engine {
     ) -> Result<Self> {
         let cfg = layers.effective().clone();
         paths.ensure()?;
+        // Models and Cubism Core of before 0.16 move to avatars/ and runtimes/.
+        match avatar::migrate_dirs(&paths) {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(n, "live2d files moved to avatars and runtimes"),
+            Err(e) => tracing::warn!(error = %e, "could not move the live2d directory"),
+        }
         let db = Db::open(&paths.database())?;
         let profiles = ProfileSet::load(Some(&paths.model_profiles_dir()))?;
         let llm = LlmRouter::from_config_env(&cfg.llm, &profiles, layers.env().vars())?;
@@ -487,12 +493,12 @@ impl Engine {
             .short
             .set_max_chars(cfg.memory.short_memory_max_chars);
         let restart_required = cfg.server.bind.trim() != self.inner.start_bind;
-        let live2d = !same(&old.live2d, &cfg.live2d);
+        let avatar = !same(&old.avatar, &cfg.avatar);
         let world = !same(&old.character, &cfg.character) || !same(&old.life, &cfg.life);
         self.inner.cfg_tx.send_replace(cfg);
         self.inner.scheduler.wake();
-        if live2d {
-            self.live2d_changed();
+        if avatar {
+            self.avatar_changed();
         }
         // Her day may look different now; move her at once.
         if world && let Err(e) = self.novel_sync().await {
@@ -953,15 +959,25 @@ impl Engine {
     /// Whether a feature is on for a user: per-user override, then config
     /// defaults, then built-in and module defaults. Guests only get the
     /// guest list.
+    /// Old names (`live2d` for `avatar`) count as the new one.
     pub fn feature_enabled(&self, user: &User, name: &str) -> bool {
         let cfg = self.config();
+        let names = feature::names_of(name);
+        let name = names[0];
         if user.role == UserRole::Guest {
-            return cfg.users.guest_features.iter().any(|f| f == name);
+            return cfg
+                .users
+                .guest_features
+                .iter()
+                .any(|f| feature::canonical(f) == name);
         }
-        if let Some(on) = user.features.get(name) {
+        if let Some(on) = names.iter().find_map(|n| user.features.get(*n)) {
             return *on;
         }
-        if let Some(on) = cfg.users.default_features.get(name) {
+        if let Some(on) = names
+            .iter()
+            .find_map(|n| cfg.users.default_features.get(*n))
+        {
             return *on;
         }
         if let Some((_, on)) = feature::BUILTIN.iter().find(|(f, _)| *f == name) {

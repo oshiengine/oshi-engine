@@ -75,7 +75,7 @@ export function live2dHint(onFetched: () => void): { el: HTMLElement; update: (m
   el.addEventListener("click", () => {
     if (!state?.info) return;
     const { ui, info } = state;
-    const settings = settingsUrl(ui, "#settings/live2d");
+    const settings = settingsUrl(ui, "#settings/avatar");
     const settingsLink = settings ? h("a.btn.ghost", { href: settings }, icon("settings"), h("span", t("novel-live2d-settings")), icon("external", "ext")) : null;
     if (!info.core.installed) {
       const errs = h("div.errs");
@@ -84,7 +84,7 @@ export function live2dHint(onFetched: () => void): { el: HTMLElement; update: (m
         fetchBtn.disabled = true;
         fetchBtn.dataset.state = "busy";
         try {
-          await api.post("/v1/live2d/core/fetch", { accept_license: true });
+          await api.post("/v1/avatars/runtimes/cubism-core/fetch", { accept_license: true });
           fetchBtn.dataset.state = "done";
           closePopup();
           onFetched();
@@ -97,7 +97,7 @@ export function live2dHint(onFetched: () => void): { el: HTMLElement; update: (m
       });
       const license = h("a.btn.quiet", { href: LICENSE_URL, target: "_blank", rel: "noopener noreferrer" }, icon("external"), h("span", t("novel-live2d-license")));
       // the engine knows the current license link
-      api.get<{ license_url?: string }>("/v1/live2d/core").then(
+      api.get<{ license_url?: string }>("/v1/avatars/runtimes/cubism-core").then(
         (c) => c.license_url && license.setAttribute("href", c.license_url),
         () => undefined,
       );

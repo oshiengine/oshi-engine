@@ -13,7 +13,7 @@ import { applyTheme, storedTheme } from "@shared/theme";
 import type { EngineEvent, Me, Outbound, Receipt, UiInfo } from "@shared/types";
 import { Dock } from "./dock";
 import { icon, kindIcon } from "./icons";
-import { Live2D } from "./live2d";
+import { Avatar } from "./avatar";
 import { blocked, signIn } from "./login";
 import { live2dHint, menuButton } from "./menu";
 import { Backlog, Panel, type PanelKind, mapView } from "./panels";
@@ -30,7 +30,7 @@ class Session {
   private dock: Dock;
   private panel: Panel;
   private backlog: Backlog;
-  private live2d: Live2D;
+  private live2d: Avatar;
   private stream: Stream;
   private where = h("button.where", { type: "button" });
   private menu: { el: HTMLElement; setLive: (on: boolean) => void };
@@ -62,7 +62,7 @@ class Session {
     this.panel = new Panel((kind) => this.onPanel(kind));
     this.backlog = new Backlog(state.chat_id);
     this.backlog.setNames(me.user?.display_name ?? me.login?.username ?? "", herName);
-    this.live2d = new Live2D(this.stage.l2dHost, () => this.onLive2d());
+    this.live2d = new Avatar(this.stage.l2dHost, () => this.onLive2d());
     this.menu = menuButton(me, ui, () => void logout());
     this.hint = live2dHint(() => void this.live2d.refresh());
     this.where.addEventListener("click", () => this.toggle("map"));
@@ -231,7 +231,7 @@ class Session {
       case "animation":
         if (e.chat_id === chat) this.live2d.play(e as unknown as Animation);
         return;
-      case "live2d_changed":
+      case "avatar_changed":
         void this.live2d.refresh();
         return;
     }

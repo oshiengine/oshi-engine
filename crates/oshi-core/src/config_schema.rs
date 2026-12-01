@@ -61,7 +61,7 @@ pub struct Field {
     pub unit: Option<&'static str>,
     /// Text format: `url`, `origin`, `address`, `timezone`, `locale`,
     /// `language`, `provider`, `profile`, `env_var`, `repo`, `log_filter`,
-    /// `live2d_model`, `week` (blocks of her week, `crate::week::WeekBlock`).
+    /// `avatar` (an avatar id), `week` (blocks of her week, `crate::week::WeekBlock`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub format: Option<&'static str>,
     /// The value may be null (unset).
@@ -416,14 +416,14 @@ pub fn settings_schema() -> BTreeMap<String, Field> {
         .iter()
         .map(|e| e.as_str().to_string())
         .collect();
-    s.add("live2d", section());
-    s.add("live2d.model", text().format("live2d_model").optional());
-    s.add("live2d.scale", float().range(0.1, 5.0));
-    s.add("live2d.idle_motion_group", text());
-    s.add("live2d.emotion_expressions", map().keys(emotions.clone()));
-    s.add("live2d.emotion_expressions.*", text());
-    s.add("live2d.max_model_mb", int().min(1.0).unit("megabytes"));
-    s.add("live2d.core_url", url());
+    s.add("avatar", section());
+    s.add("avatar.model", text().format("avatar").optional());
+    s.add("avatar.scale", float().range(0.1, 5.0));
+    s.add("avatar.idle_motion_group", text());
+    s.add("avatar.emotion_expressions", map().keys(emotions.clone()));
+    s.add("avatar.emotion_expressions.*", text());
+    s.add("avatar.max_model_mb", int().min(1.0).unit("megabytes"));
+    s.add("avatar.core_url", url());
 
     s.add("emotion", section());
     s.add(

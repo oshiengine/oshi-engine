@@ -1,12 +1,12 @@
 mod activities;
 pub mod auth;
+mod avatars;
 mod calendar;
 mod character;
 mod chat;
 mod contacts;
 mod events;
 mod life_events;
-mod live2d;
 mod media;
 mod modules;
 mod novel;
@@ -238,27 +238,53 @@ pub fn all() -> Router<ApiState> {
         .route("/v1/novel/state", get(novel::state))
         .route("/v1/novel/move", post(novel::move_to))
         .route("/v1/novel/background/{token}", get(novel::background))
-        // Live2D; the upload limit is live2d.max_model_mb, checked per request
+        // Avatars; the upload limit is avatar.max_model_mb, checked per request
+        .route(
+            "/v1/avatars",
+            get(avatars::list).merge(post(avatars::upload).layer(DefaultBodyLimit::disable())),
+        )
+        .route("/v1/avatars/active", get(avatars::active))
+        .route("/v1/avatars/runtimes", get(avatars::runtimes))
+        .route(
+            "/v1/avatars/runtimes/cubism-core",
+            get(avatars::core_status)
+                .delete(avatars::core_delete)
+                .merge(put(avatars::core_put).layer(DefaultBodyLimit::disable())),
+        )
+        .route(
+            "/v1/avatars/runtimes/cubism-core/fetch",
+            post(avatars::core_fetch),
+        )
+        .route("/v1/avatars/runtimes/cubism-core.js", get(avatars::core_js))
+        .route("/v1/avatars/files/{token}/{*path}", get(avatars::file))
+        .route(
+            "/v1/avatars/{id}",
+            get(avatars::get_one)
+                .patch(avatars::patch)
+                .delete(avatars::remove),
+        )
+        // The Live2D routes of before 0.16, kept for older clients.
         .route(
             "/v1/live2d/models",
-            get(live2d::list).merge(post(live2d::upload).layer(DefaultBodyLimit::disable())),
+            get(avatars::list_live2d)
+                .merge(post(avatars::upload).layer(DefaultBodyLimit::disable())),
         )
         .route(
             "/v1/live2d/models/{id}",
-            get(live2d::get_one)
-                .patch(live2d::patch)
-                .delete(live2d::remove),
+            get(avatars::get_one)
+                .patch(avatars::patch)
+                .delete(avatars::remove),
         )
-        .route("/v1/live2d/active", get(live2d::active))
-        .route("/v1/live2d/files/{token}/{*path}", get(live2d::file))
+        .route("/v1/live2d/active", get(avatars::active_live2d))
+        .route("/v1/live2d/files/{token}/{*path}", get(avatars::file))
         .route(
             "/v1/live2d/core",
-            get(live2d::core_status)
-                .delete(live2d::core_delete)
-                .merge(put(live2d::core_put).layer(DefaultBodyLimit::disable())),
+            get(avatars::core_status)
+                .delete(avatars::core_delete)
+                .merge(put(avatars::core_put).layer(DefaultBodyLimit::disable())),
         )
-        .route("/v1/live2d/core/fetch", post(live2d::core_fetch))
-        .route("/v1/live2d/core.js", get(live2d::core_js))
+        .route("/v1/live2d/core/fetch", post(avatars::core_fetch))
+        .route("/v1/live2d/core.js", get(avatars::core_js))
         // module management and store
         .route("/v1/modules", get(modules::list))
         .route("/v1/store", get(modules::store))

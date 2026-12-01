@@ -80,7 +80,8 @@ cargo run -p oshi-cli -- serve --home /tmp/oshi
 | Her activities: plans on top of the day, parts, history | `docs/life.md` (Activities), `crates/oshi-life/src/planned.rs`, `crates/oshi-runtime/src/activities.rs`, `crates/oshi-api/src/routes/activities.rs`, `frontend/src/views/activities.ts` |
 | Her own events: the daily roll, free time, invites and answers, how it went | `docs/life.md` (Her own events), `crates/oshi-life/src/events.rs`, `crates/oshi-runtime/src/life_events.rs`, `crates/oshi-store/src/life_events.rs`, `crates/oshi-api/src/routes/life_events.rs`, `frontend/src/views/activities.ts` |
 | Opinions and pushback | `docs/stance.md`, `crates/oshi-stance` |
-| Novel mode: scenes, positions, Live2D | `docs/novel.md`, `crates/oshi-runtime/src/novel.rs`, `scenes.rs`, `live2d.rs`, `crates/oshi-api/src/routes/novel.rs`, `routes/live2d.rs`, `modules/novel` |
+| Novel mode: scenes, positions | `docs/novel.md`, `crates/oshi-runtime/src/novel.rs`, `scenes.rs`, `crates/oshi-api/src/routes/novel.rs`, `modules/novel` |
+| Avatars: Live2D and Spine import, runtimes, `act`, touch, the preview | `docs/novel.md` (Avatars), `crates/oshi-runtime/src/avatar/`, `crates/oshi-api/src/routes/avatars.rs`, `modules/novel/web/src/avatar.ts` |
 | Guardrails | `docs/watcher.md`, `crates/oshi-watcher` |
 | Web search and page reading | `docs/browser.md`, `modules/browser` |
 | Calendars, follow-ups, her schedule feed | `docs/calendar.md`, `crates/oshi-calendar`, `crates/oshi-runtime/src/calendar.rs` |
