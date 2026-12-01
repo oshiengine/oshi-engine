@@ -310,6 +310,31 @@ impl Engine {
         });
     }
 
+    /// Drops novel state tied to deleted chats or a deleted person and
+    /// returns the settings keys to delete with them.
+    pub(crate) fn forget_novel(&self, chats: &[ChatId], user: Option<UserId>) -> Vec<String> {
+        let ended = self.inner.novel.her.lock().ok().is_some_and(|mut t| {
+            let hit = t
+                .together
+                .as_ref()
+                .is_some_and(|g| chats.contains(&g.chat_id) || Some(g.user_id) == user);
+            if hit {
+                t.together = None;
+            }
+            hit
+        });
+        if ended {
+            self.save_her();
+        }
+        let Some(u) = user else {
+            return Vec::new();
+        };
+        if let Ok(mut v) = self.inner.novel.views.lock() {
+            v.remove(&u);
+        }
+        vec![place_key(&u)]
+    }
+
     pub(crate) async fn load_her(&self) -> Result<()> {
         let saved: Option<HerTrack> = self.inner.db.call(|c| settings::get(c, HER_KEY)).await?;
         if let (Some(s), Ok(mut t)) = (saved, self.inner.novel.her.lock()) {

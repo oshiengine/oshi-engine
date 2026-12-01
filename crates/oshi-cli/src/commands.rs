@@ -123,6 +123,20 @@ pub async fn status(api: &Api) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The counts a delete answers with.
+fn removed_line(r: &Value) -> String {
+    let n = |k: &str| r[k].as_u64().unwrap_or(0).to_string();
+    oshi_i18n::ta(
+        "cli-removed-counts",
+        &[
+            ("chats", &n("chats")),
+            ("messages", &n("messages")),
+            ("memories", &n("memories")),
+            ("files", &n("files")),
+        ],
+    )
+}
+
 /// "telegram: Another instance is using this bot token (since 10:42)".
 fn failing_line(p: &Value) -> String {
     let message = s(p, "/message");
@@ -521,8 +535,18 @@ pub enum UserCmd {
     Show {
         id: String,
     },
+    /// Delete a user with their chats, their messages in group chats and
+    /// what she remembers about them
     Remove {
         id: String,
+    },
+    /// List chats, all of them or one user's
+    Chats {
+        id: Option<String>,
+    },
+    /// Delete one chat with its messages and the memories written from it
+    RemoveChat {
+        chat: String,
     },
     /// Approve a pending user or re-enable one
     Enable {
@@ -606,8 +630,54 @@ pub async fn user(api: &Api, c: UserCmd) -> anyhow::Result<()> {
             print_json(&r);
         }
         UserCmd::Remove { id } => {
-            let _: Value = api.delete(&format!("/v1/users/{id}")).await?;
+            let v: Value = api.delete(&format!("/v1/users/{id}")).await?;
             println!("{}", oshi_i18n::t("cli-user-removed"));
+            println!("  {}", removed_line(&v["removed"]));
+        }
+        UserCmd::Chats { id } => {
+            let list: Value = api.get("/v1/chats").await?;
+            let users: Value = api.get("/v1/users").await?;
+            let name = |uid: &str| {
+                users
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|e| s(e, "/user/id") == uid)
+                    .map(|e| s(e, "/user/display_name"))
+                    .unwrap_or_default()
+            };
+            for c in list.as_array().into_iter().flatten() {
+                let uid = s(c, "/user_id");
+                if id.as_deref().is_some_and(|want| want != uid) {
+                    continue;
+                }
+                let who = if uid.is_empty() {
+                    s(c, "/title")
+                } else {
+                    name(&uid)
+                };
+                let last = c["last_message_at"]
+                    .as_str()
+                    .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+                    .map(|t| {
+                        t.with_timezone(&chrono::Local)
+                            .format("%Y-%m-%d %H:%M")
+                            .to_string()
+                    })
+                    .unwrap_or_default();
+                println!(
+                    "{}  {:<10} {:<8} {:<16} {who}",
+                    s(c, "/id"),
+                    s(c, "/platform"),
+                    s(c, "/kind"),
+                    last
+                );
+            }
+        }
+        UserCmd::RemoveChat { chat } => {
+            let v: Value = api.delete(&format!("/v1/chats/{chat}")).await?;
+            println!("{}", oshi_i18n::t("cli-chat-removed"));
+            println!("  {}", removed_line(&v["removed"]));
         }
         UserCmd::Enable { id } | UserCmd::Disable { id } if false => unreachable!("{id}"),
         UserCmd::Enable { id } => {

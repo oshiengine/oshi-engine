@@ -418,6 +418,10 @@ async fn consolidate_range(
             tracing::warn!(error = %e, "memory extraction failed");
             Vec::new()
         });
+        // The chat or person may have been deleted while the model wrote.
+        if !chat_exists(engine, chat_id).await {
+            return Ok(());
+        }
         let texts: Vec<String> = drafts.iter().map(|d| d.content.clone()).collect();
         for inc in oshi_watcher::memory_guard::check_items(&texts) {
             engine.record_incident(inc, Some(chat_id));
@@ -448,6 +452,7 @@ async fn consolidate_range(
                 max_chars: cfg.memory.profile_max_chars,
             };
             match maintain::update_profile(llm, prompts, input).await {
+                Ok(_) if !chat_exists(engine, chat_id).await => return Ok(()),
                 Ok(text) => {
                     if let Err(e) = engine.inner.profiles.write(&u.id, &text) {
                         engine.record_incident(
@@ -493,6 +498,7 @@ async fn consolidate_range(
     )
     .await
     {
+        Ok(_) if !chat_exists(engine, chat_id).await => return Ok(()),
         Ok(text) => {
             if let Err(e) = engine.inner.short.write(&text) {
                 engine.record_incident(
@@ -519,6 +525,15 @@ async fn consolidate_range(
         .db
         .call(move |c| settings::set(c, &consolidated_key(&chat_id), &until, now))
         .await
+}
+
+async fn chat_exists(engine: &Engine, id: ChatId) -> bool {
+    engine
+        .inner
+        .db
+        .call(move |c| chats::get(c, &id))
+        .await
+        .is_ok_and(|c| c.is_some())
 }
 
 /// Settings key holding the last consolidated message time of a chat.

@@ -20,7 +20,7 @@ use crate::{Engine, PresenceTrack};
 const WINDOWS_KEY: &str = "life.windows";
 const CHECK_BACK_PREFIX: &str = "life.check_back.";
 
-fn check_back_key(chat: &ChatId) -> String {
+pub(crate) fn check_back_key(chat: &ChatId) -> String {
     format!("{CHECK_BACK_PREFIX}{chat}")
 }
 

@@ -180,6 +180,24 @@ impl Scheduler {
             .unwrap_or(false)
     }
 
+    /// Drops waiting jobs for `chats`, and with `user` the conversations
+    /// she meant to start with them. Returns how many were dropped.
+    pub fn drop_for(&self, chats: &[ChatId], user: Option<&UserId>) -> usize {
+        let Ok(mut jobs) = self.jobs.lock() else {
+            return 0;
+        };
+        let before = jobs.len();
+        jobs.retain(|_, j| {
+            let chat = j.chat_id.as_ref().is_some_and(|c| chats.contains(c));
+            let person = match &j.kind {
+                JobKind::Initiative { user_id, .. } => Some(user_id) == user,
+                _ => false,
+            };
+            !chat && !person
+        });
+        before - jobs.len()
+    }
+
     /// Moves check-backs on `platform` to `at` at the latest: she is at the
     /// phone now, so the people she promised to write back come first.
     pub fn bring_forward_check_backs(&self, platform: &Platform, at: DateTime<Utc>) {

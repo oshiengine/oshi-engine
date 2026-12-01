@@ -183,10 +183,9 @@ pub async fn delete_user(
     if u.role == UserRole::Owner {
         return Err(ApiError(Error::forbidden("the owner cannot be deleted")));
     }
-    s.engine.db().call(move |c| users::delete(c, &id)).await?;
+    let removed = s.engine.delete_user(id).await?;
     s.auth_cache.clear();
-    s.engine.delete_user_profile(&id)?;
-    to_json(json!({ "deleted": true }))
+    to_json(json!({ "deleted": true, "removed": removed }))
 }
 
 /// Only the owner changes which accounts are the owner's: an admin who

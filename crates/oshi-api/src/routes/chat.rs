@@ -6,8 +6,9 @@ use oshi_core::ids::ChatId;
 use oshi_core::message::{InboundMessage, Receipt};
 use oshi_core::scope::{AccessLevel, Scope};
 use oshi_core::tool::ToolResult;
+use oshi_core::user::UserRole;
 use oshi_runtime::Sender;
-use oshi_store::chats;
+use oshi_store::{chats, users};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -56,6 +57,40 @@ pub async fn list_chats(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json
         .filter(|c| user.is_none() || c.user_id == user)
         .collect();
     to_json(list)
+}
+
+/// `DELETE /v1/chats/{id}`: the chat, its messages, the memories written
+/// from it and files sent only there. Needs `users:write` and
+/// `memory:write`; only the owner deletes the owner's chats.
+pub async fn delete_chat(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(id): Path<ChatId>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Scope::UsersWrite)?;
+    auth.require(Scope::MemoryWrite)?;
+    let owner_chat = s
+        .engine
+        .db()
+        .call(move |c| {
+            let Some(chat) = chats::get(c, &id)? else {
+                return Ok(None);
+            };
+            let owner = match chat.user_id {
+                Some(u) => users::get(c, &u)?.is_some_and(|u| u.role == UserRole::Owner),
+                None => false,
+            };
+            Ok(Some(owner))
+        })
+        .await?
+        .ok_or_else(|| Error::not_found("chat"))?;
+    if owner_chat && auth.0.level < AccessLevel::Owner {
+        return Err(ApiError(Error::forbidden(
+            "only the owner can delete the owner's chats",
+        )));
+    }
+    let removed = s.engine.delete_chat(id).await?;
+    to_json(json!({ "deleted": true, "removed": removed }))
 }
 
 #[derive(Deserialize)]

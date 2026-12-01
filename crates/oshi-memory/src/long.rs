@@ -360,6 +360,18 @@ impl LongMemory {
         Ok(removed)
     }
 
+    /// Takes memories deleted elsewhere (with their chat or person) out of
+    /// the vector index.
+    pub fn unindex(&self, ids: &[MemoryId]) {
+        if ids.is_empty() {
+            return;
+        }
+        let gone: std::collections::HashSet<&MemoryId> = ids.iter().collect();
+        if let Ok(mut idx) = self.index.write() {
+            idx.entries.retain(|e| !gone.contains(&e.id));
+        }
+    }
+
     pub async fn list(&self, q: MemoryQuery) -> Result<Vec<MemoryRecord>> {
         self.db.call(move |c| memories::list(c, &q)).await
     }

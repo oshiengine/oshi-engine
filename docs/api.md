@@ -55,6 +55,7 @@ POST /v1/media?name=                           chat:send   raw file body → Med
 GET  /v1/media/{id}                            module keys, admins, the user it belongs to
 GET  /v1/chats                                 chat:read   (user keys see their own chats)
 GET  /v1/chats/{id}/messages?before=&limit=    chat:read
+DELETE /v1/chats/{id}                          users:write + memory:write (the owner's chats: owner only)
 GET  /v1/tools                                 status:read
 GET  /v1/commands?locale=                      any key: chat commands the engine answers, for platform menus
 POST /v1/tools/results                         tools:provide  ToolResult
@@ -65,7 +66,7 @@ GET  /v1/modules/self/settings                 module-level key only
 POST /v1/modules/self/health                   module-level key only: whether its service works
 
 GET/POST          /v1/users                    users:read / users:write
-GET/PATCH/DELETE  /v1/users/{id}
+GET/PATCH/DELETE  /v1/users/{id}             DELETE takes their chats and memories too, see below
 POST              /v1/users/{id}/identities                          users:write (owner's accounts: owner only)
 POST              /v1/users/{id}/link-codes   users:write, or a user key for itself (owner's: owner only)
 DELETE            /v1/users/{id}/identities/{platform}/{external_id}   only an account of {id}
@@ -348,6 +349,26 @@ look who's helping
 ```
 
 or `[voice message, 12 s] are we still on for tonight?`. Without those models a photo stays `[photo]`. The reply waits until every attachment of that chat has been read. Group messages that do not address her are not read. The message `meta.attachments` keeps `kind`, `media_id`, `mime`, `name`, `description` and, for audio, `transcript`, so UIs can show the file.
+
+## Deleting chats and users
+
+`DELETE /v1/chats/{id}` deletes the chat with its messages and sessions, the long memories written from it (their `chat_id`), its watcher incidents, files that were only used there, and what the engine waits to do in it: queued replies and goodbyes, a promised check-back, the consolidation mark. A novel visit with that chat ends. Album photos and scene backgrounds stay.
+
+`DELETE /v1/users/{id}` does the same for every chat whose other side is that person (private chats, their novel chat), and also deletes:
+
+- their messages in group chats, also from the context of a running session; the group and her replies stay
+- the long memories about them (`user_id`), their profile notes file and the opinions she formed in talks with them
+- their uploads, unless a file is in the album or was sent in a chat that stays
+- waiting conversations she meant to start with them, and where they were in novel mode
+- the user row, and with it their accounts on each platform, keys, logins, link codes, invites, calendars and relationship
+
+Both answer with what was removed:
+
+```json
+{"deleted": true, "removed": {"chats": 2, "messages": 140, "memories": 12, "files": 3}}
+```
+
+Short memory is her own notes about her life and stays as it is; consolidation rewrites it over time. The owner cannot be deleted, and only the owner can delete the owner's chats. From the CLI: `oshi user remove <user>`, `oshi user chats [user]` and `oshi user remove-chat <chat>`.
 
 ## Media
 

@@ -8,6 +8,7 @@
 
 pub mod calendar;
 pub mod chats;
+pub mod forget;
 pub mod incidents;
 pub mod invites;
 pub mod keys;

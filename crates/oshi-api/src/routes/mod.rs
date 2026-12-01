@@ -62,6 +62,7 @@ pub fn all() -> Router<ApiState> {
         // conversation
         .route("/v1/messages", post(chat::inbound))
         .route("/v1/chats", get(chat::list_chats))
+        .route("/v1/chats/{id}", delete(chat::delete_chat))
         .route("/v1/chats/{id}/messages", get(chat::chat_messages))
         .route("/v1/tools", get(chat::list_tools))
         .route("/v1/commands", get(chat::list_commands))

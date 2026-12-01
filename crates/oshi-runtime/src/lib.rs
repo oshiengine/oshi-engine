@@ -13,6 +13,7 @@ pub mod background;
 pub mod bus;
 pub mod calendar;
 mod commands;
+mod forget;
 mod inbound;
 mod life;
 mod link;
@@ -56,6 +57,7 @@ use oshi_watcher::{IncidentRecord, Watcher};
 use serde::Serialize;
 use tokio::sync::{mpsc, watch};
 
+pub use forget::Removed;
 pub use inbound::Sender;
 pub use life::TickReport;
 pub use link::{LINK_CODE_MINUTES, LinkCode};
@@ -503,10 +505,6 @@ impl Engine {
             .read()
             .map(|c| c.server.clone())
             .unwrap_or_default()
-    }
-
-    pub fn delete_user_profile(&self, user: &UserId) -> Result<()> {
-        self.inner.profiles.delete(user)
     }
 
     pub fn db(&self) -> &Db {

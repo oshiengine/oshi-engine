@@ -50,6 +50,10 @@ The watcher limits compactions per chat (`min_compaction_interval_secs`, `max_co
 
 It runs every 20 messages, after a compaction, and when a session ends. If a user turned the `memory` feature off, only the short memory gets a summary line; nothing about them goes to long memory or a profile.
 
+## Deleting chats and people
+
+`Engine::delete_chat` and `Engine::delete_user` (`crates/oshi-runtime/src/forget.rs`, routes in `api.md`) first drop the waiting jobs and the open session, so nothing writes back, then delete in one transaction (`oshi_store::forget`). A deleted chat takes the memories whose `chat_id` is that chat. A deleted person takes their chats, the memories whose `user_id` is theirs, their profile file and their opinions in the stance ledger. Their messages in group chats are deleted too and taken out of running sessions, so a later compaction or consolidation of the group never sees them. Memories of a group chat with no `user_id` stay, since they cannot be told apart. Consolidation checks that its chat still exists after each model call and stops if it was deleted meanwhile. Short memory is not edited.
+
 ## Keeping system text out
 
 Two layers, both required:

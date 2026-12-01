@@ -26,7 +26,7 @@ struct InitiativeLog {
     count: u32,
 }
 
-fn initiative_key(user: &UserId) -> String {
+pub(crate) fn initiative_key(user: &UserId) -> String {
     format!("life.initiative.{user}")
 }
 
