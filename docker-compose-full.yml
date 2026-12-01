@@ -4,9 +4,10 @@
 #
 # Dokploy: set the compose path to ./docker-compose-full.yml and add
 # SEARXNG_SECRET to the Environment tab (`openssl rand -hex 32`).
-# Only `engine` gets a domain; searxng and browser stay internal.
+# Only `oshi-engine` gets a domain; oshi-searxng and oshi-browser stay
+# internal.
 services:
-  engine:
+  oshi-engine:
     image: ghcr.io/oshiengine/oshi-engine:${OSHI_IMAGE_TAG:-stable}
     restart: unless-stopped
     env_file:
@@ -14,17 +15,17 @@ services:
         required: false
     environment:
       OSHI_INSTALL_MODULES: ${OSHI_INSTALL_MODULES:-all}
-      OSHI_MODULE_BROWSER__SEARXNG_URL: http://searxng:8080
-      OSHI_MODULE_BROWSER__RENDER_URL: http://browser:9222
+      OSHI_MODULE_BROWSER__SEARXNG_URL: http://oshi-searxng:8080
+      OSHI_MODULE_BROWSER__RENDER_URL: http://oshi-browser:9222
     expose:
       - "7420"
     volumes:
       - oshi-data:/data
     depends_on:
-      - searxng
-      - browser
+      - oshi-searxng
+      - oshi-browser
 
-  searxng:
+  oshi-searxng:
     image: docker.io/searxng/searxng:latest
     restart: unless-stopped
     environment:
@@ -35,7 +36,7 @@ services:
     expose:
       - "8080"
 
-  browser:
+  oshi-browser:
     image: docker.io/chromedp/headless-shell:stable
     restart: unless-stopped
     shm_size: 512m

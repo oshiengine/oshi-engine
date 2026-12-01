@@ -6,7 +6,7 @@ Tests live outside this repository in `../oshi-engine-harness`, a separate Cargo
 |---|---|
 | `algorithms` | oshi-emotion, oshi-life (availability windows in `windows.rs`), oshi-stance |
 | `llm` | oshi-llm, oshi-watcher; a local axum server speaking the OpenAI wire format |
-| `system` | oshi-modules, oshi-update and the update routes of oshi-api; local registry and GitHub-shaped release servers, real `/bin/sh` modules; `[ui]` manifests, UI-only modules and their platforms (`ui_modules.rs`) |
+| `system` | oshi-modules, oshi-update and the update routes of oshi-api; local registry and GitHub-shaped release servers, real `/bin/sh` modules; `[ui]` manifests, UI-only modules and their platforms (`ui_modules.rs`); service names, sidecar addresses and the Dokploy domain in the compose files (`compose_files.rs`) |
 | `engine` | oshi-store, oshi-auth, oshi-i18n, oshi-memory, env and config layering, live settings and CORS through oshi-runtime and oshi-api, `.env.example` coverage, media, album, link codes, `/help` and the sticker and photo tools (`media.rs`, with a scripted chat endpoint), UI serving through the router (`ui_serving.rs`), logins and the setup code (`logins.rs`), the settings schema (`settings_schema.rs`), the queue (`queue.rs`), novel mode with a scripted chat endpoint (`novel.rs`: scenes, her place over a day, user moves, messages left while she is away, `go_to`, `act`), event visibility per key over a real WebSocket (`novel_events.rs`), the Live2D store, signed files and Cubism Core upload (`live2d.rs`), availability windows and check-backs across a restart with a scripted chat endpoint (`windows.rs`), and live turns |
 
 ```

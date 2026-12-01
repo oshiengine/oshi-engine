@@ -1,5 +1,5 @@
 services:
-  engine:
+  oshi-engine:
     image: ghcr.io/oshiengine/oshi-engine:stable
     restart: unless-stopped
     # Every OSHI_* line of the Environment tab reaches the engine.

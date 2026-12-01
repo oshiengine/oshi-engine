@@ -1,10 +1,10 @@
 # Oshi Engine only: no web UI. Manage it with the CLI inside the container,
-#   docker compose -f docker-compose-lite.yml exec engine oshi status
+#   docker compose -f docker-compose-lite.yml exec oshi-engine oshi status
 # or through the API on port 7420 with an API key.
 #
 # Dokploy: set the compose path to ./docker-compose-lite.yml.
 services:
-  engine:
+  oshi-engine:
     image: ghcr.io/oshiengine/oshi-engine:${OSHI_IMAGE_TAG:-stable}
     restart: unless-stopped
     env_file:

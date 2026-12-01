@@ -3,7 +3,7 @@ main_domain = "${domain}"
 
 [config]
 [[config.domains]]
-serviceName = "engine"
+serviceName = "oshi-engine"
 port = 7420
 host = "${main_domain}"
 

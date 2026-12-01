@@ -187,7 +187,14 @@ Left as they are:
 
 v0.8.2 only ships the browser module as 0.7.1. Its fix from after 0.8.0 (pages are fetched directly, never through a proxy, so the address check sees the real server) was in v0.8.1's build, but the store keeps the first artifact of each module version, so 0.7.0 users never got it.
 
+## Fixes from testing by hand (0.9)
+
+- The compose service is `oshi-engine` in every compose file and in the Dokploy template. The sidecars of the full file are renamed too, to `oshi-searxng` and `oshi-browser`: the engine sits on `dokploy-network` once it has a domain, so a plain `searxng` could resolve to another stack's container. The browser module keeps its default `http://searxng:8080`; the full file sets both addresses itself.
+- Existing Dokploy installs must move their domains to `oshi-engine` before the next deploy, because Dokploy refuses a domain whose service is missing. The volume keeps its name and Dokploy's `--remove-orphans` removes the old container. The upgrade note is in `deployment.md` and the wiki guide.
+
 ## For the owner to do by hand
+
+- Dokploy services made before 0.9.0: in the Domains tab, change each domain's service from `engine` to `oshi-engine`, then deploy.
 
 - Make the Docker image public: github.com/orgs/oshiengine/packages, oshi-engine, Package settings, Change visibility, Public. GitHub has no API for package visibility, so the release workflow pushes it private. Until then `docker pull ghcr.io/oshiengine/oshi-engine` and the compose files only work for accounts with access.
 - Open the pull request that adds `dokploy/oshi-engine/` to `Dokploy/templates`, if you want the template in the Dokploy store.
