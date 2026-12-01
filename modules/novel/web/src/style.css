@@ -1015,6 +1015,12 @@ form.say input::placeholder {
 .l2d-pop-h .icon {
   color: var(--warn);
 }
+.l2d-pop-note {
+  margin: 0;
+  font-size: 0.85em;
+  color: var(--muted);
+  max-width: 34ch;
+}
 .l2d-pop-row {
   display: flex;
   flex-wrap: wrap;

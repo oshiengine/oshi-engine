@@ -18,7 +18,8 @@ import { blocked, signIn } from "./login";
 import { live2dHint, menuButton } from "./menu";
 import { Backlog, Panel, type PanelKind, mapView } from "./panels";
 import { Stage } from "./stage";
-import type { Animation, Line, NovelView } from "./types";
+import type { Animation } from "@shared/avatar/types";
+import type { Line, NovelView } from "./types";
 
 const app = document.getElementById("app")!;
 let ui: UiInfo | null = null;
@@ -62,7 +63,7 @@ class Session {
     this.panel = new Panel((kind) => this.onPanel(kind));
     this.backlog = new Backlog(state.chat_id);
     this.backlog.setNames(me.user?.display_name ?? me.login?.username ?? "", herName);
-    this.live2d = new Avatar(this.stage.l2dHost, () => this.onLive2d());
+    this.live2d = new Avatar(this.stage.l2dHost, () => this.onLive2d(), me.level === "admin" || me.level === "owner");
     this.menu = menuButton(me, ui, () => void logout());
     this.hint = live2dHint(() => void this.live2d.refresh());
     this.where.addEventListener("click", () => this.toggle("map"));

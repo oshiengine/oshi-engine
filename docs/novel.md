@@ -390,8 +390,9 @@ The routes of before 0.16 stay for older clients: `GET`/`POST /v1/live2d/models`
 | `panels.ts` | the side panel or bottom sheet with places and the backlog |
 | `menu.ts` | corner menu (other parts, theme, sign out) and the owner's avatar hint |
 | `mood.ts` | her mood face on the placeholder |
-| `avatar.ts` | asks `/v1/avatars/active`, loads the runtime and the renderer when she is on screen, plays `animation` events |
-| `live2d-render.ts` | PixiJS 8 and `untitled-pixi-live2d-engine` (its own chunk, loaded on demand) |
+| `avatar.ts` | asks `/v1/avatars/active`, loads the runtimes and the renderer when she is on screen, plays `animation` events |
+
+The renderers are shared with the settings preview and live in `web-shared/src/avatar/` (`frontend.md`, Shared code): `live2d-render.ts` (PixiJS 8 and `untitled-pixi-live2d-engine`), `spine-render.ts` (the official spine-webgl build of each version), `runtime.ts` (script tags), `view.ts` (picks the renderer by kind).
 
 What the user sees:
 
@@ -403,11 +404,14 @@ What the user sees:
 - Corner menu: who is signed in, links to the other parts from `GET /v1/ui`, the three themes, sign out. A dot on it shows whether the event stream is connected.
 - Owners and admins see a small sparkle button while a runtime or an avatar is missing. For a runtime it opens the license link and an "Accept and download" button; for an avatar, a link to `#settings/avatar` in the settings part.
 
-Live2D details:
+Avatar details:
 
-- The renderer loads only when she is in the scene, the feature is on, Core is installed and a model is active. Core comes first (a script tag for `/v1/avatars/runtimes/cubism-core.js`, since the library checks for it on import), then the renderer chunk (about 710 KB, 195 KB gzipped) with a dynamic import. The page itself is about 40 KB of script, so the scene shows before any of it.
+- The renderer loads only when she is in the scene, the feature is on, the runtimes are installed and an avatar is active. Core comes first (a script tag for `/v1/avatars/runtimes/cubism-core.js`, since the library checks for it on import), then the renderer chunk (about 710 KB, 195 KB gzipped) with a dynamic import. The page itself is about 40 KB of script, so the scene shows before any of it.
 - `pixi.js/unsafe-eval` is imported so Pixi does not need `new Function`; the page CSP allows WebAssembly only. WebGL is required. Without it the placeholder stays.
 - The renderer chunk contains the Cubism Web Framework through `untitled-pixi-live2d-engine` (MIT). The Framework itself is under the Live2D Open Software License, which allows shipping it in an app; Cubism Core is never in the bundle.
+- Spine avatars draw with the official spine-webgl build of each skeleton's version. Each build is loaded once with a script tag from `/v1/avatars/runtimes/spine-<version>.js`; the `spine` global it defines is taken right after it loads and cleared, so the next version gets a clean one and several versions can share the page. Scripts load one after the other for that reason. All skeletons draw into one WebGL canvas, behind each other in their order, with their premultiplied alpha, offset and scale. The renderer chunk is about 9 KB. Without WebGL the placeholder stays.
+- The idle plays on track 0. Without a known idle the renderer looks for one by name in the skeletons. Avatars are fitted by the bounds of their shown skeletons in the idle pose, like Live2D models.
+- When an owner or admin page loads a binary skeleton whose names the engine does not have yet, it posts them (`PUT /v1/avatars/{id}/rig`), as the preview does.
 - She is asked to show gestures with `act`. When a model writes motion or expression names as an action instead (`*exp_01, TapBody*`), the engine plays them and takes them out of the line; other actions (`*laughs*`) stay.
 - All motions and expressions are loaded with the model, because the signed file URLs run out after some hours. `/v1/avatars/active` is asked again 30 minutes before `expires_at`, on `avatar_changed`, and once after a failed load.
 - The model is scaled to the stage height times `avatar.scale` (larger in portrait) and follows the free centre when a side panel opens. Her eyes follow the pointer.

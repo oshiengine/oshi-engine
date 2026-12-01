@@ -9,4 +9,5 @@
 /frontend/dist
 /modules/*/ui/
 /modules/*/web/node_modules
+/web-shared/node_modules
 .env

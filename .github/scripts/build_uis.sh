@@ -5,6 +5,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
+# web-shared has the packages the shared avatar renderer imports.
+echo "::group::npm ci in web-shared"
+(cd web-shared && npm ci)
+echo "::endgroup::"
+
 built=()
 build() {
   local src=$1 module=$2

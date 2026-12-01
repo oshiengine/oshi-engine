@@ -788,10 +788,12 @@ novel-idle-title = You stepped away
 novel-idle-text = While you are away, { $name } will not notice you here. Press any key or tap to come back.
 novel-idle-back = I'm back
 novel-live2d-core = Cubism Core is missing
+novel-spine-runtime = The Spine runtime is missing
+novel-spine-note = Licensed by Esoteric Software for people who own a Spine Editor license.
 novel-live2d-fetch = Accept and download
 novel-live2d-license = License
-novel-live2d-no-model = No Live2D model chosen
-novel-live2d-settings = Live2D settings
+novel-live2d-no-model = No avatar chosen
+novel-live2d-settings = Avatar settings
 
 ## Web chat part (modules/webchat/web)
 

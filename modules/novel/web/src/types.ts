@@ -72,41 +72,6 @@ export interface NovelView {
   trip: TripView | null;
 }
 
-export interface MotionGroup {
-  group: string;
-  count: number;
-  durations_ms: (number | null)[];
-}
-
-export interface Live2dModel {
-  id: string;
-  name: string;
-  kind?: "live2d" | "spine" | "cubism2";
-  model_file: string;
-  motions: MotionGroup[];
-  expressions: string[];
-  created_at: string;
-}
-
-export interface ActiveModel {
-  model: Live2dModel | null;
-  url?: string;
-  base_url?: string;
-  expires_at?: string;
-  scale?: number;
-  idle_motion_group?: string;
-  emotion_expressions?: Record<string, string>;
-  enabled: boolean;
-  core: { installed: boolean; url: string };
-}
-
-export interface Animation {
-  chat_id: string;
-  motion?: string | null;
-  expression?: string | null;
-  start_at: string;
-  duration_ms?: number | null;
-}
 
 /** A line in the backlog: a stored message, or one just said here. */
 export type Line = Pick<StoredMessage, "id" | "role" | "content" | "created_at">;

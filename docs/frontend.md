@@ -47,9 +47,10 @@ Code that more than one part uses lives once in `web-shared/src/`, and each part
 | `theme.ts`, `popup.ts`, `parts.ts` | themes and the swatch picker; one open popover or sheet; links to the other parts |
 | `icons.ts`, `face.ts` | the SVG icon builder (each part keeps its own icon paths); the mood face |
 | `types.ts` | API shapes read by more than one part |
+| `avatar/` | her avatar: runtime script loading (`runtime.ts`), the Live2D and Spine renderers (`live2d-render.ts`, `spine-render.ts`, each its own chunk), mounting by kind, touch and talk names (`view.ts`), API shapes (`types.ts`); used by the novel page and the settings preview |
 | `tokens.css`, `base.css`, `controls.css` | tokens and the three themes; base rules; buttons, swatches, errors and emotion colours (settings and novel) |
 
-The alias comes from `paths` in each part's `tsconfig.json`. Every `vite.config.ts` starts from `uiConfig()` in `web-shared/vite.ts`, which turns on `resolve.tsconfigPaths` and lets `npm run dev` serve the folder (`server.fs.allow`). The shared CSS is imported before the part's own `style.css`, so a part can override it. Shared files import no npm package, since each part has its own `node_modules`. What only one part uses stays in that part.
+The alias comes from `paths` in each part's `tsconfig.json`. Every `vite.config.ts` starts from `uiConfig()` in `web-shared/vite.ts`, which turns on `resolve.tsconfigPaths` and lets `npm run dev` serve the folder (`server.fs.allow`). The shared CSS is imported before the part's own `style.css`, so a part can override it. Shared files import no npm package, since each part has its own `node_modules`, with one exception: the Live2D renderer in `web-shared/src/avatar/` needs `pixi.js`, `@pixi/sound` and `untitled-pixi-live2d-engine`, so `web-shared/` has its own `package.json` with those three, and Node resolution finds them from there for every part that imports the renderer. Run `npm ci` in `web-shared/` before building the novel or settings part (`.github/scripts/build_uis.sh` does). What only one part uses stays in that part.
 
 ## Screen ratios
 
@@ -181,7 +182,7 @@ Timestamps appear next to a bubble on hover, or on tap on touch screens. Day sep
 
 ## Novel part
 
-`modules/novel/web/` is Vite + TypeScript with no framework, like `frontend/`, on top of `web-shared/`. Its only runtime dependencies are `pixi.js` 8, `@pixi/sound` (a peer of the Live2D library) and `untitled-pixi-live2d-engine`, all in a chunk that loads only when her model is shown. The files, the Live2D loading and what each screen shows are in `novel.md` (The novel UI part).
+`modules/novel/web/` is Vite + TypeScript with no framework, like `frontend/`, on top of `web-shared/`. It has no runtime dependency of its own; the avatar renderers come from `web-shared/src/avatar/`, each in a chunk that loads only when her avatar is shown (Live2D: `pixi.js` 8 and `untitled-pixi-live2d-engine`, about 710 KB; Spine: about 9 KB, drawing with the Spine build the engine serves). The files, the avatar loading and what each screen shows are in `novel.md` (The novel UI part).
 
 | Situation | What the user sees |
 |---|---|

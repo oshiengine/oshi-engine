@@ -1,5 +1,5 @@
-// Corner menu (the other parts, theme, sign out) and the small Live2D
-// hint an owner sees while Cubism Core or a model is missing.
+// Corner menu (the other parts, theme, sign out) and the small avatar
+// hint an owner sees while a runtime or an avatar is missing.
 
 import { api, errorText } from "@shared/api";
 import { flash, h } from "@shared/dom";
@@ -9,7 +9,8 @@ import { closePopup, popup } from "@shared/popup";
 import { themePicker } from "@shared/theme";
 import type { Me, UiInfo } from "@shared/types";
 import { icon } from "./icons";
-import type { ActiveModel } from "./types";
+import type { ActiveAvatar } from "@shared/avatar/types";
+import { kindOf } from "@shared/avatar/view";
 
 const LICENSE_URL = "https://www.live2d.com/eula/live2d-proprietary-software-license-agreement_en.html";
 
@@ -68,23 +69,26 @@ export function menuButton(me: Me, ui: UiInfo | null, onLogout: () => void): { e
   };
 }
 
-/** Owner and admin only: Core missing, or no model chosen. Hidden otherwise. */
-export function live2dHint(onFetched: () => void): { el: HTMLElement; update: (me: Me, ui: UiInfo | null, info: ActiveModel | null) => void } {
+/** Owner and admin only: a runtime missing, or no avatar chosen. Hidden otherwise. */
+export function live2dHint(onFetched: () => void): { el: HTMLElement; update: (me: Me, ui: UiInfo | null, info: ActiveAvatar | null) => void } {
   const el = h("button.l2d-hint", { type: "button", hidden: true, "aria-expanded": "false" });
-  let state: { me: Me; ui: UiInfo | null; info: ActiveModel | null } | null = null;
+  let state: { me: Me; ui: UiInfo | null; info: ActiveAvatar | null } | null = null;
+  const runtimeMissing = (i: ActiveAvatar) => (i.model ? !i.runtime?.installed : false);
   el.addEventListener("click", () => {
     if (!state?.info) return;
     const { ui, info } = state;
     const settings = settingsUrl(ui, "#settings/avatar");
     const settingsLink = settings ? h("a.btn.ghost", { href: settings }, icon("settings"), h("span", t("novel-live2d-settings")), icon("external", "ext")) : null;
-    if (!info.core.installed) {
+    if (runtimeMissing(info)) {
+      const spine = kindOf(info.model) === "spine";
       const errs = h("div.errs");
       const fetchBtn = h("button.btn.primary", { type: "button" }, icon("download"), h("span", t("novel-live2d-fetch"))) as HTMLButtonElement;
       fetchBtn.addEventListener("click", async () => {
         fetchBtn.disabled = true;
         fetchBtn.dataset.state = "busy";
         try {
-          await api.post("/v1/avatars/runtimes/cubism-core/fetch", { accept_license: true });
+          if (spine) await api.post("/v1/avatars/runtimes/spine/fetch", { accept_license: true });
+          else await api.post("/v1/avatars/runtimes/cubism-core/fetch", { accept_license: true });
           fetchBtn.dataset.state = "done";
           closePopup();
           onFetched();
@@ -95,15 +99,19 @@ export function live2dHint(onFetched: () => void): { el: HTMLElement; update: (m
           errs.replaceChildren(h("div.err", icon("alert"), h("span", errorText(e))));
         }
       });
-      const license = h("a.btn.quiet", { href: LICENSE_URL, target: "_blank", rel: "noopener noreferrer" }, icon("external"), h("span", t("novel-live2d-license")));
       // the engine knows the current license link
-      api.get<{ license_url?: string }>("/v1/avatars/runtimes/cubism-core").then(
-        (c) => c.license_url && license.setAttribute("href", c.license_url),
-        () => undefined,
-      );
+      const href = info.runtime?.license_url || LICENSE_URL;
+      const license = h("a.btn.quiet", { href, target: "_blank", rel: "noopener noreferrer" }, icon("external"), h("span", t("novel-live2d-license")));
       popover(
         el,
-        h("div.l2d-pop", h("div.l2d-pop-h", icon("spark"), h("b", t("novel-live2d-core"))), h("div.l2d-pop-row", license, fetchBtn), errs, settingsLink),
+        h(
+          "div.l2d-pop",
+          h("div.l2d-pop-h", icon("spark"), h("b", t(spine ? "novel-spine-runtime" : "novel-live2d-core"))),
+          spine ? h("p.l2d-pop-note", t("novel-spine-note")) : null,
+          h("div.l2d-pop-row", license, state.me.level === "owner" ? fetchBtn : null),
+          errs,
+          settingsLink,
+        ),
         "l2d-pop-w",
       );
     } else {
@@ -115,11 +123,12 @@ export function live2dHint(onFetched: () => void): { el: HTMLElement; update: (m
     update(me, ui, info) {
       state = { me, ui, info };
       const admin = me.level === "admin" || me.level === "owner";
-      const missing = info && info.enabled && (!info.core.installed || !info.model);
+      const missing = info && info.enabled && (!info.model || runtimeMissing(info));
       el.hidden = !(admin && missing);
-      if (el.hidden) return;
-      el.title = info!.core.installed ? t("novel-live2d-no-model") : t("novel-live2d-core");
-      el.replaceChildren(icon("spark"), icon(info!.core.installed ? "settings" : "download", "sub"));
+      if (el.hidden || !info) return;
+      const need = runtimeMissing(info);
+      el.title = need ? t(kindOf(info.model) === "spine" ? "novel-spine-runtime" : "novel-live2d-core") : t("novel-live2d-no-model");
+      el.replaceChildren(icon("spark"), icon(need ? "download" : "settings", "sub"));
     },
   };
 }

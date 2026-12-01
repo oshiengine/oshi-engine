@@ -1,35 +1,11 @@
 // Avatar controller. Asks the engine which avatar is active and, only while
-// she is on screen, loads Cubism Core (script tag) and then the renderer
-// chunk. Animations start on the engine clock.
+// she is on screen, loads its runtimes (script tags) and then the renderer
+// chunk for its kind. Animations start on the engine clock.
 
 import { api } from "@shared/api";
 import { msUntil } from "@shared/clock";
-import type { Fit, Renderer } from "./live2d-render";
-import type { ActiveModel, Animation } from "./types";
-
-declare global {
-  interface Window {
-    Live2DCubismCore?: unknown;
-  }
-}
-
-let core: Promise<void> | null = null;
-
-function loadCore(url: string): Promise<void> {
-  if (window.Live2DCubismCore) return Promise.resolve();
-  core ??= new Promise<void>((resolve, reject) => {
-    const s = document.createElement("script");
-    s.src = url;
-    s.onload = () => resolve();
-    s.onerror = () => {
-      core = null;
-      s.remove();
-      reject(new Error("Cubism Core did not load"));
-    };
-    document.head.append(s);
-  });
-  return core;
-}
+import type { ActiveAvatar, Animation, Fit } from "@shared/avatar/types";
+import { type Mounted, kindOf, mount } from "@shared/avatar/view";
 
 function splitMotion(m: string): [string, number | undefined] {
   const i = m.lastIndexOf(":");
@@ -38,10 +14,10 @@ function splitMotion(m: string): [string, number | undefined] {
 }
 
 export class Avatar {
-  info: ActiveModel | null = null;
-  /** The model is loaded and drawn. */
+  info: ActiveAvatar | null = null;
+  /** The avatar is loaded and drawn. */
   ready = false;
-  private r: Renderer | null = null;
+  private m: Mounted | null = null;
   private key = "";
   private failedKey = "";
   private want = false;
@@ -55,20 +31,27 @@ export class Avatar {
   constructor(
     private host: HTMLElement,
     private onChange: () => void,
+    /** Owners and admins post the names a binary Spine skeleton holds. */
+    private canEdit = false,
   ) {
-    addEventListener("pointermove", (e) => this.r?.lookAt(e.clientX, e.clientY), { passive: true });
+    addEventListener("pointermove", (e) => this.m?.r.lookAt(e.clientX, e.clientY), { passive: true });
   }
 
-  /** Model, Core and the `live2d` feature can all show her. */
+  /** An avatar, its runtimes and the `avatar` feature can all show her. */
   get available(): boolean {
     const i = this.info;
-    return Boolean(i && i.enabled && i.core.installed && i.model && i.url && (i.model.kind ?? "live2d") === "live2d");
+    return Boolean(i && i.enabled && i.runtime?.installed && i.model && i.url && i.base_url && kindOf(i.model) !== "cubism2");
+  }
+
+  /** The renderer, for touches. */
+  get mounted(): Mounted | null {
+    return this.ready ? this.m : null;
   }
 
   async refresh(): Promise<void> {
     clearTimeout(this.timer);
     try {
-      this.info = await api.get<ActiveModel>("/v1/avatars/active");
+      this.info = await api.get<ActiveAvatar>("/v1/avatars/active");
     } catch {
       this.timer = window.setTimeout(() => this.refresh(), 60000);
       return;
@@ -81,9 +64,13 @@ export class Avatar {
     await this.apply();
   }
 
+  /** What makes a reload necessary: the avatar and the choices drawn with it. */
   private modelKey(): string {
     const i = this.info;
-    return i?.model ? `${i.model.id}|${i.model.created_at}|${i.idle_motion_group ?? ""}` : "";
+    const m = i?.model;
+    if (!m) return "";
+    const sk = (m.skeletons ?? []).map((s) => `${s.id}:${s.order}:${s.x}:${s.y}:${s.scale}:${s.hidden}:${s.pma}:${Boolean(s.rig)}`);
+    return [m.id, m.created_at, i.idle_motion_group ?? "", m.talk ?? "", m.skin ?? "", (m.follow ?? []).join(","), (m.drag ?? []).join(","), sk.join(";")].join("|");
   }
 
   private async apply() {
@@ -92,8 +79,8 @@ export class Avatar {
       return;
     }
     if (!this.want) return;
-    if (this.r && this.key === this.modelKey()) {
-      this.r.fit(this.fitting);
+    if (this.m && this.key === this.modelKey()) {
+      this.m.r.fit(this.fitting);
       return;
     }
     if (this.failedKey === this.modelKey()) return;
@@ -106,22 +93,20 @@ export class Avatar {
       let retried = false;
       for (;;) {
         const i = this.info;
-        if (!i?.model || !i.url) return;
+        if (!i?.model || !i.url || !i.base_url || !i.runtime) return;
         const key = this.modelKey();
         try {
-          await loadCore(i.core.url);
-          const mod = await import("./live2d-render");
-          this.r ??= await mod.Renderer.create(this.host);
-          this.r.run(this.want);
-          await this.r.load(i.url, i.idle_motion_group || "Idle");
+          this.m = await mount(this.host, { model: i.model, url: i.url, base_url: i.base_url, idle: i.idle_motion_group, scripts: i.runtime.scripts }, this.m);
+          this.m.r.run(this.want);
           this.key = key;
-          this.r.fit(this.fitting, true);
+          this.m.r.fit(this.fitting, true);
           this.setReady(true);
           this.applyMood();
+          void this.postRig();
           return;
         } catch (e) {
           if (retried) {
-            console.warn("live2d:", e);
+            console.warn("avatar:", e);
             this.failedKey = key;
             this.setReady(false);
             return;
@@ -129,7 +114,7 @@ export class Avatar {
           // a file may have failed because its signed URL ran out
           retried = true;
           try {
-            this.info = await api.get<ActiveModel>("/v1/avatars/active");
+            this.info = await api.get<ActiveAvatar>("/v1/avatars/active");
           } catch {
             /* keep the old answer */
           }
@@ -142,9 +127,21 @@ export class Avatar {
     return this.loading;
   }
 
+  /** Binary Spine skeletons are read here first: the engine keeps the names for `act`. */
+  private async postRig() {
+    const m = this.info?.model;
+    const sp = this.m?.spine;
+    if (!this.canEdit || !m || !sp || (m.skeletons ?? []).every((s) => s.rig)) return;
+    try {
+      await api.put(`/v1/avatars/${encodeURIComponent(m.id)}/rig`, { skeletons: sp.rigs() });
+    } catch {
+      /* the preview posts them too */
+    }
+  }
+
   private teardown() {
-    this.r?.destroy();
-    this.r = null;
+    this.m?.r.destroy();
+    this.m = null;
     this.key = "";
     this.setReady(false);
   }
@@ -160,24 +157,24 @@ export class Avatar {
     this.want = on;
     clearTimeout(this.stopTimer);
     if (on) {
-      this.r?.run(true);
+      this.m?.r.run(true);
       void this.apply();
     } else {
       // stop drawing once she has faded out
-      this.stopTimer = window.setTimeout(() => this.r?.run(false), 400);
+      this.stopTimer = window.setTimeout(() => this.m?.r.run(false), 400);
     }
   }
 
   fit(f: Partial<Fit>) {
     Object.assign(this.fitting, f);
-    this.r?.fit(this.fitting);
+    this.m?.r.fit(this.fitting);
   }
 
   setSpeaking(on: boolean) {
-    this.r?.setSpeaking(on);
+    this.m?.r.setSpeaking(on);
   }
 
-  /** Her strongest feeling; shown with `live2d.emotion_expressions` when mapped. */
+  /** Her strongest feeling; shown with `avatar.emotion_expressions` when mapped. */
   setMood(dominant: string | null) {
     if (dominant === this.mood) return;
     this.mood = dominant;
@@ -186,12 +183,12 @@ export class Avatar {
 
   private applyMood() {
     const name = this.mood ? this.info?.emotion_expressions?.[this.mood] : undefined;
-    if (name && this.ready) this.r?.expression(name);
+    if (name && this.ready) this.m?.r.expression(name);
   }
 
   /** An `animation` event: starts at `start_at` on the engine clock. */
   play(a: Animation) {
-    if (!this.ready || !this.r) return;
+    if (!this.ready || !this.m) return;
     const wait = msUntil(a.start_at);
     const later = (fn: () => void) => {
       const id = window.setTimeout(() => {
@@ -200,17 +197,24 @@ export class Avatar {
       }, Math.max(0, wait));
       this.pending.push(id);
     };
+    if (a.skin) {
+      const name = a.skin;
+      later(() => this.m?.r.skin(name));
+    }
     if (a.expression) {
       const name = a.expression;
-      later(() => this.r?.expression(name));
+      later(() => this.m?.r.expression(name));
     }
-    if (a.motion) {
-      // a late event whose motion is already over is skipped
-      if (wait < 0 && a.duration_ms && -wait >= a.duration_ms) return;
+    // a late event whose motion is already over is skipped
+    if (wait < 0 && a.duration_ms && -wait >= a.duration_ms) return;
+    if (a.tracks?.length) {
+      const parts = a.tracks;
+      later(() => this.m?.r.tracks(parts));
+    } else if (a.motion && this.m.kind !== "spine") {
       const [group, index] = splitMotion(a.motion);
       later(() => {
-        if (index === undefined) this.r?.motion(group, Math.floor(Math.random() * this.count(group)));
-        else this.r?.motion(group, index);
+        if (index === undefined) this.m?.r.motion(group, Math.floor(Math.random() * this.count(group)));
+        else this.m?.r.motion(group, index);
       });
     }
   }
