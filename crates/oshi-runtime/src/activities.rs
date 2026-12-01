@@ -15,7 +15,7 @@ use chrono::{
 };
 use oshi_core::event::{Audience, EngineEvent};
 use oshi_core::feature;
-use oshi_core::ids::{ActivityId, UserId};
+use oshi_core::ids::{ActivityId, ChatId, UserId};
 use oshi_core::platform::ChatKind;
 use oshi_core::text::{clean_name, fold_words, truncate_chars};
 use oshi_core::tool::{ToolOwner, ToolSpec};
@@ -77,6 +77,8 @@ pub(crate) struct ActivityState {
     pub list: RwLock<Arc<Vec<PlannedActivity>>>,
     /// Status and part the tick saw last, for its events.
     pub seen: Mutex<HashMap<ActivityId, (ActivityStatus, Option<usize>)>>,
+    /// When her tools last planned or changed something, per chat.
+    pub by_tool: Mutex<HashMap<ChatId, DateTime<Utc>>>,
     /// One change at a time.
     pub write: tokio::sync::Mutex<()>,
 }
@@ -1451,12 +1453,12 @@ impl Engine {
                     "title": {"type": "string", "description": "What you will do, in a few words", "examples": ["sushi at Sushi Ko"]},
                     "kind": {"type": "string", "enum": kinds, "examples": ["meal"]},
                     "minutes": {"type": "integer", "description": "How long it takes once you are there", "examples": [60]},
-                    "at": {"type": "string", "description": "When it starts, like 20:00 or tomorrow 18:30; leave it out for now", "examples": ["20:00"]},
+                    "at": {"type": "string", "description": "When it starts: now, or the time you agreed on, like 20:00 or tomorrow 18:30", "examples": ["20:00"]},
                     "place": {"type": "string", "description": "Where, when it is not at home"},
                     "with": {"type": "string", "description": "\"you\" when the person you are talking with joins"},
                     "steps": {"type": "string", "description": "Parts in order with minutes, like: choosing from the menu 5; eating 60. Leave out the way there and back"}
                 },
-                "required": ["title", "kind", "minutes"]
+                "required": ["title", "kind", "minutes", "at"]
             }),
             owner: ToolOwner::Engine,
             feature: Some(feature::ACTIVITIES.into()),
@@ -1484,6 +1486,7 @@ impl Engine {
                 })
                 .filter(|v| !placeholder(v))
         };
+        tracing::debug!(tool = name, args = %args, "activity tool");
         let tz = self.config().character.tz();
         let now = self.now();
         match name {
@@ -1546,6 +1549,7 @@ impl Engine {
                 };
                 match self.plan_activity(input).await {
                     Ok((a, notes)) => {
+                        self.mark_tool_change(chat.id);
                         let mut text = self.planned_text(&a, now);
                         for n in notes {
                             text.push(' ');
@@ -1633,6 +1637,7 @@ impl Engine {
                 };
                 match self.change_activity(a.id, change).await {
                     Ok((a, what)) => {
+                        self.mark_tool_change(chat.id);
                         let leaving = self.leaving_for(&a);
                         (format!("{what} Say it in your own words."), leaving)
                     }
@@ -1640,6 +1645,12 @@ impl Engine {
                 }
             }
             _ => (format!("There is no tool called `{name}`."), None),
+        }
+    }
+
+    fn mark_tool_change(&self, chat: ChatId) {
+        if let Ok(mut m) = self.inner.activities.by_tool.lock() {
+            m.insert(chat, self.now());
         }
     }
 
@@ -1873,6 +1884,7 @@ impl Engine {
         let Some(plan) = v.get("plan").filter(|p| p.is_object()) else {
             return;
         };
+        tracing::debug!(%plan, "plan from the appraisal");
         let text = |k: &str| {
             plan.get(k)
                 .and_then(|x| match x {
@@ -1888,13 +1900,13 @@ impl Engine {
             .into_iter()
             .filter(|w| w.len() >= 3)
             .collect();
-        if title.is_empty()
-            || !fold_words(&title)
-                .iter()
-                .any(|w| w.len() >= 3 && said_words.contains(w))
-        {
+        if title.is_empty() {
             return;
         }
+        // A title nobody said can only name a plan she already has.
+        let title_said = fold_words(&title)
+            .iter()
+            .any(|w| w.len() >= 3 && said_words.contains(w));
         let now = self.now();
         let tz = self.config().character.tz();
         let at_text = text("at");
@@ -1920,14 +1932,59 @@ impl Engine {
             }
             Some(at)
         };
+        // Her tools already did it in this chat.
         let touched = self
-            .activity_list()
-            .iter()
-            .any(|a| a.decided_by.chat_id == Some(chat_id) && a.updated_at >= said_at);
+            .inner
+            .activities
+            .by_tool
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&chat_id).copied())
+            .is_some_and(|t| t >= said_at);
         if touched {
             return;
         }
-        let kind = parse_kind(&text("kind")).unwrap_or(Activity::Free);
+        // The same plan at another time: it moved.
+        let words: Vec<String> = fold_words(&title)
+            .into_iter()
+            .filter(|w| w.len() >= 3)
+            .collect();
+        let caught_kind = parse_kind(&text("kind"));
+        let same = self
+            .activity_list()
+            .iter()
+            .find(|a| {
+                a.counts()
+                    && a.start > now
+                    && (a.decided_by.chat_id == Some(chat_id)
+                        || a.with.iter().any(|c| c.user_id == user))
+                    && (fold_words(&a.title).iter().any(|w| words.contains(w))
+                        || (!title_said && caught_kind == Some(a.kind)))
+            })
+            .cloned();
+        if let Some(a) = same {
+            let Some(at) = at else {
+                return;
+            };
+            if (at - a.stay().0).num_minutes().abs() < 5 {
+                return;
+            }
+            let change = ActivityChange {
+                at: Some(at),
+                ..Default::default()
+            };
+            match self.change_activity(a.id, change).await {
+                Ok((a, _)) => {
+                    tracing::info!(activity = %a.id, title = %a.title, "caught a moved plan after the reply")
+                }
+                Err(e) => tracing::debug!(?e, "a moved plan from the appraisal was not kept"),
+            }
+            return;
+        }
+        if !title_said {
+            return;
+        }
+        let kind = caught_kind.unwrap_or(Activity::Free);
         let minutes = text("minutes")
             .parse::<u32>()
             .ok()
@@ -1943,7 +2000,7 @@ impl Engine {
             kind,
             minutes,
             at,
-            place: None,
+            place: Some(text("place")).filter(|p| !p.is_empty()),
             with: if joins { vec![user] } else { Vec::new() },
             steps: Vec::new(),
             decided_by: DecidedBy {
@@ -1970,7 +2027,7 @@ fn internal(e: Error) -> ActivityError {
 /// Added to the appraisal instructions in private chats where she has the
 /// activity tools: the same call catches a plan she agreed to without
 /// calling `start_activity`.
-pub(crate) const PLAN_RULE: &str = "\n- Also add \"plan\": when in this exchange she decides to do something now or later today or tomorrow, or agrees to the user's proposal to do something together (a film tonight, a run now, sushi at 8), {\"title\": \"a few words\", \"kind\": \"meal, social, outing, exercise, hobby, errand, chores, free, work or study\", \"at\": \"HH:MM, or empty for now\", \"minutes\": a typical length as a number, \"with_user\": true when the user joins}; otherwise null. A proposal she turns down or leaves open is not a plan.";
+pub(crate) const PLAN_RULE: &str = "\n- Also add \"plan\": null, unless in this exchange she firmly decides to do something now, later today or tomorrow, agrees to the user's proposal to do something together (a film tonight, a run now, sushi at 8), or they agree to move one of her plans to another time. Then give {\"title\": \"a few words\", \"kind\": \"meal, social, outing, exercise, hobby, errand, chores, free, work or study\", \"at\": \"HH:MM (the new time when a plan moves), or empty for now\", \"minutes\": a typical length as a number, \"place\": \"where, or empty\", \"with_user\": true when the user joins}. Maybe, thinking of, and a proposal she turns down or leaves open are not plans.";
 
 fn change_activity_tool() -> ToolSpec {
     ToolSpec {

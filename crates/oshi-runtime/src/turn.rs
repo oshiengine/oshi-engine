@@ -785,6 +785,12 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
         if let Some(plans) = life.plans_line(now, 4) {
             now_block.push('\n');
             now_block.push_str(&plans);
+            if tools
+                .iter()
+                .any(|t| t.name == crate::activities::CHANGE_ACTIVITY)
+            {
+                now_block.push_str(" When one moves or falls through, change it with change_activity.");
+            }
         }
         let emotion_block = engine
             .inner

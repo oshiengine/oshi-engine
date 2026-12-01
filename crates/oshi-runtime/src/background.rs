@@ -146,10 +146,17 @@ async fn appraise(
         } else {
             ""
         };
-        let plan = if plans.is_some() {
-            crate::activities::PLAN_RULE
-        } else {
-            ""
+        let plan = match plans {
+            Some(_) => {
+                let mut rule = crate::activities::PLAN_RULE.to_string();
+                if let Some(line) = engine.life().plans_line(now, 4) {
+                    rule.push(' ');
+                    rule.push_str(&line.replacen("Your plans:", "Her plans:", 1));
+                    rule.push_str(" When one of these moves, use its title.");
+                }
+                rule
+            }
+            None => String::new(),
         };
         let system = format!(
             "{}{going}{plan}\n\nCharacter: {}\n{}\n\nHow she felt before: {}",
