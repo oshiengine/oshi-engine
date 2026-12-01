@@ -28,6 +28,7 @@ What a save does to work that is already running:
 - `stance`: new ratings use the new lock times. Opinions that are already locked keep their end time.
 - `character`: her plan, presence, availability windows and novel scene follow at once. `character.week` is saved whole: the list in a save replaces the one before, and the routes in `api.md` (Her week) change one block by sending the whole list.
 - `life.activity_history_days`: the next cleanup, every four hours of life ticks, uses the new value.
+- `life.events`, `life.events_per_week`, `life.max_events_per_week`: the next roll uses them. A roll already made today stays; events already planned stay too.
 - `logging`: the level and the log file switch at once. `RUST_LOG`, when set, wins over `logging.level`.
 - `server`: CORS, `serve_ui` and the UI domains read the config on every request.
 - `auth`: the next login gets the new session length; the failed-login limits apply to the next attempt. Sessions already handed out keep their expiry.
@@ -60,6 +61,7 @@ A save writes only the keys that changed and leaves the rest of `oshi.toml` as i
 | `llm.providers.open_router.api_key` | `OSHI_LLM__PROVIDERS__OPEN_ROUTER__API_KEY` |
 | `character.occupation.start` | `OSHI_CHARACTER__OCCUPATION__START` |
 | `life.user_quiet_hours` | `OSHI_LIFE__USER_QUIET_HOURS=[23, 8]` |
+| `life.events_per_week` | `OSHI_LIFE__EVENTS_PER_WEEK=2.0` |
 | `character.week` | `OSHI_CHARACTER__WEEK=[{ id = "job", title = "at the office", kind = "work", start = "09:00", end = "17:30" }]` |
 
 Values are read as TOML when they parse (numbers, booleans, arrays, inline tables) and as text otherwise. A list such as `character.week` is one value: set from env, the whole week is locked. A text setting keeps `1234` or `09:00` as text. One variable sets one key: `OSHI_EMOTION__BASELINE__JOY=0.5` changes `joy` and keeps the other default baseline values. An inline table, such as `OSHI_LLM__EMBEDDING={ provider = "local", model = "nomic-embed-text" }`, sets the whole table and locks every key in it.
@@ -279,6 +281,9 @@ user_quiet_hours = [23, 8]
 goodbye_grace_seconds = 90
 always_online = ["terminal"]
 activity_history_days = 90       # her past activities are kept this long; 0 keeps them all
+events = true                    # now and then she plans an event of her own (life.md, Her own events)
+events_per_week = 2.0            # on average at sociability 0.5; more when she is sociable (0 to 14)
+max_events_per_week = 4          # events she plans at most in seven days
 
 [stance]
 enabled = true

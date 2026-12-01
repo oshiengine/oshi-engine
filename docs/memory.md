@@ -79,6 +79,8 @@ Two layers, both required:
 
 The memory prompts also tell the model never to record anything technical.
 
+How one of her own events went (`life.md`, Her own events) is engine-made too. It is kept on the event and shown in her prompt for three days, never written to memory; it reaches memory only through what she says about it in a chat.
+
 ## Photos and voice messages
 
 A photo or voice message reaches her as text. The vision model's description and the transcript are perception: they are stored in the user's message (`[photo: ...]`, `[voice message, 12 s] ...`), so they enter context and memory like anything the person said. Both pass through `sanitize::clean` first (markup and secrets removed, flattened to one line, cut at 600 and 4000 characters). The vision prompt (`describe_image.md`) asks for a short neutral description with any visible text copied out. Stickers and photos she sends are stored in her own message as `[sticker 😂]` and `[photo: <album description>]`. When she types such a marker herself, it is taken out of the text and turned into a real sticker or photo when the tool is available.

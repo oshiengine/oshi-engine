@@ -100,6 +100,11 @@ GET      /v1/activities/{id}                   same
 POST     /v1/activities                        character:write  {"title", "kind", "minutes"?, "at"?, "place"?, "with"?: [contact or user ids], "steps"?: [{"title", "minutes"}]}; no `at`: now
 PATCH    /v1/activities/{id}                   character:write  {"at"?, "minutes"?, "title"?, "step"?, "cancel"?}; with `step` only that part
 DELETE   /v1/activities/{id}                   character:write  cancels a planned one, stops a running one
+GET      /v1/character/events?from=&to=&date=  character:read and users:read, not user keys: her own events in the range (default two weeks back to two weeks ahead) and today's roll
+GET      /v1/character/events/{id}             same
+POST     /v1/character/events                  character:write and users:read: she plans one now; {"event" or null, "dropped" or null, "notes"}
+PATCH    /v1/character/events/{id}             same  {"at"?, "minutes"?, "title"?, "note"?, "cancel"?, "answers"?: [{"contact_id", "status": "yes|no|maybe|invited"}]}
+DELETE   /v1/character/events/{id}             same  deletes it with its activity and guests
 GET      /v1/character/album                  character:read
 POST     /v1/character/album                  character:write  raw image + ?description=&tags=, or JSON
 PATCH/DELETE /v1/character/album/{id}         character:write
@@ -563,7 +568,7 @@ Each WebSocket text frame is an envelope `{"seq", "at", "audience", "event"}`. `
 {"type": "activity_changed", "id": "0193…", "change": "step", "title": "sushi", "status": "running"}
 ```
 
-`change` is `planned`, `started`, `step`, `ended`, `changed` or `cancelled`; `status` is `planned`, `running`, `done` or `cancelled`.
+`change` is `planned`, `started`, `step`, `ended`, `changed` or `cancelled`, and for her own events also `invited`, `answered`, `outcome` and `deleted`; `status` is `planned`, `running`, `done` or `cancelled`.
 
 `contact_changed` goes to admins only, when the owner adds, edits or deletes a contact, or a conversation adds someone or a line to their notes: `{"type": "contact_changed", "id": "0193…", "change": "added", "name": "Giulia"}`, with `change` one of `added`, `changed`, `deleted`.
 
@@ -581,7 +586,22 @@ An activity as the routes return it:
  "parts": [{"start", "end", "label", "kind", "step", "travel", "availability"}, …]}
 ```
 
-`parts` are the steps with the free time between them (`step: null`). `decided_by.by` is `her` (her tool), `caught` (she agreed in words, the engine noticed) or `admin`. Errors: 400 for a time that is not still to come, a kind it does not know or a part it does not have; 409 when it would overlap another planned or running activity (the message names it) or is over.
+`parts` are the steps with the free time between them (`step: null`). `decided_by.by` is `her` (her tool), `caught` (she agreed in words, the engine noticed), `admin` or `event` (one of her own events, `life.md`).
+
+One of her own events has `event` on top:
+
+```json
+"event": {"activity_id": "0193…", "kind": "social", "note": "Singing at Luna with friends.",
+  "origin": "roll", "roll_date": "2026-12-01", "outcome": "We sang until our voices gave out…",
+  "outcome_at": "…", "before_user": "0193…", "before_at": "…", "after_user": null, "after_at": null,
+  "guests": [{"contact_id": "0193…", "user_id": "0193…", "name": "Ana", "status": "yes",
+    "queued_at": "…", "invited_at": "…", "platform": "webchat", "chat_id": "0193…", "answered_at": "…"}],
+  "created_at": "…", "updated_at": "…"}
+```
+
+`status` is `pending` (a user not asked yet), `invited`, `yes`, `no`, `maybe`, `no_answer` (it started without an answer) or `unsent` (it started before the invite went out). `origin` is `roll` or `owner`. Keys without `users:read` get the event with an empty `guests`, on `/v1/character/life` and in the answers of the activity routes.
+
+`GET /v1/character/events` answers `{"now", "events": [activities with "event"], "roll": {"date", "at", "chance", "draw", "plan", "capped", "done"}, "enabled", "per_week", "max_per_week"}`. Before the roll ran (`done: false`), `chance` and `plan` are what it would give now. Errors: 400 for a time that is not still to come, a kind it does not know or a part it does not have; 409 when it would overlap another planned or running activity (the message names it) or is over.
 
 `animation` carries `start_at` on the server clock. Clients send `{"type": "ping", "t": <ms>}` and get `{"type": "pong", "t", "server"}` to estimate the clock offset, so every open instance starts the motion at the same moment. A client socket (`?platform=`) also sends `{"type": "active"}` and `{"type": "idle"}` (see [People online](#people-online)); its pongs add `idle_minutes`.
 

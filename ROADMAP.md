@@ -164,12 +164,12 @@ She has a contact for every person she knows: the users of the engine, and peopl
 - [x] She can look people up while she talks (who is this, when did we last see each other) and the list is updated after conversations, like the profiles today
 - [x] The owner sees and edits the contacts in the settings UI, and can add the people of her life by hand
 
-## Random events
+## 0.15 Random events
 
-- [ ] Now and then the engine asks the model to put an event in her calendar. How often depends on how active her social life is (`sociability`, her mood, how busy her week already is), and the roll comes from the seed and the date like the rest of her life
-- [ ] The event fits around her day plan and shows up in her schedule and in her calendar feed
-- [ ] For a social event she may invite people from her contact list. A user is invited on one of the apps she has for them and can say yes or no; the answer goes in the event
-- [ ] She talks about her events before and after they happen, and what happened there becomes a memory
+- [x] Now and then the engine asks the model to put an event in her calendar. How often depends on how active her social life is (`sociability`, her mood, how busy her week already is), and the roll comes from the seed and the date like the rest of her life
+- [x] The event fits around her day plan and shows up in her schedule and in her calendar feed
+- [x] For a social event she may invite people from her contact list. A user is invited on one of the apps she has for them and can say yes or no; the answer goes in the event
+- [x] She talks about her events before and after they happen, and what happened there becomes a memory
 
 ## Avatars from games
 

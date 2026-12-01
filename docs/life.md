@@ -106,6 +106,46 @@ The history is one day at a time: the plan blocks she lived and the activities i
 
 `oshi life activities [--date]` lists them, `oshi life activity add|change|cancel` changes them.
 
+## Her own events
+
+Now and then she plans something of her own: karaoke with friends on Saturday, a museum on Sunday, the dentist. Each event is an activity decided by `event`, with a row in `life_events` for its kind (`social`, `family`, `hobby`, `errand`, `appointment`, `culture`, `sport`, `trip`), a note, how it went, and when she talked about it, and the people she invites in `life_event_guests` with their answers. The rolls and her free time are in `oshi-life/src/events.rs`, the rest in `oshi-runtime/src/life_events.rs`.
+
+### The roll
+
+Once a day, at a time taken from `(seed, "event", date)` between 10:00 and 22:00 in a block where she can look at her phone (availability 0.5 or more), the life tick decides whether she plans one:
+
+```
+rate   = events_per_week / 7 × (0.2 + 1.8 × sociability)
+busy   = (1.15 − 0.6 × share of her waking week in blocks of her week) / (1 + 0.2 × activities in the next 7 days)
+chance = min(0.9, rate × busy × mood)
+```
+
+`mood` goes from 0.4 to 1.6: joy, excitement, boredom and loneliness raise it, sadness, stress and low energy lower it. The draw is uniform from the same seed, so for a seed and a date only the chance moves with her week and her mood. She plans one when the draw is under the chance, `life.events` is on, and fewer than `life.max_events_per_week` events were made in the seven days before. The roll of the day is kept in the settings table (`life.events.roll`), so a restart does not roll again. In a simulated year with the default of two a week (`harness-algorithms`, `events`), a sociable profile (0.9) planned 2.6 a week, an average one (0.5) 1.8 and an introvert (0.1) 0.7.
+
+### Planning one
+
+`LifeSim::free_slots` finds her free time in the next seven days from three hours after now: the stretches the generator filled in (free time, hobbies, meals, chores and the like), never a block of her week, an activity, sleep, work or a commute, between 08:00 and 23:30, an hour or longer, in whole quarter hours. The longest two of each day, up to eight, go to the model as `S1`, `S2`, ... with `event_plan.md`, together with her persona, sociability, mood, hobbies, the places she knows, what she already has, and up to twelve people she could invite as `P1`, `P2`, ..., closest first: users who are on, not guests, open to her writing first and reachable on an app, and people of her life. People she knows only from someone else's chats are never offered, so an invite cannot reveal them.
+
+The answer is checked against what was offered. A slot that was not offered (or a weekday that names no single slot) or a start outside the slot drops the plan; a start up to 15 minutes early is moved to the slot's start. Lengths are kept between 30 minutes and twice the usual length of the kind. Names that are not on the list, guests over five, and guests of an errand or appointment are left out with a note. The activity is then built as usual (trips included) and moved earlier, or shortened down to 30 minutes, so that all of it fits in the slot. Every dropped plan, and every kept plan with something left out, records an `event_dropped` watcher incident.
+
+People of her life answer at once, from the seed, the start and the person: yes with a chance of 0.55 + 0.35 × affection. Users start as `pending`. Whoever says yes joins the activity, so "Your plans", the summary and novel mode see them.
+
+### Invites
+
+Each tick with `life.initiative` on, a pending user is invited with a message she writes first (`event_invite`), under the same limits as any initiative (`LifeSim::may_follow_up`: the daily maximum, the gap after the last message or initiative, their quiet hours, and her availability above 0.25), until 30 minutes before the start. An invite that was queued but never sent is tried again after two hours. The cue `event_invite.md` has the title, the day and time, the place, the note, and the people who said yes, named as she would to a friend: people of her life with who they are to her, users by name and only once they said yes. Contacts hidden from that person are never named. When the message goes out, the guest is `invited` on that app.
+
+In a private chat with someone she invited, "Right now" says where they stand ("You invited Ana to karaoke night (Saturday at 21:00); no answer yet.") and she has `answer_invite {event?, answer}` for their answer: `yes`, `no` or `maybe`, only their own, for events that have not started. When she answers in words only, the appraisal after the reply returns `invite`, which is kept only when their words back it (a yes needs a yes word and no no or maybe word) and the tool did not run in that chat since. When the event starts, an invite still `pending` becomes `unsent` and one still `invited` becomes `no_answer`; for three days her prompt in that chat says they never answered.
+
+### Before and after
+
+From 17:00 the day before until an hour before she gets there, she brings it up with one person (`event_before`): someone who said yes first, else someone not invited, closest first. Half an hour after it ends and up to 16 hours later, once how it went is written, she tells one person who was not invited (`event_after`). Both are initiatives under the same limits, once per event.
+
+When it ends, `event_outcome.md` asks for two or three sentences in her voice about how it went. The text passes `oshi_memory::sanitize` and the memory guard and is kept on the event only; for three days "Right now" has "How karaoke night went (yesterday): ...". It reaches memory only through what she says in a chat, like anything else.
+
+### Owner and calendar
+
+`GET /v1/character/events` lists them with today's roll, `POST` plans one now as if the roll said yes, `PATCH` moves, resizes, renames or cancels one and sets answers by hand, `DELETE` removes it (`api.md`). `oshi life events [--date]` and `oshi life event plan|change|cancel|delete` do the same. Her schedule feed (`calendar.md`) has the note in the description and, for someone she invited, their own answer. Deleting a person takes them off the guest list and keeps the event; deleting the activity deletes the event.
+
 ## Presence
 
 Inside each block, online sessions are sampled as a Poisson process whose rate follows availability, sociability and platform preference. Her mood gates each session: loneliness and excitement make her more likely to pick up the phone, sadness, stress and exhaustion less. Platforms in `life.always_online` (the terminal by default) ignore presence.
@@ -149,6 +189,8 @@ Each tick, for every user with the `initiative` feature, `LifeSim::initiative` c
 It is zero during the user's quiet hours (`life.user_quiet_hours`, in the user's time zone), after `max_initiatives_per_day`, and within `min_initiative_gap_minutes` of the last message or initiative. She sends when a roll is below `1 − e^(−λ·tick)`. The reason (good morning, good night, miss you, bored, follow-up, share something) picks the hint in `initiative.md`. She writes on her preferred platform among the ones where she has a chat with that user, and can switch with `send_message`.
 
 A calendar follow-up (`calendar.md`) is an initiative too, with the reason `calendar_follow_up`. `LifeSim::may_follow_up` applies the same limits without the roll, and asks that her availability is above 0.25.
+
+Her own events (above) use `event_invite`, `event_before` and `event_after`, with `may_follow_up` too.
 
 Novel mode greetings (`novel.md`, Who she sees) use the reason `walked_in`. `LifeSim::may_greet` applies the daily maximum, the gap since her last initiative and the user's quiet hours, without the roll; a recent message does not block it and her availability does not matter, since they are in front of her.
 
