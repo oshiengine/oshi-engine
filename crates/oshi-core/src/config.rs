@@ -24,6 +24,7 @@ pub struct EngineConfig {
     pub memory: MemoryConfig,
     pub media: MediaConfig,
     pub calendar: CalendarConfig,
+    pub travel: TravelConfig,
     pub live2d: Live2dConfig,
     pub emotion: EmotionConfig,
     pub life: LifeConfig,
@@ -64,6 +65,7 @@ impl EngineConfig {
         }
         self.server.validate()?;
         self.live2d.validate()?;
+        self.travel.validate()?;
         for (name, p) in &self.llm.providers {
             if p.base_url.trim().is_empty() {
                 return Err(Error::config(format!(
@@ -466,6 +468,96 @@ pub enum HerFeed {
     Busy,
     #[default]
     Full,
+}
+
+/// Transitous, the public MOTIS server built on OpenStreetMap and open
+/// timetables.
+pub const TRANSITOUS_URL: &str = "https://api.transitous.org";
+/// OpenStreetMap's standard tiles, for the map in the settings UI.
+pub const OSM_TILES_URL: &str = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+
+/// Places and travel times.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TravelConfig {
+    /// Look up routes and addresses at all. Off: only fictional places and
+    /// rough guesses from the straight-line distance.
+    pub enabled: bool,
+    /// A MOTIS 2 server for addresses and routes. Empty: no lookups.
+    pub router_url: String,
+    /// Let `router_url` be on a private address (a self-hosted MOTIS).
+    pub allow_private: bool,
+    /// Requests to the router per day, all together.
+    pub max_requests_per_day: u32,
+    /// Seconds one request may take.
+    pub fetch_timeout_secs: u32,
+    /// Days a looked-up route is kept.
+    pub cache_days: u32,
+    /// Map tiles shown in the settings UI, `{z}/{x}/{y}` style. Empty: no map.
+    pub map_tiles_url: String,
+    /// In novel mode, trips shorter than this many minutes take no time.
+    pub novel_min_minutes: u32,
+}
+
+impl Default for TravelConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            router_url: TRANSITOUS_URL.into(),
+            allow_private: false,
+            max_requests_per_day: 300,
+            fetch_timeout_secs: 15,
+            cache_days: 14,
+            map_tiles_url: OSM_TILES_URL.into(),
+            novel_min_minutes: 2,
+        }
+    }
+}
+
+impl TravelConfig {
+    /// The router address without a trailing `/` or `/api`, when lookups are on.
+    pub fn router(&self) -> Option<String> {
+        if !self.enabled {
+            return None;
+        }
+        let u = self.router_url.trim().trim_end_matches('/');
+        let u = u.strip_suffix("/api").unwrap_or(u);
+        (!u.is_empty()).then(|| u.to_string())
+    }
+
+    /// The tile host, for the settings UI's content policy.
+    pub fn tiles_origin(&self) -> Option<String> {
+        let u = self.map_tiles_url.trim();
+        if u.is_empty() || !u.starts_with("https://") {
+            return None;
+        }
+        origin_of(u)
+    }
+
+    fn validate(&self) -> Result<()> {
+        let url = self.router_url.trim();
+        if !url.is_empty() && origin_of(url).is_none() {
+            return Err(Error::config(format!(
+                "travel.router_url `{url}` is not an http or https URL"
+            )));
+        }
+        let tiles = self.map_tiles_url.trim();
+        if !tiles.is_empty()
+            && (!tiles.starts_with("https://")
+                || origin_of(tiles).is_none()
+                || !["{z}", "{x}", "{y}"].iter().all(|k| tiles.contains(k)))
+        {
+            return Err(Error::config(format!(
+                "travel.map_tiles_url `{tiles}` must be an https address with {{z}}, {{x}} and {{y}}"
+            )));
+        }
+        if !(1..=120).contains(&self.fetch_timeout_secs) {
+            return Err(Error::config(
+                "travel.fetch_timeout_secs must be between 1 and 120",
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Official download of Cubism Core for Web. The file is proprietary, so

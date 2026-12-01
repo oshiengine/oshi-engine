@@ -7,6 +7,7 @@ mod init;
 mod logging;
 mod novel;
 mod serve;
+mod travel;
 
 use std::path::PathBuf;
 
@@ -78,6 +79,12 @@ enum Command {
     /// Live2D models and Cubism Core for novel mode
     #[command(subcommand)]
     Live2d(novel::Live2dCmd),
+    /// Places she knows: her home, work, people's homes, made-up places
+    #[command(subcommand)]
+    Place(travel::PlaceCmd),
+    /// Travel times between places
+    #[command(subcommand)]
+    Travel(travel::TravelCmd),
     /// Install and manage modules from the store
     #[command(subcommand)]
     Module(commands::ModuleCmd),
@@ -174,6 +181,8 @@ async fn run(cli: Cli, paths: DataPaths) -> anyhow::Result<u8> {
         Command::Life(c) => commands::life(&api()?, c).await.map(|_| 0),
         Command::Scene(c) => novel::scene(&api()?, c).await.map(|_| 0),
         Command::Live2d(c) => novel::live2d(&api()?, c).await.map(|_| 0),
+        Command::Place(c) => travel::place(&api()?, c).await.map(|_| 0),
+        Command::Travel(c) => travel::travel(&api()?, c).await.map(|_| 0),
         Command::Module(c) => commands::module(&api()?, c).await.map(|_| 0),
         Command::Update(c) => commands::update(&paths, &api()?, c).await.map(|_| 0),
         Command::Config(c) => commands::config(&paths, c).map(|_| 0),

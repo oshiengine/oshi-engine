@@ -54,6 +54,10 @@ impl DataPaths {
     pub fn scenes_dir(&self) -> PathBuf {
         self.character_dir().join("scenes")
     }
+    /// Places she knows, real or made up (`<id>.toml`).
+    pub fn places_dir(&self) -> PathBuf {
+        self.character_dir().join("places")
+    }
     pub fn prompts_dir(&self) -> PathBuf {
         self.root.join("prompts")
     }
@@ -134,6 +138,7 @@ impl DataPaths {
             self.root.clone(),
             self.character_dir(),
             self.scenes_dir(),
+            self.places_dir(),
             self.model_profiles_dir(),
             self.engine_prompts_dir(),
             self.memory_dir(),

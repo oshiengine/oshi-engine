@@ -10,6 +10,7 @@ members = [
     "crates/oshi-emotion",
     "crates/oshi-life",
     "crates/oshi-calendar",
+    "crates/oshi-travel",
     "crates/oshi-stance",
     "crates/oshi-watcher",
     "crates/oshi-modules",
@@ -41,6 +42,7 @@ oshi-memory = { path = "crates/oshi-memory" }
 oshi-emotion = { path = "crates/oshi-emotion" }
 oshi-life = { path = "crates/oshi-life" }
 oshi-calendar = { path = "crates/oshi-calendar" }
+oshi-travel = { path = "crates/oshi-travel" }
 oshi-stance = { path = "crates/oshi-stance" }
 oshi-watcher = { path = "crates/oshi-watcher" }
 oshi-modules = { path = "crates/oshi-modules" }

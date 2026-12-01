@@ -10,6 +10,7 @@ mod novel;
 mod people;
 mod signup;
 mod system;
+mod travel;
 pub mod updates;
 
 use axum::extract::DefaultBodyLimit;
@@ -162,6 +163,17 @@ pub fn all() -> Router<ApiState> {
             "/v1/scenes/{id}",
             get(novel::get_one).put(novel::update).delete(novel::remove),
         )
+        // places and travel times
+        .route("/v1/places", get(travel::list).post(travel::create))
+        .route(
+            "/v1/places/{id}",
+            get(travel::get_one)
+                .put(travel::update)
+                .delete(travel::remove),
+        )
+        .route("/v1/travel", get(travel::usage))
+        .route("/v1/travel/geocode", get(travel::geocode))
+        .route("/v1/travel/route", post(travel::route))
         .route("/v1/novel/state", get(novel::state))
         .route("/v1/novel/move", post(novel::move_to))
         .route("/v1/novel/background/{token}", get(novel::background))

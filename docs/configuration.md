@@ -165,6 +165,12 @@ end = "17:30"
 commute_minutes = 30
 phone_at_work = 0.3
 
+[character.travel]               # how she gets around, see travel.md
+bike = false
+car = false
+motorbike = false                # a motorbike or a scooter
+transit_pass = true              # public transport is her usual way; walking, transit and taxis are always there
+
 [users]
 unknown_users = "ignore"         # ignore | pending | guest
 default_features = { browser = false }
@@ -205,6 +211,16 @@ follow_up_repeating = false      # also ask about repeating events
 her_feed = "full"                # her schedule for calendar apps: off | busy | full
 feed_days = 30
 fetch_timeout_secs = 20
+
+[travel]                         # places and travel times, see travel.md; each person also needs the `travel` feature
+enabled = true                   # false: no lookups; real trips are guessed from the distance
+router_url = "https://api.transitous.org"   # a MOTIS 2 server; Transitous is free for non-commercial use
+allow_private = false            # let router_url be on a private address (your own MOTIS)
+max_requests_per_day = 300       # lookups per day, all together; Transitous asks to stay under about 720
+fetch_timeout_secs = 15
+cache_days = 14                  # days a looked-up route is kept
+map_tiles_url = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"   # map in the settings UI; empty: no map
+novel_min_minutes = 2            # novel mode trips shorter than this take no time
 
 [media]
 max_upload_mb = 25               # largest file for POST /v1/media and the album
@@ -276,7 +292,7 @@ file = true
 
 ## Per-user features
 
-Features are switches checked per user: `chat`, `initiative`, `memory`, `stance`, `novel`, `live2d`, `browser`, `calendar`, `attachments`, plus any a module declares. `attachments` covers reading photos and voice messages and the `send_sticker` and `send_photo` tools. `novel` lets the user into novel mode and gives her `go_to` there; `live2d` adds the model and the `act` tool on top. Resolution order: the user's override, `users.default_features`, then the built-in or module default. Guests get only `users.guest_features`.
+Features are switches checked per user: `chat`, `initiative`, `memory`, `stance`, `novel`, `live2d`, `browser`, `calendar`, `attachments`, `travel`, plus any a module declares. `attachments` covers reading photos and voice messages and the `send_sticker` and `send_photo` tools. `travel` gives her the `travel_time` tool and is off by default, since each call may ask an outside server. `novel` lets the user into novel mode and gives her `go_to` there; `live2d` adds the model and the `act` tool on top. Resolution order: the user's override, `users.default_features`, then the built-in or module default. Guests get only `users.guest_features`.
 
 ```
 oshi user feature <id> initiative off

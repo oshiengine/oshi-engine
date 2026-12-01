@@ -305,6 +305,10 @@ pub fn settings_schema() -> BTreeMap<String, Field> {
     s.add("character.volatility", ratio());
     s.add("character.preferred_platforms", list(text()));
     s.add("character.hobbies", list(text()));
+    s.add("character.travel", section());
+    for k in ["bike", "car", "motorbike", "transit_pass"] {
+        s.add(&format!("character.travel.{k}"), boolean());
+    }
     s.add("character.seed", int());
 
     s.add("users", section());
@@ -384,6 +388,22 @@ pub fn settings_schema() -> BTreeMap<String, Field> {
     s.add(
         "calendar.fetch_timeout_secs",
         int().range(5.0, 120.0).unit("seconds"),
+    );
+
+    s.add("travel", section());
+    s.add("travel.enabled", boolean());
+    s.add("travel.router_url", url());
+    s.add("travel.allow_private", boolean());
+    s.add("travel.max_requests_per_day", int().range(0.0, 100_000.0));
+    s.add(
+        "travel.fetch_timeout_secs",
+        int().range(1.0, 120.0).unit("seconds"),
+    );
+    s.add("travel.cache_days", int().range(0.0, 365.0).unit("days"));
+    s.add("travel.map_tiles_url", url());
+    s.add(
+        "travel.novel_min_minutes",
+        int().range(0.0, 1440.0).unit("minutes"),
     );
 
     s.add("media", section());

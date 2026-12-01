@@ -78,6 +78,9 @@ pub struct Scene {
     /// Lower first, in pickers and when two scenes match a block.
     #[serde(default)]
     pub order: i64,
+    /// Id of the place this scene is at, for travel times between scenes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
 }
 
 /// A scene without its id, as written to disk.
@@ -98,6 +101,8 @@ struct SceneFile {
     public: bool,
     #[serde(default)]
     order: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    place: Option<String>,
 }
 
 impl SceneFile {
@@ -112,6 +117,7 @@ impl SceneFile {
             activities: self.activities,
             public: self.public,
             order: self.order,
+            place: self.place,
         }
     }
 
@@ -125,6 +131,7 @@ impl SceneFile {
             activities: s.activities.clone(),
             public: s.public,
             order: s.order,
+            place: s.place.clone(),
         }
     }
 }
@@ -177,6 +184,11 @@ impl Scene {
         }
         if !(-1_000_000..=1_000_000).contains(&self.order) {
             return Err(Error::invalid("scene order is out of range"));
+        }
+        if let Some(p) = &self.place
+            && !is_slug(p)
+        {
+            return Err(Error::invalid(format!("`{p}` is not a place id")));
         }
         Ok(())
     }

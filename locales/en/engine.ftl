@@ -24,6 +24,7 @@ engine-command-link-args = <code>
 # Novel mode: what someone sees after speaking when she cannot hear them
 engine-novel-not-here = { $name } is not here. Your words wait until you meet.
 engine-novel-asleep = { $name } is asleep. Your words wait until { $name } wakes up.
+engine-novel-on-the-way = You are still on your way to { $place }. Your words wait until you meet { $name }.
 
 # Why a running module says its service refuses it (oshi status, doctor, settings UI)
 engine-module-failing = The service behind this module does not work

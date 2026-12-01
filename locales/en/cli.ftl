@@ -87,6 +87,15 @@ cli-live2d-core-missing = Cubism Core is not installed. Get it with `oshi live2d
 cli-live2d-motions = motions: { $list }
 cli-live2d-expressions = expressions: { $list }
 cli-scene-no-background = (no background)
+cli-place-empty = No places yet. Add her home with `oshi place add --name Home --address "..." --role home`.
+cli-place-home = her home
+cli-place-their-home = their home
+cli-place-work = work
+cli-place-found = Found: { $address }
+cli-place-not-found = Nothing found for "{ $what }". Give --lat and --lon instead.
+cli-place-added = Added place { $id }
+cli-place-removed = Place removed.
+cli-travel-usage = { $used } of { $max } lookups today on { $router }
 
 # Table labels are padded in code, so keep them short.
 cli-status-doing = doing

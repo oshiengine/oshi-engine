@@ -84,6 +84,7 @@ impl Engine {
         }
         if let Some(u) = user {
             self.forget_presence(u).await;
+            self.forget_places(u);
             self.inner.profiles.delete(&u)?;
             if let Ok(mut l) = self.inner.stances.lock() {
                 let theirs: Vec<_> = l

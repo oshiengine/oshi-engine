@@ -209,6 +209,9 @@ pub(crate) async fn for_chat(
     }
     tools.extend(media_tools(engine, &chat.platform, enabled).await);
     tools.extend(novel_tools(engine, chat, enabled).await);
+    if enabled(feature::TRAVEL) {
+        tools.push(engine.travel_tool());
+    }
     // Where the person she talks with is going; one person per chat. Not
     // on a phone app while they stand in front of her; said in person, it
     // counts.

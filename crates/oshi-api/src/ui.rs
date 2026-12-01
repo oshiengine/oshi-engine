@@ -217,8 +217,9 @@ const EXTENSION_FILE_TYPES: [&str; 12] = [
 ];
 
 /// `wasm` allows WebAssembly to compile (no JS eval): the novel part needs
-/// it for Cubism Core, which carries its runtime as WebAssembly.
-fn csp(host: Option<&str>, wasm: bool) -> String {
+/// it for Cubism Core, which carries its runtime as WebAssembly. `tiles`
+/// is the map tile origin the settings part may load images from.
+fn csp(host: Option<&str>, wasm: bool, tiles: Option<&str>) -> String {
     let connect = match host {
         Some(h) => format!("'self' ws://{h} wss://{h}"),
         None => "'self'".into(),
@@ -228,9 +229,13 @@ fn csp(host: Option<&str>, wasm: bool) -> String {
     } else {
         "'self'"
     };
+    let img = match tiles {
+        Some(t) => format!("'self' data: blob: {t}"),
+        None => "'self' data: blob:".into(),
+    };
     format!(
         "default-src 'self'; script-src {script}; style-src 'self' 'unsafe-inline'; \
-         img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; \
+         img-src {img}; media-src 'self' data: blob:; font-src 'self' data:; \
          connect-src {connect}; worker-src 'self' blob:; frame-src 'self'; \
          frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'"
     )
@@ -238,15 +243,29 @@ fn csp(host: Option<&str>, wasm: bool) -> String {
 
 /// Security and cache headers on every UI response.
 fn finish(resp: Response, host: Option<&str>, immutable: bool) -> Response {
-    finish_with(resp, host, immutable, false)
+    finish_with(resp, host, immutable, false, None)
 }
 
-/// Like [`finish`], for a page of `part`.
-fn finish_part(resp: Response, host: Option<&str>, immutable: bool, part: &str) -> Response {
-    finish_with(resp, host, immutable, part == "novel")
+/// Like [`finish`], for a page of `part`. The settings part may show map
+/// tiles from `tiles`.
+fn finish_part(
+    resp: Response,
+    host: Option<&str>,
+    immutable: bool,
+    part: &str,
+    tiles: Option<&str>,
+) -> Response {
+    let tiles = tiles.filter(|_| part == "settings");
+    finish_with(resp, host, immutable, part == "novel", tiles)
 }
 
-fn finish_with(mut resp: Response, host: Option<&str>, immutable: bool, wasm: bool) -> Response {
+fn finish_with(
+    mut resp: Response,
+    host: Option<&str>,
+    immutable: bool,
+    wasm: bool,
+    tiles: Option<&str>,
+) -> Response {
     let ok = resp.status().is_success();
     let h = resp.headers_mut();
     let set = |h: &mut HeaderMap, k: HeaderName, v: &str| {
@@ -257,7 +276,7 @@ fn finish_with(mut resp: Response, host: Option<&str>, immutable: bool, wasm: bo
     set(h, header::X_CONTENT_TYPE_OPTIONS, "nosniff");
     set(h, header::REFERRER_POLICY, "same-origin");
     set(h, header::X_FRAME_OPTIONS, "SAMEORIGIN");
-    set(h, header::CONTENT_SECURITY_POLICY, &csp(host, wasm));
+    set(h, header::CONTENT_SECURITY_POLICY, &csp(host, wasm, tiles));
     let cache = if immutable && ok {
         "public, max-age=31536000, immutable"
     } else {
@@ -355,11 +374,13 @@ pub async fn serve(State(s): State<ApiState>, req: Request) -> Response {
     }
     let headers = req.headers().clone();
     let parts = s.modules.ui_parts();
+    let tiles = s.engine.config().travel.tiles_origin();
+    let tiles = tiles.as_deref();
 
     // A part on its own domain is served alone, at the root.
     if let Some(p) = own_domain_part(&cfg, &parts, host) {
         let (resp, immutable) = serve_part(p, "", &path, &method, &headers).await;
-        return finish_part(resp, host, immutable, &p.part);
+        return finish_part(resp, host, immutable, &p.part, tiles);
     }
 
     // Old bookmarks of the settings UI.
@@ -378,12 +399,12 @@ pub async fn serve(State(s): State<ApiState>, req: Request) -> Response {
         }
         if let Some(rest) = path.strip_prefix(&format!("{}/", p.route)) {
             let (resp, immutable) = serve_part(p, &p.route, rest, &method, &headers).await;
-            return finish_part(resp, host, immutable, &p.part);
+            return finish_part(resp, host, immutable, &p.part, tiles);
         }
     }
     if let Some(chat) = parts.iter().find(|p| p.route == "/") {
         let (resp, immutable) = serve_part(chat, "", &path, &method, &headers).await;
-        return finish_part(resp, host, immutable, &chat.part);
+        return finish_part(resp, host, immutable, &chat.part, tiles);
     }
     if path == "/" {
         let target = parts

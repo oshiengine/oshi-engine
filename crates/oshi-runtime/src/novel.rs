@@ -28,8 +28,9 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use chrono::{DateTime, Duration, Timelike, Utc};
+use oshi_core::character::TravelMeans;
 use oshi_core::emotion::{Emotion, EmotionState};
-use oshi_core::event::{Audience, EngineEvent};
+use oshi_core::event::{Audience, EngineEvent, TripView};
 use oshi_core::feature;
 use oshi_core::ids::{ChatId, MediaId, UserId};
 use oshi_core::message::Role;
@@ -48,6 +49,7 @@ use crate::Engine;
 use crate::scenes::{self, Scene, place_for};
 use crate::scheduler::{Job, JobKind};
 use crate::signing::FileKind;
+use crate::travel::Trip;
 
 const HER_KEY: &str = "novel.her";
 const PLACE_PREFIX: &str = "novel.place.";
@@ -89,6 +91,9 @@ pub(crate) struct HerTrack {
     pub left: Option<Left>,
     /// Her plan moves her and goodbyes were asked for at this time.
     pub leaving_since: Option<DateTime<Utc>>,
+    /// On the way to `current` with someone (`go_to`).
+    #[serde(default)]
+    pub trip: Option<Trip>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -110,6 +115,9 @@ pub(crate) struct Left {
 struct UserPlace {
     scene: String,
     since: DateTime<Utc>,
+    /// On the way to `scene` until the trip arrives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trip: Option<Trip>,
 }
 
 /// What one user sees, for change detection.
@@ -123,6 +131,8 @@ pub(crate) struct SceneView {
     pub her_location: Option<String>,
     pub asleep: bool,
     pub activity: String,
+    /// The trip the user is on.
+    pub trip: Option<Trip>,
 }
 
 /// Where she is and why.
@@ -141,6 +151,9 @@ pub struct HerPlace {
     pub asleep: bool,
     /// When this can change next: the end of the plan block or of the walk together.
     pub until: DateTime<Utc>,
+    /// On the way to `scene_id` with someone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trip: Option<TripView>,
 }
 
 /// A scene with signed URLs for its backgrounds.
@@ -161,6 +174,12 @@ pub struct PickerScene {
     pub here: bool,
     /// She is here.
     pub her_here: bool,
+    /// About how long it takes to get here, and how, when the scenes are
+    /// at places apart.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minutes: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<oshi_travel::Mode>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -197,6 +216,8 @@ pub struct NovelView {
     /// Scenes the user can go to: the public ones and her place while she
     /// is there and awake.
     pub scenes: Vec<PickerScene>,
+    /// The user is on the way to `scene` and not there yet.
+    pub trip: Option<TripView>,
 }
 
 /// Night by local hour, with longer nights in winter.
@@ -284,6 +305,11 @@ impl Engine {
         } else {
             why
         };
+        let trip = track
+            .trip
+            .as_ref()
+            .filter(|t| t.active(now))
+            .map(|t| trip_view(t, &scenes));
         HerPlace {
             scene_name: track
                 .current
@@ -296,6 +322,7 @@ impl Engine {
             activity_kind: block.activity,
             asleep: block.activity == Activity::Sleep,
             until,
+            trip,
         }
     }
 
@@ -346,19 +373,37 @@ impl Engine {
         Ok(())
     }
 
-    pub(crate) async fn stored_place(&self, uid: UserId) -> Result<Option<String>> {
-        let p: Option<UserPlace> = self
-            .inner
+    async fn stored_user_place(&self, uid: UserId) -> Result<Option<UserPlace>> {
+        self.inner
             .db
             .call(move |c| settings::get(c, &place_key(&uid)))
-            .await?;
-        Ok(p.map(|p| p.scene))
+            .await
     }
 
-    async fn set_place(&self, uid: UserId, scene: &str) -> Result<()> {
+    pub(crate) async fn stored_place(&self, uid: UserId) -> Result<Option<String>> {
+        Ok(self.stored_user_place(uid).await?.map(|p| p.scene))
+    }
+
+    /// The trip a user is on now, if any.
+    pub async fn user_trip(&self, uid: UserId) -> Result<Option<Trip>> {
+        let now = self.now();
+        Ok(self
+            .stored_user_place(uid)
+            .await?
+            .and_then(|p| p.trip)
+            .filter(|t| t.active(now)))
+    }
+
+    /// Her walk with someone, while it lasts.
+    pub(crate) fn her_trip(&self, now: DateTime<Utc>) -> Option<Trip> {
+        self.her_track().trip.filter(|t| t.active(now))
+    }
+
+    async fn set_place(&self, uid: UserId, scene: &str, trip: Option<Trip>) -> Result<()> {
         let p = UserPlace {
             scene: scene.to_string(),
             since: self.now(),
+            trip,
         };
         let now = self.now();
         self.inner
@@ -388,18 +433,24 @@ impl Engine {
         if let Some(c) = &chosen
             && stored.as_ref() != Some(c)
         {
-            self.set_place(uid, c).await?;
+            self.set_place(uid, c, None).await?;
         }
         Ok(chosen)
     }
 
-    /// Whether she and the user are in the same scene.
+    /// Whether she and the user are in the same scene, or on the same
+    /// walk there.
     pub async fn colocated(&self, uid: UserId) -> Result<bool> {
         let Some(her) = self.her_scene() else {
             return Ok(false);
         };
         let scenes = self.scenes();
-        Ok(self.place_of(uid, &scenes, Some(&her)).await?.as_deref() == Some(her.as_str()))
+        if self.place_of(uid, &scenes, Some(&her)).await?.as_deref() != Some(her.as_str()) {
+            return Ok(false);
+        }
+        let now = self.now();
+        let mine = self.user_trip(uid).await?;
+        Ok(meets(mine.as_ref(), self.her_trip(now).as_ref()))
     }
 
     /// The user's novel chat, one per user. Created on first use.
@@ -477,6 +528,9 @@ impl Engine {
             if t.left.as_ref().is_some_and(|l| now >= l.until) {
                 t.left = None;
             }
+            if t.trip.as_ref().is_some_and(|tr| !tr.active(now)) {
+                t.trip = None;
+            }
             if t.together.as_ref().is_some_and(|g| {
                 now >= g.until
                     || now - g.last_activity >= idle
@@ -516,6 +570,9 @@ impl Engine {
                 let changed = t.current != to;
                 t.current = to.clone();
                 t.leaving_since = None;
+                if changed {
+                    t.trip = None;
+                }
                 changed
             })
             .unwrap_or(false);
@@ -667,6 +724,7 @@ impl Engine {
         fallback: &'static str,
     ) -> Result<()> {
         let her = self.her_scene();
+        let her_trip = self.her_trip(now);
         let block = self.life().block_at(now);
         let asleep = block.activity == Activity::Sleep;
         let night = is_night(now, self.config().character.tz());
@@ -677,15 +735,18 @@ impl Engine {
             let Some(scene) = scenes.iter().find(|s| s.id == loc) else {
                 continue;
             };
+            let trip = self.user_trip(uid).await?;
             let view = SceneView {
                 location: loc.clone(),
                 name: scene.name.clone(),
-                present: her.as_deref() == Some(loc.as_str()),
+                present: her.as_deref() == Some(loc.as_str())
+                    && meets(trip.as_ref(), her_trip.as_ref()),
                 night,
                 background: scene.background_for(night),
                 her_location: her.clone(),
                 asleep,
                 activity: block.label.clone(),
+                trip,
             };
             let old = self
                 .inner
@@ -701,6 +762,7 @@ impl Engine {
                 (Some((a, r)), _) if *a == uid => *r,
                 (_, None) => fallback,
                 _ if fallback == "scene_edited" => fallback,
+                (_, Some(o)) if o.trip.is_some() && view.trip.is_none() => "arrived",
                 (_, Some(o))
                     if o.location != view.location
                         || o.her_location != view.her_location
@@ -729,6 +791,7 @@ impl Engine {
                     activity: Some(view.activity.clone()),
                     asleep,
                     reason: Some(reason.to_string()),
+                    trip: view.trip.as_ref().map(|t| trip_view(t, scenes)),
                 },
             );
             // She can hear the user now and could not before: she met them or woke up.
@@ -926,6 +989,8 @@ impl Engine {
         let loc = self.place_of(uid, &scenes, her.as_deref()).await?;
         let night = is_night(now, self.config().character.tz());
         let asleep = self.her_asleep(now);
+        let trip = self.user_trip(uid).await?;
+        let her_trip = self.her_trip(now);
         let mut picker = Vec::new();
         let mut current = None;
         for s in &scenes {
@@ -935,10 +1000,16 @@ impl Engine {
                 current = Some(self.scene_out(s.clone()).await?);
             }
             if s.public || (her_here && (!asleep || here)) {
+                let far = match (&loc, here) {
+                    (Some(l), false) => self.scene_distance(l, &s.id),
+                    _ => None,
+                };
                 picker.push(PickerScene {
                     scene: self.scene_out(s.clone()).await?,
                     here,
                     her_here,
+                    minutes: far.map(|f| f.1),
+                    mode: far.map(|f| f.0),
                 });
             }
         }
@@ -951,7 +1022,7 @@ impl Engine {
             .dominant()
             .map(|(e, v)| (Some(e), v))
             .unwrap_or((None, 0.0));
-        let present = her.is_some() && her == loc;
+        let present = her.is_some() && her == loc && meets(trip.as_ref(), her_trip.as_ref());
         Ok(NovelView {
             server_now: now,
             user_id: uid,
@@ -970,6 +1041,7 @@ impl Engine {
                 },
             },
             scenes: picker,
+            trip: trip.as_ref().map(|t| trip_view(t, &scenes)),
         })
     }
 
@@ -995,7 +1067,15 @@ impl Engine {
         {
             self.note_seen(uid, &from, &target).await;
         }
-        self.set_place(uid, &target.id).await?;
+        // Places apart take time to reach, on foot or by what anyone can take.
+        let trip = match self.stored_place(uid).await? {
+            Some(from) if from != target.id => {
+                self.scene_trip(&from, &target.id, TravelMeans::ON_FOOT, false)
+                    .await
+            }
+            _ => None,
+        };
+        self.set_place(uid, &target.id, trip).await?;
         self.sync_with(Some((uid, "user_moved")), "sync").await?;
         self.view_for(uid).await
     }
@@ -1012,6 +1092,13 @@ impl Engine {
         }
         let now = self.now();
         let block = self.life().block_at(now);
+        let trip = match self.her_scene() {
+            Some(from) => {
+                let means = self.config().character.travel;
+                self.scene_trip(&from, &target.id, means, true).await
+            }
+            None => None,
+        };
         if let Ok(mut t) = self.inner.novel.her.lock() {
             t.together = Some(Together {
                 scene: target.id.clone(),
@@ -1023,14 +1110,25 @@ impl Engine {
             t.left = None;
             t.current = Some(target.id.clone());
             t.leaving_since = None;
+            t.trip = trip.clone();
         }
         self.save_her();
         let r = async {
-            self.set_place(user.id, &target.id).await?;
+            self.set_place(user.id, &target.id, trip.clone()).await?;
             self.sync_with(Some((user.id, "together")), "sync").await
         }
         .await;
         match r {
+            Ok(()) if trip.is_some() => {
+                let t = trip
+                    .as_ref()
+                    .map(|t| (t.mode.phrase(), t.minutes()))
+                    .unwrap_or_default();
+                format!(
+                    "You and {} set off for {} {}; you get there in about {} minutes. Keep talking on the way.",
+                    user.display_name, target.name, t.0, t.1
+                )
+            }
             Ok(()) => format!(
                 "You and {} are now at {}. Carry on talking there.",
                 user.display_name, target.name
@@ -1221,6 +1319,9 @@ pub struct SceneInput {
     /// Defaults to after the last scene on create, and to the old value on update.
     #[serde(default)]
     pub order: Option<i64>,
+    /// Id of the place the scene is at.
+    #[serde(default)]
+    pub place: Option<String>,
 }
 
 impl Engine {
@@ -1272,6 +1373,11 @@ impl Engine {
 
     async fn store_scene(&self, scene: Scene, old: Option<Scene>) -> Result<SceneOut> {
         scene.validate()?;
+        if let Some(p) = &scene.place
+            && self.place(p).is_none()
+        {
+            return Err(Error::invalid(format!("there is no place `{p}`")));
+        }
         self.check_background(scene.background).await?;
         self.check_background(scene.background_night).await?;
         scenes::save(&self.inner.paths, &scene)?;
@@ -1316,6 +1422,7 @@ impl Engine {
             activities: clean_activities(input.activities),
             public: input.public,
             order,
+            place: clean_place(input.place),
         };
         self.store_scene(scene, None).await
     }
@@ -1339,6 +1446,7 @@ impl Engine {
             activities: clean_activities(input.activities),
             public: input.public,
             order: input.order.unwrap_or(old.order),
+            place: clean_place(input.place),
         };
         self.store_scene(scene, Some(old)).await
     }
@@ -1369,6 +1477,10 @@ impl Engine {
     }
 }
 
+fn clean_place(p: Option<String>) -> Option<String> {
+    p.map(|p| p.trim().to_string()).filter(|p| !p.is_empty())
+}
+
 fn clean_activities(list: Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for a in list {
@@ -1378,4 +1490,34 @@ fn clean_activities(list: Vec<String>) -> Vec<String> {
         }
     }
     out
+}
+
+/// Whether two people in the same scene see each other: neither is on the
+/// way, or both are on the same walk.
+fn meets(user: Option<&Trip>, her: Option<&Trip>) -> bool {
+    match (user, her) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.same(b),
+        _ => false,
+    }
+}
+
+pub(crate) fn trip_view(t: &Trip, scenes: &[Scene]) -> TripView {
+    let name = |id: &str| {
+        scenes
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| s.name.clone())
+            .unwrap_or_else(|| id.to_string())
+    };
+    TripView {
+        from: t.from.clone(),
+        from_name: name(&t.from),
+        to: t.to.clone(),
+        to_name: name(&t.to),
+        mode: t.mode.as_str().to_string(),
+        depart_at: t.depart,
+        arrive_at: t.arrive,
+        together: t.together,
+    }
 }

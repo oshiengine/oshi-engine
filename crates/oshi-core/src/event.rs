@@ -25,6 +25,22 @@ pub enum Audience {
     Admin,
 }
 
+/// Novel mode: a trip between two scenes that takes time.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TripView {
+    /// Scene ids and names.
+    pub from: String,
+    pub from_name: String,
+    pub to: String,
+    pub to_name: String,
+    /// `walk`, `bike`, `motorbike`, `car`, `transit` or `taxi`.
+    pub mode: String,
+    pub depart_at: DateTime<Utc>,
+    pub arrive_at: DateTime<Utc>,
+    /// She goes too.
+    pub together: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum EngineEvent {
@@ -80,9 +96,13 @@ pub enum EngineEvent {
         activity: Option<String>,
         #[serde(default)]
         asleep: bool,
-        /// `user_moved`, `she_moved`, `together`, `scene_edited`, `time` or `sync`.
+        /// `user_moved`, `she_moved`, `together`, `arrived`, `scene_edited`,
+        /// `time` or `sync`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
+        /// The user is on the way to `location` and not there yet.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trip: Option<TripView>,
     },
     /// Novel mode: play a Live2D motion/expression. Clients start it at
     /// `start_at` (server clock) so every open instance stays in sync.

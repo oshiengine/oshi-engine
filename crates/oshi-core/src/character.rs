@@ -121,6 +121,40 @@ impl Default for Occupation {
     }
 }
 
+/// What she has to get around with. Walking and taxis are always there,
+/// and so is public transport (she can buy a ticket); a pass makes it her
+/// usual way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TravelMeans {
+    pub bike: bool,
+    pub car: bool,
+    /// A motorbike or a scooter.
+    pub motorbike: bool,
+    pub transit_pass: bool,
+}
+
+impl Default for TravelMeans {
+    fn default() -> Self {
+        Self {
+            bike: false,
+            car: false,
+            motorbike: false,
+            transit_pass: true,
+        }
+    }
+}
+
+impl TravelMeans {
+    /// Someone with no vehicle and no pass.
+    pub const ON_FOOT: TravelMeans = TravelMeans {
+        bike: false,
+        car: false,
+        motorbike: false,
+        transit_pass: false,
+    };
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Chronotype {
@@ -151,6 +185,8 @@ pub struct CharacterProfile {
     /// Platforms she likes to write on, most preferred first.
     pub preferred_platforms: Vec<String>,
     pub hobbies: Vec<String>,
+    /// Vehicles and the transit pass she has.
+    pub travel: TravelMeans,
     /// Seed for the deterministic life simulation. Change it to reshuffle her habits.
     pub seed: u64,
 }
@@ -170,6 +206,7 @@ impl Default for CharacterProfile {
             volatility: 0.5,
             preferred_platforms: vec!["telegram".into(), "webchat".into()],
             hobbies: Vec::new(),
+            travel: TravelMeans::default(),
             seed: 1,
         }
     }

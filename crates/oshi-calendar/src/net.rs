@@ -1,7 +1,8 @@
-//! HTTP for calendar sources. A source added by a person may only reach
-//! public addresses: the check runs on IP literals, on every redirect and
-//! inside the DNS resolver, so a name cannot pass the check and then
-//! connect somewhere private. Sources added by an admin may opt out.
+//! HTTP for calendar sources, also used for travel lookups. A source added
+//! by a person may only reach public addresses: the check runs on IP
+//! literals, on every redirect and inside the DNS resolver, so a name
+//! cannot pass the check and then connect somewhere private. Sources added
+//! by an admin may opt out.
 
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
@@ -69,6 +70,7 @@ pub const PORTS: [u16; 6] = [80, 443, 5232, 8008, 8080, 8443];
 pub struct Fetcher {
     http: reqwest::Client,
     allow_private: bool,
+    max_body: usize,
 }
 
 /// What came back.
@@ -80,14 +82,25 @@ pub struct Response {
 
 impl Fetcher {
     pub fn new(allow_private: bool, timeout: Duration) -> Self {
+        Self::with_agent(
+            allow_private,
+            timeout,
+            concat!("OshiEngine/", env!("CARGO_PKG_VERSION"), " (calendar)"),
+            MAX_BODY,
+        )
+    }
+
+    /// A fetcher that names itself `agent` and reads at most `max_body` bytes.
+    pub fn with_agent(
+        allow_private: bool,
+        timeout: Duration,
+        agent: &str,
+        max_body: usize,
+    ) -> Self {
         let mut b = reqwest::Client::builder()
             .timeout(timeout)
             .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!(
-                "OshiEngine/",
-                env!("CARGO_PKG_VERSION"),
-                " (calendar)"
-            ));
+            .user_agent(agent);
         if !allow_private {
             // Direct only: through a proxy the address check would see the
             // proxy, not the calendar server.
@@ -96,6 +109,7 @@ impl Fetcher {
         Self {
             http: b.build().unwrap_or_default(),
             allow_private,
+            max_body,
         }
     }
 
@@ -168,7 +182,7 @@ impl Fetcher {
             if status.as_u16() == 401 || status.as_u16() == 403 {
                 return Err(FetchError::Auth);
             }
-            let body = read_capped(resp).await?;
+            let body = read_capped(resp, self.max_body).await?;
             return Ok(Response {
                 status: status.as_u16(),
                 url,
@@ -211,13 +225,13 @@ fn network(e: reqwest::Error) -> FetchError {
     FetchError::Network(e.without_url().to_string())
 }
 
-async fn read_capped(mut resp: reqwest::Response) -> Result<String, FetchError> {
-    if resp.content_length().is_some_and(|n| n as usize > MAX_BODY) {
+async fn read_capped(mut resp: reqwest::Response, max: usize) -> Result<String, FetchError> {
+    if resp.content_length().is_some_and(|n| n as usize > max) {
         return Err(FetchError::TooLarge);
     }
     let mut buf: Vec<u8> = Vec::new();
     while let Some(chunk) = resp.chunk().await.map_err(network)? {
-        if buf.len() + chunk.len() > MAX_BODY {
+        if buf.len() + chunk.len() > max {
             return Err(FetchError::TooLarge);
         }
         buf.extend_from_slice(&chunk);

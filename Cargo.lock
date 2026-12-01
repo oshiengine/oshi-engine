@@ -1725,6 +1725,7 @@ dependencies = [
  "oshi-modules",
  "oshi-runtime",
  "oshi-store",
+ "oshi-travel",
  "oshi-update",
  "semver",
  "serde",
@@ -1815,6 +1816,7 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+ "url",
 ]
 
 [[package]]
@@ -1950,6 +1952,7 @@ dependencies = [
  "oshi-memory",
  "oshi-stance",
  "oshi-store",
+ "oshi-travel",
  "oshi-watcher",
  "reqwest",
  "serde",
@@ -1958,6 +1961,7 @@ dependencies = [
  "tokio",
  "toml",
  "tracing",
+ "url",
  "whatlang",
  "zip",
 ]
@@ -2003,6 +2007,18 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "oshi-travel"
+version = "0.10.0"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "oshi-core",
+ "serde",
+ "serde_json",
+ "url",
 ]
 
 [[package]]

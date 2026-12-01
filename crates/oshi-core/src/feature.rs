@@ -21,6 +21,8 @@ pub const BROWSER: &str = "browser";
 pub const CALENDAR: &str = "calendar";
 /// Images, audio and files in messages.
 pub const ATTACHMENTS: &str = "attachments";
+/// The travel time tool.
+pub const TRAVEL: &str = "travel";
 
 /// Features known to the engine, with whether they default to on.
 pub const BUILTIN: &[(&str, bool)] = &[
@@ -33,4 +35,5 @@ pub const BUILTIN: &[(&str, bool)] = &[
     (BROWSER, false),
     (CALENDAR, false),
     (ATTACHMENTS, true),
+    (TRAVEL, false),
 ];

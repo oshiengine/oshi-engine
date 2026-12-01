@@ -27,6 +27,7 @@ pub mod session;
 pub mod signing;
 mod stance_pass;
 pub mod tools;
+pub mod travel;
 mod turn;
 mod user_presence;
 pub mod whereabouts;
@@ -205,6 +206,8 @@ pub(crate) struct Inner {
     pub calendar_busy: std::sync::atomic::AtomicBool,
     /// Where she and the users are in novel mode.
     pub novel: novel::NovelState,
+    /// Route lookups.
+    pub travel: travel::TravelState,
     /// Whether the people she talks with are online, per platform.
     pub people: user_presence::PeopleState,
     /// Key for signed file URLs, read once.
@@ -354,6 +357,7 @@ impl Engine {
             client_caps: RwLock::new(HashMap::new()),
             calendar_busy: Default::default(),
             novel: Default::default(),
+            travel: Default::default(),
             people: Default::default(),
             signing_key: Mutex::new(None),
             shutdown,

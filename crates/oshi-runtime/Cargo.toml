@@ -16,6 +16,7 @@ oshi-memory.workspace = true
 oshi-emotion.workspace = true
 oshi-life.workspace = true
 oshi-calendar.workspace = true
+oshi-travel.workspace = true
 oshi-stance.workspace = true
 oshi-watcher.workspace = true
 oshi-i18n.workspace = true
@@ -35,6 +36,7 @@ zip.workspace = true
 flate2.workspace = true
 reqwest.workspace = true
 toml.workspace = true
+url.workspace = true
 
 [lints]
 workspace = true

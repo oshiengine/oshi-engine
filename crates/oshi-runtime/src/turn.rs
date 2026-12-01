@@ -696,8 +696,27 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
                     at.with_timezone(&tz).format("%H:%M")
                 ));
             }
-            match (engine.her_scene().and_then(|id| engine.scene(&id)), &user) {
-                (Some(scene), Some(u)) => {
+            match (
+                engine.her_scene().and_then(|id| engine.scene(&id)),
+                &user,
+                engine.her_trip(now),
+            ) {
+                // On the way there together: the place is not reached yet.
+                (Some(scene), Some(u), Some(trip)) => {
+                    let others = scene_people(engine, u).await;
+                    let left = (trip.arrive - now).num_minutes().max(1) as u32;
+                    engine.inner.prompts.render(
+                        "novel_trip",
+                        &[
+                            ("user", &u.display_name),
+                            ("scene", &scene.name),
+                            ("how", trip.mode.phrase()),
+                            ("left", &oshi_travel::route::human_minutes(left)),
+                            ("others", &others),
+                        ],
+                    )
+                }
+                (Some(scene), Some(u), None) => {
                     let others = scene_people(engine, u).await;
                     engine.inner.prompts.render(
                         "novel",
@@ -737,6 +756,16 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
                 _ => String::new(),
             }
         };
+        // Where she lives and how she gets around, once her home is set
+        // or she can look trips up.
+        if tools.iter().any(|t| t.name == crate::travel::TRAVEL_TIME)
+            || engine
+                .role_place(oshi_travel::PlaceRole::Home)
+                .is_some()
+        {
+            now_block.push('\n');
+            now_block.push_str(&engine.getting_around());
+        }
         if let (Some(u), ChatKind::Private) = (&user, chat.kind)
             && let Some(w) = engine.whereabouts(u.id).await
         {
@@ -1525,6 +1554,9 @@ async fn execute_tool(
                 }
                 _ => "You cannot do that here.".into(),
             },
+            crate::travel::TRAVEL_TIME if spec.is_some() => {
+                engine.travel_call(&call.arguments).await
+            }
             tools::GO_TO => match &ctx.user {
                 Some(u) if spec.is_some() => {
                     engine

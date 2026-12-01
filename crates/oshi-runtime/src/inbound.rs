@@ -329,14 +329,27 @@ impl Engine {
             let asleep = here && self.her_asleep(now);
             if !here || asleep {
                 reply = false;
-                let key = if asleep {
-                    "engine-novel-asleep"
-                } else {
-                    "engine-novel-not-here"
-                };
                 let name = cfg.character.name.clone();
-                accepted.notice =
-                    Some(i18n.t_args(Some(&user.locale), key, &[("name", name.as_str())]));
+                // Still on the way somewhere: say where to.
+                let going = match self.user_trip(uid).await? {
+                    Some(t) if !here => self.scene(&t.to).map(|s| s.name),
+                    _ => None,
+                };
+                accepted.notice = Some(match going {
+                    Some(place) => i18n.t_args(
+                        Some(&user.locale),
+                        "engine-novel-on-the-way",
+                        &[("name", name.as_str()), ("place", place.as_str())],
+                    ),
+                    None => {
+                        let key = if asleep {
+                            "engine-novel-asleep"
+                        } else {
+                            "engine-novel-not-here"
+                        };
+                        i18n.t_args(Some(&user.locale), key, &[("name", name.as_str())])
+                    }
+                });
             }
         }
 

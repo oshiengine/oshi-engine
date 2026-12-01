@@ -11,6 +11,7 @@ use chrono::{DateTime, Datelike, Duration, NaiveTime, TimeZone, Utc};
 use oshi_core::feature;
 use oshi_core::ids::UserId;
 use oshi_core::platform::Platform;
+use oshi_core::text::fold_words;
 use oshi_core::tool::{ToolOwner, ToolSpec};
 use oshi_core::user::User;
 use oshi_store::{settings, users};
@@ -50,6 +51,9 @@ pub struct Whereabouts {
     /// Novel mode scene id, when the place is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scene: Option<String>,
+    /// Id of a place she knows, when the words name one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place_id: Option<String>,
     /// Seen: the scene they left, when she could not see where they went.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left: Option<String>,
@@ -159,37 +163,15 @@ pub fn parse_until(text: &str, now: DateTime<Utc>, tz: chrono_tz::Tz) -> Option<
 
 /// The scene whose name or id the place names, e.g. "the park" for Park.
 pub fn scene_for<'a>(place: &str, scenes: &'a [Scene]) -> Option<&'a Scene> {
-    let fold = |s: &str| {
-        s.to_lowercase()
-            .chars()
-            .map(|c| match c {
-                'à' | 'á' | 'â' | 'ä' => 'a',
-                'è' | 'é' | 'ê' | 'ë' => 'e',
-                'ì' | 'í' | 'î' | 'ï' => 'i',
-                'ò' | 'ó' | 'ô' | 'ö' => 'o',
-                'ù' | 'ú' | 'û' | 'ü' => 'u',
-                '-' | '_' => ' ',
-                c => c,
-            })
-            .collect::<String>()
-    };
-    let words = |s: &str| -> Vec<String> {
-        s.split(|c: char| !c.is_alphanumeric())
-            .filter(|w| !w.is_empty())
-            .map(str::to_string)
-            .collect()
-    };
-    let p = words(&fold(place));
+    let p = fold_words(place);
     if p.is_empty() {
         return None;
     }
     // Every word of the scene's name (or id) appears in what they said.
-    let names = |s: &Scene| [fold(&s.name), fold(&s.id)];
     scenes.iter().find(|s| {
-        names(s).iter().any(|n| {
-            let n = words(n);
-            !n.is_empty() && n.iter().all(|w| p.contains(w))
-        })
+        [fold_words(&s.name), fold_words(&s.id)]
+            .iter()
+            .any(|n| !n.is_empty() && n.iter().all(|w| p.contains(w)))
     })
 }
 
@@ -262,11 +244,30 @@ impl Engine {
             .unwrap_or_else(|| self.config().character.tz());
         let until = parse_until(until, now, tz);
         let scenes = self.scenes();
-        let scene = scene_for(&place, &scenes);
+        let places = self.places();
+        // A scene by its name, else a place she knows and the scene at it.
+        // "Home" and "work" are theirs, not hers.
+        let known = oshi_travel::place::role_of(&place)
+            .is_none()
+            .then(|| oshi_travel::place::find(&places, &place))
+            .flatten();
+        let scene = scene_for(&place, &scenes).or_else(|| {
+            let id = known.map(|p| p.id.as_str())?;
+            scenes.iter().find(|s| s.place.as_deref() == Some(id))
+        });
+        let place_id = scene
+            .and_then(|s| s.place.clone())
+            .or_else(|| known.map(|p| p.id.clone()));
+        let name = match (scene, known) {
+            (Some(s), _) => s.name.clone(),
+            (None, Some(p)) => p.name.clone(),
+            (None, None) => place,
+        };
         let w = Whereabouts {
             source: WhereSource::Said,
-            place: Some(scene.map(|s| s.name.clone()).unwrap_or(place)),
+            place: Some(name),
             scene: scene.map(|s| s.id.clone()),
+            place_id,
             left: None,
             platform: Some(platform.clone()),
             at: now,
@@ -352,6 +353,7 @@ impl Engine {
                 source: WhereSource::Seen,
                 place: Some(to.name.clone()),
                 scene: Some(to.id.clone()),
+                place_id: to.place.clone(),
                 left: None,
                 platform: None,
                 at: now,
@@ -368,6 +370,7 @@ impl Engine {
                 source: WhereSource::Seen,
                 place: None,
                 scene: None,
+                place_id: None,
                 left: Some(from.name.clone()),
                 platform: None,
                 at: now,
