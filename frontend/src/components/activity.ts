@@ -2,7 +2,7 @@
 // card with its changes, and the form to plan a new one.
 
 import { api } from "@shared/api";
-import { type Child, expand, fill, flash, h, input } from "@shared/dom";
+import { type Child, collapse, expand, fill, flash, h, input } from "@shared/dom";
 import { fmtDay, fmtTime, t } from "@shared/i18n";
 import { closePopup } from "@shared/popup";
 import { icon } from "../icons";
@@ -28,6 +28,27 @@ export interface ActStep {
   travel?: string | null;
 }
 
+export type GuestStatus = "pending" | "invited" | "yes" | "no" | "maybe" | "no_answer" | "unsent";
+
+export interface Guest {
+  contact_id: string;
+  user_id?: string | null;
+  name: string;
+  status: GuestStatus;
+  invited_at?: string | null;
+  platform?: string | null;
+  answered_at?: string | null;
+}
+
+/** What one of her own events has on top of its activity. */
+export interface EventInfo {
+  kind: string;
+  note: string;
+  origin: "roll" | "owner";
+  outcome?: string | null;
+  guests: Guest[];
+}
+
 export interface Act {
   id: string;
   title: string;
@@ -37,13 +58,50 @@ export interface Act {
   status: "planned" | "running" | "done" | "cancelled";
   steps: ActStep[];
   place?: { id?: string; name: string; scene?: string; home: boolean } | null;
-  with: { user_id: string; name: string }[];
-  decided_by: { by: "her" | "caught" | "admin"; user_id?: string; chat_id?: string; platform?: string };
+  with: { user_id?: string | null; contact_id?: string; name: string }[];
+  decided_by: { by: "her" | "caught" | "admin" | "event"; user_id?: string; chat_id?: string; platform?: string };
   moved_from?: string | null;
   ended_early: boolean;
   summary: string;
   parts: ActPart[];
   current_part: number | null;
+  event?: EventInfo | null;
+}
+
+/** An answer to an invite: its icon and badge colour. */
+export const GUEST: Record<GuestStatus, { icon: string; kind: string }> = {
+  pending: { icon: "hourglass", kind: "muted" },
+  invited: { icon: "send", kind: "info" },
+  yes: { icon: "check", kind: "ok" },
+  no: { icon: "x", kind: "bad" },
+  maybe: { icon: "dot", kind: "warn" },
+  no_answer: { icon: "offline", kind: "muted" },
+  unsent: { icon: "offline", kind: "muted" },
+};
+
+/** Who she invited, one chip each with their answer. */
+export function guestChips(a: Act, onPick?: (g: Guest, el: HTMLElement) => void): HTMLElement | null {
+  const list = a.event?.guests ?? [];
+  if (!list.length) return null;
+  return h(
+    "div.ev-guests",
+    ...list.map((g) => {
+      const look = GUEST[g.status] ?? GUEST.pending;
+      const el = h(
+        `${onPick ? "button" : "span"}.ev-guest.${look.kind}`,
+        {
+          type: onPick ? "button" : undefined,
+          title: `${g.name}: ${t(`ui-ev-guest-${g.status.replace("_", "-")}`)}${g.platform ? ` · ${g.platform}` : ""}`,
+          "data-contact": g.contact_id,
+        },
+        icon(g.user_id ? "user" : "heart"),
+        h("span", g.name),
+        h("span.ev-ans", icon(look.icon), h("span", t(`ui-ev-guest-${g.status.replace("_", "-")}`))),
+      );
+      if (onPick) el.addEventListener("click", () => onPick(g, el));
+      return el;
+    }),
+  );
 }
 
 /** Kinds she can pick, with the usual minutes (same as her tool). */
@@ -61,7 +119,7 @@ export const KINDS: [string, number][] = [
 ];
 
 const MODE_ICON: Record<string, string> = { walk: "walk", bike: "bike", motorbike: "motorbike", car: "car", transit: "transit", taxi: "taxi" };
-const BY_ICON: Record<string, string> = { her: "heart", caught: "spark", admin: "user" };
+const BY_ICON: Record<string, string> = { her: "heart", caught: "spark", admin: "user", event: "star" };
 const ms = (iso: string) => new Date(iso).getTime();
 
 function partIcon(p: ActPart): string {
@@ -177,6 +235,24 @@ function partPopover(a: Act, p: ActPart, anchor: HTMLElement, onChanged: (a: Act
   field.select();
 }
 
+/** Small popover over a guest: set their answer by hand. */
+function guestPopover(a: Act, g: Guest, anchor: HTMLElement, onChanged: (a: Act, note: string) => void) {
+  const host = h("div.ap-pop");
+  const choices: GuestStatus[] = ["yes", "maybe", "no"];
+  const seg: HTMLElement = segmented(
+    choices.map((c) => ({ value: c, icon: GUEST[c].icon, label: t(`ui-ev-guest-${c}`) })),
+    g.status,
+    (v): Promise<boolean> =>
+      act(seg, async () => {
+        const r = await api.patch<{ event: Act; notes: string[] }>(`/v1/character/events/${a.id}`, { answers: [{ contact_id: g.contact_id, status: v }] });
+        closePopup();
+        onChanged(r.event, "");
+      }, host),
+  );
+  fill(host, h("div.ap-pop-h", icon(g.user_id ? "user" : "heart"), h("b", g.name)), h("div.muted", t("ui-ev-set-answer")), seg);
+  openPopover(anchor, host, { cls: "ap-popover" });
+}
+
 /** Local `YYYY-MM-DDTHH:MM` of `iso` in `tz`, for a datetime-local field. */
 function localInput(iso: string, tz: string): string {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(iso));
@@ -200,7 +276,11 @@ function whenText(v: string): string {
  * One activity: what, when, where and with whom, its parts, and the
  * changes that still make sense (move, length, call off or stop).
  */
-export function activityCard(a0: Act, tz: string, opts: { writable: boolean; compact?: boolean; onChanged?: (a: Act) => void } = { writable: false }): HTMLElement {
+export function activityCard(
+  a0: Act,
+  tz: string,
+  opts: { writable: boolean; compact?: boolean; onChanged?: (a: Act) => void; onDeleted?: (a: Act) => void } = { writable: false },
+): HTMLElement {
   const root = h("article.ac");
   const note = h("div.ac-note");
   let a = a0;
@@ -222,11 +302,17 @@ export function activityCard(a0: Act, tz: string, opts: { writable: boolean; com
     const meta: Child[] = [
       h("span.ac-when", icon("clock"), `${fmtDay(a.start)} ${fmtTime(a.start, tz)}–${fmtTime(a.end, tz)}`),
       a.place ? chip(a.place.name, { icon: a.place.home ? "chores" : "pin", title: a.place.scene ? t("ui-act-scene", { scene: a.place.scene }) : undefined }) : null,
-      ...a.with.map((w) => h("a.chip.ac-with", { href: `#users/${w.user_id}` }, icon("user"), h("span", w.name))),
-      h("span.ac-by", { title: t(`ui-act-by-${a.decided_by.by}`) }, icon(BY_ICON[a.decided_by.by] ?? "user"), a.decided_by.platform ? h("span", a.decided_by.platform) : null),
+      // An event lists its guests with their answers below instead.
+      ...(a.event ? [] : a.with).map((w) =>
+        w.user_id ? h("a.chip.ac-with", { href: `#users/${w.user_id}` }, icon("user"), h("span", w.name)) : chip(w.name, { icon: "heart" }),
+      ),
+      a.event
+        ? h("span.ac-by.ev-kind", { title: t("ui-act-by-event") }, icon("star"), h("span", t(`ui-ev-kind-${a.event.kind}`)))
+        : h("span.ac-by", { title: t(`ui-act-by-${a.decided_by.by}`) }, icon(BY_ICON[a.decided_by.by] ?? "user"), a.decided_by.platform ? h("span", a.decided_by.platform) : null),
       a.moved_from ? h("span.ac-moved.muted", { title: t("ui-act-moved-from") }, icon("undo"), h("s", fmtTime(a.moved_from, tz))) : null,
     ];
     const actions: Child[] = [];
+    const ev = a.event;
     if (open && a.status === "planned") {
       const when = input({ type: "datetime-local", value: localInput(stay, tz), class: "ac-at", title: t("ui-act-move") });
       when.addEventListener("change", () => {
@@ -268,6 +354,25 @@ export function activityCard(a0: Act, tz: string, opts: { writable: boolean; com
         }),
       );
     }
+    if (ev && opts.writable) {
+      if (!open) actions.push(h("span.grow"));
+      actions.push(
+        confirmButton(t("ui-ev-delete"), "trash", async () => {
+          await api.del(`/v1/character/events/${a.id}`);
+          await collapse(root);
+          root.remove();
+          opts.onDeleted?.(a);
+        }),
+      );
+    }
+    const pick = ev && opts.writable && a.status === "planned" ? (g: Guest, el: HTMLElement) => guestPopover(a, g, el, changed) : undefined;
+    const evRows: Child[] = ev
+      ? [
+          ev.note ? h("div.ev-note", icon("info"), h("span", ev.note)) : null,
+          guestChips(a, pick),
+          ev.outcome ? h("blockquote.ev-outcome", { title: t("ui-ev-outcome") }, icon("heart"), h("span", ev.outcome)) : null,
+        ]
+      : [];
     fill(
       root,
       h(
@@ -278,6 +383,7 @@ export function activityCard(a0: Act, tz: string, opts: { writable: boolean; com
       ),
       partsBar(a, tz, { labels: !opts.compact, onPick: open ? (p, el) => partPopover(a, p, el, changed) : undefined }),
       liveLine(a, tz),
+      ...evRows,
       opts.compact || !actions.length ? null : h("div.ac-actions", ...actions),
       note,
     );

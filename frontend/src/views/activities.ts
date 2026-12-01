@@ -3,9 +3,9 @@
 
 import { api, qs } from "@shared/api";
 import { expand, fill, flash, h, input } from "@shared/dom";
-import { fmtTime, t } from "@shared/i18n";
+import { fmtDay, fmtTime, t } from "@shared/i18n";
 import { type Act, activityCard, activityForm } from "../components/activity";
-import { btn, card, empty, errorLine, formToggle } from "../components/controls";
+import { act, btn, card, empty, errorLine, formToggle } from "../components/controls";
 import { setServerNow } from "../components/time";
 import { icon } from "../icons";
 import { can } from "../session";
@@ -18,6 +18,54 @@ interface Entry {
   kind: string;
   label: string;
   activity?: Act;
+}
+
+interface Roll {
+  date: string;
+  at: string;
+  chance: number;
+  draw: number;
+  plan: boolean;
+  capped: boolean;
+  done: boolean;
+}
+
+interface EventList {
+  now: string;
+  events: Act[];
+  roll: Roll;
+  enabled: boolean;
+  per_week: number;
+  max_per_week: number;
+}
+
+/**
+ * Today's roll as a bar: the filled part is the chance, the mark is where
+ * the day's draw fell once she decided. A mark inside the fill is a yes.
+ */
+function rollBar(r: Roll, tz: string, enabled: boolean): HTMLElement {
+  const pct = Math.round(r.chance * 100);
+  const text = !enabled
+    ? t("ui-ev-roll-off")
+    : !r.done
+      ? t("ui-ev-roll-later", { time: fmtTime(r.at, tz) })
+      : r.plan
+        ? t("ui-ev-roll-yes")
+        : r.capped
+          ? t("ui-ev-roll-capped")
+          : t("ui-ev-roll-no");
+  const mark = r.done && enabled ? h(`span.ev-draw${r.plan ? ".hit" : ""}`, { style: { "--s": String(Math.min(1, r.draw)) } }) : null;
+  return h(
+    `div.ev-roll${enabled ? "" : ".off"}${r.done ? ".done" : ""}`,
+    h("div.ev-roll-l", icon(r.done && r.plan ? "check" : r.done ? "x" : "clock"), h("span", text)),
+    h(
+      "div.ev-dice",
+      { title: t("ui-ev-chance", { pct }) },
+      h("span.ev-fill", { style: { "--s": String(enabled ? r.chance : 0) } }),
+      mark,
+      h("span.ev-pct", `${pct}%`),
+    ),
+  );
 }
 
 function isoDay(d: Date): string {
@@ -53,7 +101,7 @@ export async function activities(ctx: ViewCtx): Promise<ViewResult> {
     setServerNow(r.now);
     cards.clear();
     const mk = (a: Act) => {
-      const c = activityCard(a, tz, { writable, onChanged: () => loadHistory() });
+      const c = activityCard(a, tz, { writable, onChanged: () => loadHistory(), onDeleted: () => loadOpen() });
       cards.set(a.id, c);
       return c;
     };
@@ -83,6 +131,30 @@ export async function activities(ctx: ViewCtx): Promise<ViewResult> {
     fill(formHost, form);
     addBtn = formToggle(formHost, form.querySelector("input") as HTMLElement, t("ui-act-new"));
   }
+
+  // ---- her own events ----------------------------------------------------------
+  const rollHost = h("div.ev-roll-host");
+  const evNote = h("div.ac-note");
+  const loadRoll = async () => {
+    const r = await api.get<EventList>("/v1/character/events");
+    fill(rollHost, rollBar(r.roll, tz, r.enabled));
+  };
+  const planBtn: HTMLButtonElement | null = writable
+    ? btn(t("ui-ev-plan-now"), "spark", (): Promise<boolean> =>
+        act(planBtn as HTMLButtonElement, async () => {
+          const r = await api.post<{ event: Act | null; dropped: string | null; notes: string[] }>("/v1/character/events", {});
+          if (r.event) {
+            const [d, at] = [fmtDay(r.event.start), fmtTime(r.event.start, tz)];
+            fill(evNote, icon("check"), h("span", [t("ui-ev-planned", { title: r.event.title, day: d, time: at }), ...r.notes].join(" ")));
+            await loadOpen(r.event.id);
+          } else {
+            fill(evNote, icon("alert"), h("span", t("ui-ev-dropped", { why: r.dropped ?? "" })));
+            flash(evNote, "shake");
+          }
+          expand(evNote);
+        }, evNote),
+      { kind: "primary", title: t("ui-ev-plan-now-hint") })
+    : null;
 
   // ---- history ----------------------------------------------------------------
   const histHost = h("div.acts-hist");
@@ -133,10 +205,11 @@ export async function activities(ctx: ViewCtx): Promise<ViewResult> {
   const prev = btn(null, "left", () => loadHistory(shiftDay(date.value, -1)), { title: t("ui-prev-day") });
   const next = btn(null, "right", () => loadHistory(shiftDay(date.value, 1)), { title: t("ui-next-day") });
 
-  await Promise.all([loadOpen(), loadHistory(ctx.params[0] === "day" ? ctx.params[1] : undefined)]);
+  await Promise.all([loadOpen(), loadRoll().catch((e) => fill(rollHost, errorLine(e))), loadHistory(ctx.params[0] === "day" ? ctx.params[1] : undefined)]);
 
   ctx.on("activity_changed", async (ev) => {
     await loadOpen(String(ev.id ?? ""));
+    loadRoll().catch(() => undefined);
     if (!shownDay || shownDay === todayIso) loadHistory();
   });
   // A running one moves from "planned" to "now" on its own clock.
@@ -148,6 +221,7 @@ export async function activities(ctx: ViewCtx): Promise<ViewResult> {
       "div.panel.stack",
       { "data-id": "now" },
       card(t("ui-act-now-title"), { icon: "play", cls: "acts-now" }, curHost),
+      card(t("ui-ev-title"), { icon: "star", cls: "acts-ev", actions: [planBtn] }, rollHost, evNote),
       card(t("ui-act-planned"), { icon: "calendar", cls: "scroll acts-planned", actions: [count, addBtn] }, notesHost, formHost, planHost),
     ),
     h(

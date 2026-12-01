@@ -13,7 +13,7 @@ export interface Block {
   end: string;
   label: string;
   /** Part of one of her activities, which takes the plan's place here. */
-  planned?: { id: string; title: string; step: number | null; travel: boolean; scene?: string; away: boolean } | null;
+  planned?: { id: string; title: string; step: number | null; travel: boolean; scene?: string; away: boolean; event?: boolean } | null;
   /** Part of a block of her week; blocks with neither were filled in. */
   fixed?: { id: string; title: string; travel?: boolean } | null;
 }
@@ -34,14 +34,14 @@ export function planLegend(): HTMLElement {
 }
 
 /** Runs of blocks that belong to the same activity: id, title, start, end. */
-function activityRuns(plan: Plan): { id: string; title: string; start: string; end: string }[] {
-  const out: { id: string; title: string; start: string; end: string }[] = [];
+function activityRuns(plan: Plan): { id: string; title: string; start: string; end: string; event: boolean }[] {
+  const out: { id: string; title: string; start: string; end: string; event: boolean }[] = [];
   for (const b of plan.blocks) {
     const p = b.planned;
     if (!p) continue;
     const last = out[out.length - 1];
     if (last && last.id === p.id && last.end === b.start) last.end = b.end;
-    else out.push({ id: p.id, title: p.title, start: b.start, end: b.end });
+    else out.push({ id: p.id, title: p.title, start: b.start, end: b.end, event: !!p.event });
   }
   return out;
 }
@@ -98,13 +98,13 @@ export function timeline(plan: Plan, opts: { compact?: boolean; onPick?: (b: Blo
         "div.tl-acts",
         ...runs.map((r) =>
           h(
-            opts.actHref ? "a.tl-act" : "span.tl-act",
+            `${opts.actHref ? "a" : "span"}.tl-act${r.event ? ".ev" : ""}`,
             {
               href: opts.actHref,
               style: { "--s": String(frac(r.start)), "--d": String(frac(r.end) - frac(r.start)) },
-              title: `${fmtTime(r.start, plan.timezone)}–${fmtTime(r.end, plan.timezone)}  ${r.title}`,
+              title: `${fmtTime(r.start, plan.timezone)}–${fmtTime(r.end, plan.timezone)}  ${r.title}${r.event ? ` · ${t("ui-ev-one")}` : ""}`,
             },
-            icon("flag"),
+            icon(r.event ? "star" : "flag"),
             h("span", r.title),
           ),
         ),
@@ -136,9 +136,9 @@ export function agenda(plan: Plan, opts: { actHref?: string; onPick?: (b: Block)
     if (run)
       items.push(
         h(
-          opts.actHref ? "a.ag-act" : "div.ag-act",
-          { href: opts.actHref },
-          icon("flag"),
+          `${opts.actHref ? "a" : "div"}.ag-act${run.event ? ".ev" : ""}`,
+          { href: opts.actHref, title: run.event ? t("ui-ev-one") : undefined },
+          icon(run.event ? "star" : "flag"),
           h("b", run.title),
           h("span.muted", `${fmtTime(run.start, plan.timezone)}–${fmtTime(run.end, plan.timezone)}`),
         ),

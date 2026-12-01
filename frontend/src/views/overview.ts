@@ -7,7 +7,7 @@ import { avatar, badge, card, chip, dot, empty, moduleProblemText } from "../com
 import { bar, dominantEmotion, emotionBars, moodFace } from "../components/meters";
 import { type PlatformState, applyEvent, avatarDot, best, lastSeen, platformMark, stateLabel } from "../components/people";
 import { ago, countdown, now, setServerNow } from "../components/time";
-import { type Act, partsBar } from "../components/activity";
+import { type Act, guestChips, partsBar } from "../components/activity";
 import { type Plan, agenda, blockAt, timeline } from "../components/timeline";
 import { icon } from "../icons";
 import { can, levelAtLeast } from "../session";
@@ -82,6 +82,7 @@ export async function overview(ctx: ViewCtx): Promise<HTMLElement> {
           countdown(a.end, { total: new Date(a.end).getTime() - new Date(a.start).getTime() }),
         ),
         partsBar(a, tz),
+        guestChips(a),
       );
     } else if (b) {
       cur = h(
@@ -100,7 +101,7 @@ export async function overview(ctx: ViewCtx): Promise<HTMLElement> {
             "div.act-next",
             icon("right"),
             h("span.muted", t("ui-overview-next")),
-            nextAct ? icon("flag") : icon(next.activity),
+            nextAct ? icon(nextAct.event ? "star" : "flag") : icon(next.activity),
             h("span", nextAct ? nextAct.summary : next.label),
             h("span.muted", fmtTime(next.start, tz)),
           )

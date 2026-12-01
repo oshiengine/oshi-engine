@@ -2825,6 +2825,155 @@ label.in > .pw {
   display: none;
 }
 
+.ev-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.ev-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.ev-note .icon,
+.ev-outcome .icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin-top: 2px;
+}
+.ev-guests {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ev-guest {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  transition: border-color var(--speed), transform var(--speed);
+}
+button.ev-guest {
+  cursor: pointer;
+}
+button.ev-guest:hover,
+button.ev-guest:focus-visible {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+.ev-guest .icon {
+  width: 13px;
+  height: 13px;
+}
+.ev-ans {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  background: var(--line);
+  color: var(--muted);
+}
+.ev-guest.ok .ev-ans {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.ev-guest.bad .ev-ans {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+.ev-guest.warn .ev-ans {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.ev-guest.info .ev-ans {
+  background: var(--info-soft);
+  color: var(--info);
+}
+.ev-outcome {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--r-s);
+  background: var(--accent-soft);
+  font-size: 13px;
+  font-style: italic;
+  animation: rise 200ms ease-out;
+}
+.ev-roll {
+  display: grid;
+  gap: 6px;
+}
+.ev-roll-l {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.ev-roll-l .icon {
+  width: 14px;
+  height: 14px;
+}
+.ev-roll.off {
+  opacity: 0.6;
+}
+.ev-dice {
+  position: relative;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+.ev-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(var(--s) * 100%);
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+  transition: width 400ms ease-out;
+}
+.ev-draw {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--s) * 100%);
+  width: 3px;
+  margin-left: -1px;
+  background: var(--muted);
+  animation: rise 300ms ease-out;
+}
+.ev-draw.hit {
+  background: var(--accent);
+}
+.ev-pct {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.acts-ev .card-actions .btn {
+  white-space: nowrap;
+}
+.tl-act.ev,
+.ag-act.ev {
+  color: var(--accent);
+}
+
 .af {
   display: grid;
   gap: 10px;
@@ -2976,6 +3125,9 @@ a.act-cur {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .ev-fill,
+  .ev-draw,
+  .ev-outcome,
   .ap-done,
   .ap-now,
   .af {

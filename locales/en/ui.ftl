@@ -980,6 +980,7 @@ ui-act-scene = Novel scene: { $scene }
 ui-act-by-her = She decided it in a chat
 ui-act-by-caught = She agreed to it in a chat
 ui-act-by-admin = Planned here
+ui-act-by-event = One of her own events
 ui-act-moved-from = First planned for
 ui-act-move = Move
 ui-act-length = Time there
@@ -994,6 +995,38 @@ ui-act-free = free time
 ui-act-trip-added = way there and back added for a place she knows
 ui-act-add-step = Part
 ui-act-create = Plan it
+
+# Her own events (Activities view)
+ui-ev-title = Her own plans
+ui-ev-one = One of her own events
+ui-ev-plan-now = Plan one now
+ui-ev-plan-now-hint = She picks something for her free time in the next days, as she would when her day's roll says yes
+ui-ev-planned = She planned { $title }, { $day } at { $time }.
+ui-ev-dropped = Nothing planned: { $why }
+ui-ev-roll-yes = Today she decided to plan something
+ui-ev-roll-no = Today she did not feel like planning anything
+ui-ev-roll-capped = Her week has enough plans of her own already
+ui-ev-roll-later = She decides about today around { $time }
+ui-ev-roll-off = Her own plans are off in the settings
+ui-ev-chance = Chance today: { $pct }%
+ui-ev-delete = Delete
+ui-ev-outcome = How it went, in her words. It reaches memory only when she tells someone.
+ui-ev-set-answer = Their answer
+ui-ev-guest-pending = to ask
+ui-ev-guest-invited = asked
+ui-ev-guest-yes = coming
+ui-ev-guest-no = not coming
+ui-ev-guest-maybe = maybe
+ui-ev-guest-no-answer = no answer
+ui-ev-guest-unsent = not asked
+ui-ev-kind-social = Social
+ui-ev-kind-family = Family
+ui-ev-kind-hobby = Hobby
+ui-ev-kind-errand = Errand
+ui-ev-kind-appointment = Appointment
+ui-ev-kind-culture = Culture
+ui-ev-kind-sport = Sport
+ui-ev-kind-trip = Trip
 
 # Her week (Character view)
 ui-character-her = Her
