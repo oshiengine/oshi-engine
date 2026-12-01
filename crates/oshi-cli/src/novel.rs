@@ -173,6 +173,23 @@ pub enum AvatarCmd {
     Remove {
         id: String,
     },
+    /// Runtimes that draw avatars and whether they are installed
+    Runtimes,
+    /// Spine runtimes: --fetch the ones her avatars need, or --file to upload a build
+    Spine {
+        /// Download the pinned official builds
+        #[arg(long)]
+        fetch: bool,
+        /// Agree to the Spine Runtimes License, needed once
+        #[arg(long)]
+        accept_license: bool,
+        /// Only this version (major.minor, e.g. 4.2); with --file it is required
+        #[arg(long)]
+        version: Option<String>,
+        /// Upload spine-webgl.js from disk
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
     /// Cubism Core: show status, --fetch it from Live2D, or --file to upload a copy
     Core {
         /// Download it from avatar.core_url
@@ -194,6 +211,34 @@ fn names(v: &Value, key: &str) -> Vec<String> {
         .flatten()
         .filter_map(|e| e.as_str().map(str::to_string))
         .collect()
+}
+
+fn print_runtimes(v: &Value) {
+    if let Some(core) = v.get("cubism_core") {
+        let state = if core["installed"].as_bool() == Some(true) {
+            oshi_i18n::t("cli-avatar-installed")
+        } else {
+            oshi_i18n::t("cli-avatar-missing")
+        };
+        println!("  {:<12} {state}", "cubism-core");
+    }
+    for b in v["spine"]["builds"].as_array().into_iter().flatten() {
+        let state = if b["installed"].is_null() {
+            oshi_i18n::t("cli-avatar-missing")
+        } else {
+            oshi_i18n::t("cli-avatar-installed")
+        };
+        let needed = if b["needed"].as_bool() == Some(true) {
+            "*"
+        } else {
+            " "
+        };
+        println!(
+            "{needed} {:<12} {:<14} {state}",
+            format!("spine-{}", s(b, "/version")),
+            s(b, "/build")
+        );
+    }
 }
 
 pub async fn avatar(api: &Api, c: AvatarCmd) -> anyhow::Result<()> {
@@ -261,6 +306,50 @@ pub async fn avatar(api: &Api, c: AvatarCmd) -> anyhow::Result<()> {
         AvatarCmd::Remove { id } => {
             let _: Value = api.delete(&format!("/v1/avatars/{id}")).await?;
             println!("{}", oshi_i18n::t("cli-avatar-removed"));
+        }
+        AvatarCmd::Runtimes => {
+            let v: Value = api.get("/v1/avatars/runtimes").await?;
+            print_runtimes(&v);
+        }
+        AvatarCmd::Spine {
+            fetch,
+            accept_license,
+            version,
+            file,
+        } => {
+            let v: Value = if let Some(f) = file {
+                let Some(ver) = version else {
+                    anyhow::bail!(oshi_i18n::t("cli-avatar-spine-version"));
+                };
+                let bytes = std::fs::read(&f).with_context(|| format!("read {}", f.display()))?;
+                let q = if accept_license {
+                    "?accept_license=true"
+                } else {
+                    ""
+                };
+                api.put_bytes(
+                    &format!("/v1/avatars/runtimes/spine/{ver}{q}"),
+                    bytes,
+                    "text/javascript",
+                )
+                .await?
+            } else if fetch {
+                let st: Value = api.get("/v1/avatars/runtimes").await?;
+                if !accept_license && st["spine"]["accepted"].is_null() {
+                    anyhow::bail!(oshi_i18n::ta(
+                        "cli-avatar-spine-license",
+                        &[("url", &s(&st, "/spine/license_url"))]
+                    ));
+                }
+                let mut body = json!({ "accept_license": accept_license });
+                if let Some(v) = version {
+                    body["versions"] = json!([v]);
+                }
+                api.post("/v1/avatars/runtimes/spine/fetch", &body).await?
+            } else {
+                api.get::<Value>("/v1/avatars/runtimes").await?["spine"].clone()
+            };
+            print_runtimes(&json!({ "spine": v }));
         }
         AvatarCmd::Core {
             fetch,

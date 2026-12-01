@@ -141,6 +141,11 @@ POST     /v1/avatars/runtimes/cubism-core/fetch   owner: {"accept_license": true
 PUT      /v1/avatars/runtimes/cubism-core      owner: raw live2dcubismcore.min.js body
 DELETE   /v1/avatars/runtimes/cubism-core      admin
 GET      /v1/avatars/runtimes/cubism-core.js   public: Cubism Core for the browser
+POST     /v1/avatars/runtimes/spine/fetch      owner: {"accept_license"?, "versions"?} pinned official Spine builds
+PUT      /v1/avatars/runtimes/spine/{version}  owner: raw spine-webgl.js body, ?accept_license=true
+DELETE   /v1/avatars/runtimes/spine/{version}  admin
+GET      /v1/avatars/runtimes/spine-{v}.js     public: a Spine build for the browser
+PUT      /v1/avatars/{id}/rig                  admin: names the browser read from binary Spine skeletons
 GET/POST /v1/live2d/models, GET/PATCH/DELETE /v1/live2d/models/{id}, GET /v1/live2d/active,
 GET      /v1/live2d/files/…, /v1/live2d/core, /v1/live2d/core/fetch, /v1/live2d/core.js
                                                the routes of before 0.16, kept for older clients (novel.md)

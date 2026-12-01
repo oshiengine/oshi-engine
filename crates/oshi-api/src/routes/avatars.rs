@@ -183,10 +183,14 @@ pub async fn active(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Val
     let enabled = enabled_for(&s, &auth).await?;
     let core = s.engine.cubism_core_status();
     let mut v = match s.engine.avatar_active_view("/v1/avatars/files/").await? {
-        Some(a) => serde_json::to_value(a).map_err(Error::from)?,
-        None => json!({ "model": null }),
+        Some(a) => {
+            let need = s.engine.avatar_runtime(&a.model);
+            let mut v = serde_json::to_value(a).map_err(Error::from)?;
+            v["runtime"] = serde_json::to_value(need).map_err(Error::from)?;
+            v
+        }
+        None => json!({ "model": null, "runtime": null }),
     };
-    v["runtime"] = json!({ "id": "cubism-core", "installed": core.installed, "url": core.url });
     v["enabled"] = json!(enabled);
     v["core"] = json!({ "installed": core.installed, "url": core.url });
     Ok(Json(v))
@@ -242,7 +246,88 @@ pub async fn file(
 /// Every runtime with its state.
 pub async fn runtimes(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
     auth.require(Scope::CharacterRead)?;
-    to_json(json!({ "cubism_core": s.engine.cubism_core_status() }))
+    to_json(json!({
+        "cubism_core": s.engine.cubism_core_status(),
+        "spine": s.engine.spine_status().await,
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct SpineFetchBody {
+    #[serde(default)]
+    accept_license: bool,
+    /// `major.minor` versions; all the avatars need when left out.
+    versions: Option<Vec<String>>,
+}
+
+/// Downloads the pinned Spine builds. The first call must accept the
+/// Spine Runtimes License; it is remembered.
+pub async fn spine_fetch(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Json(b): Json<SpineFetchBody>,
+) -> ApiResult<Json<Value>> {
+    require_owner(&auth)?;
+    if b.accept_license {
+        s.engine.spine_accept_license().await?;
+    }
+    to_json(s.engine.spine_fetch(b.versions).await?)
+}
+
+#[derive(Deserialize)]
+pub struct SpinePutQuery {
+    #[serde(default)]
+    accept_license: bool,
+}
+
+/// Raw `spine-webgl.js` of one version, for installs without internet access.
+pub async fn spine_put(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(version): Path<String>,
+    Query(q): Query<SpinePutQuery>,
+    headers: HeaderMap,
+    body: Body,
+) -> ApiResult<Response> {
+    require_owner(&auth)?;
+    if q.accept_license {
+        s.engine.spine_accept_license().await?;
+    }
+    if s.engine.spine_license().await.is_none() {
+        return Err(ApiError(Error::invalid(format!(
+            "accept the Spine Runtimes License ({}) with ?accept_license=true",
+            oshi_runtime::avatar::runtimes::SPINE_LICENSE_URL
+        ))));
+    }
+    let max = 4 << 20;
+    let Some(bytes) = read_body(&headers, body, max).await else {
+        return Ok(too_large("the Spine runtime", max));
+    };
+    let st = s.engine.spine_install(&version, bytes, None).await?;
+    Ok(to_json(st)?.into_response())
+}
+
+pub async fn spine_delete(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(version): Path<String>,
+) -> ApiResult<Json<Value>> {
+    require_admin(&auth)?;
+    to_json(json!({ "deleted": s.engine.spine_remove(&version).await? }))
+}
+
+/// `/v1/avatars/runtimes/{file}`: `spine-4.2.js` and the other scripts.
+pub async fn runtime_js(
+    State(s): State<ApiState>,
+    Path(file): Path<String>,
+) -> ApiResult<Response> {
+    let nf = || ApiError(Error::not_found("no such runtime"));
+    let name = file.strip_suffix(".js").ok_or_else(nf)?;
+    if name == "cubism-core" {
+        return Ok(script(s.engine.cubism_core_bytes().await?));
+    }
+    let version = name.strip_prefix("spine-").ok_or_else(nf)?;
+    Ok(script(s.engine.spine_script(version).await?))
 }
 
 pub async fn core_status(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
@@ -313,6 +398,7 @@ pub(crate) fn script(bytes: Vec<u8>) -> Response {
     resp
 }
 
+/// `/v1/live2d/core.js`, as before 0.16.
 pub async fn core_js(State(s): State<ApiState>) -> ApiResult<Response> {
     Ok(script(s.engine.cubism_core_bytes().await?))
 }

@@ -184,6 +184,14 @@ The engine checks it looks like Cubism Core (text, names `Live2DCubismCore`, at 
 
 Cubism Core compiles WebAssembly, so pages of the novel part get `script-src 'self' 'wasm-unsafe-eval'`. Other parts keep `script-src 'self'`.
 
+Spine plays each version on its own official `spine-webgl` build, since Spine data loads only in a runtime with the same major and minor version. The builds are under the Spine Runtimes License (`https://esotericsoftware.com/spine-runtimes-license`), which lets software use them only for people who hold their own Spine Editor license, so they are never shipped either:
+
+- `POST /v1/avatars/runtimes/spine/fetch {"accept_license": true, "versions"?: ["4.2"]}` (owner) records that the owner accepted the license, then downloads the builds the imported avatars need (or the versions named). Once accepted, later calls need no `accept_license`, and an import that needs a version not yet there fetches it in the background. CLI: `oshi avatar spine --fetch --accept-license [--version 4.2]`.
+- Each version is pinned to one build with its sha256 in the engine (`SPINE_BUILDS` in `crates/oshi-runtime/src/avatar/runtimes.rs`): 3.6, 3.7 and 3.8 from a commit of their branch on GitHub (`spine-ts/build/spine-webgl.js`), 4.0, 4.1 and 4.2 from the npm package `@esotericsoftware/spine-webgl` (`dist/iife/spine-webgl.js` inside the tarball). A download whose sha256 differs is refused and nothing is stored. Newer versions are added there as games move to them.
+- Offline: `PUT /v1/avatars/runtimes/spine/{version}?accept_license=true` with the script as the raw body (`oshi avatar spine --file spine-webgl.js --version 4.2 --accept-license`). An upload only has to look like a spine-webgl build; its status says whether it is the pinned one (`pinned`).
+
+They are kept in `<data>/runtimes/spine-<version>/` and served at `GET /v1/avatars/runtimes/spine-<version>.js` without a key. `GET /v1/avatars/runtimes` lists every build with `installed` (size, sha256, source, `pinned`), `needed` (an imported avatar uses it) and the license acceptance. None of the builds uses `eval` or `new Function` (the live test checks), so the page CSP stays as it is.
+
 ## Events
 
 The novel client opens `GET /v1/events?token=<user key>` (WebSocket). A user key gets its own `message_outbound` and `typing`, `presence`, and the `scene_changed` and `animation` events sent to its user, nothing about other users. An owner or admin login that plays adds `&mine=true` to get only its own user's events.
@@ -290,12 +298,16 @@ PUT    /v1/avatars/{id}/rig            admin   {"skeletons": {id: Rig}} → Avat
 DELETE /v1/avatars/{id}                admin   {"deleted": true}
 GET    /v1/avatars/active              character:read   ActiveAvatar
 GET    /v1/avatars/files/{token}/{*path}   public, signed
-GET    /v1/avatars/runtimes            character:read   {"cubism_core": CoreStatus}
+GET    /v1/avatars/runtimes            character:read   {"cubism_core": CoreStatus, "spine": SpineStatus}
 GET    /v1/avatars/runtimes/cubism-core          character:read   CoreStatus
 POST   /v1/avatars/runtimes/cubism-core/fetch    owner   {"accept_license": true} → CoreStatus
 PUT    /v1/avatars/runtimes/cubism-core          owner   raw file → CoreStatus
 DELETE /v1/avatars/runtimes/cubism-core          admin   {"deleted": bool}
 GET    /v1/avatars/runtimes/cubism-core.js       public
+POST   /v1/avatars/runtimes/spine/fetch          owner   {"accept_license"?, "versions"?} → SpineStatus
+PUT    /v1/avatars/runtimes/spine/{version}      owner   raw file, ?accept_license=true → SpineStatus
+DELETE /v1/avatars/runtimes/spine/{version}      admin   {"deleted": bool}
+GET    /v1/avatars/runtimes/spine-{version}.js   public
 ```
 
 ```json
@@ -329,16 +341,28 @@ ActiveAvatar:
  "expires_at": "2026-11-30T18:00:00Z",
  "scale": 1.0, "idle_motion_group": "Idle", "emotion_expressions": {"joy": "smile"},
  "enabled": true,
- "runtime": {"id": "cubism-core", "installed": true, "url": "/v1/avatars/runtimes/cubism-core.js"},
+ "runtime": {"installed": true, "license_url": "https://www.live2d.com/eula/…",
+             "scripts": [{"id": "cubism-core", "url": "/v1/avatars/runtimes/cubism-core.js", "installed": true}]},
  "core": {"installed": true, "url": "/v1/avatars/runtimes/cubism-core.js"}}
 
 CoreStatus:
 {"installed": true, "size": 207155, "sha256": "25ae…", "installed_at": "…",
  "source_url": "https://cubism.live2d.com/…", "url": "/v1/avatars/runtimes/cubism-core.js",
  "fetch_url": "https://cubism.live2d.com/…", "license_url": "https://www.live2d.com/eula/…"}
+
+SpineStatus:
+{"license_url": "https://esotericsoftware.com/spine-runtimes-license",
+ "accepted": {"accepted_at": "…", "url": "…"} | null,
+ "builds": [{"version": "4.2", "build": "4.2.120", "url": "https://registry.npmjs.org/…",
+             "sha256": "98e1…", "binary": true, "needed": true,
+             "script_url": "/v1/avatars/runtimes/spine-4.2.js",
+             "installed": {"size": 554544, "sha256": "98e1…", "installed_at": "…",
+                           "source_url": "https://registry.npmjs.org/…", "pinned": true} | null}]}
 ```
 
-Without an active avatar `/v1/avatars/active` answers `{"model": null, "enabled", "runtime", "core"}`. `enabled` is the `avatar` feature of the key's user (true for admin keys without a user). `idle_motion_group` is the avatar's own idle when it has one.
+`runtime.scripts` lists what the page loads before it draws the avatar, in order: Cubism Core for Live2D, one `spine-<version>` per Spine version of the skeletons that are shown. `binary` says whether a build reads `.skel` files.
+
+Without an active avatar `/v1/avatars/active` answers `{"model": null, "runtime": null, "enabled", "core"}`. `enabled` is the `avatar` feature of the key's user (true for admin keys without a user). `idle_motion_group` is the avatar's own idle when it has one.
 
 The routes of before 0.16 stay for older clients: `GET`/`POST /v1/live2d/models` (the list holds Live2D avatars only), `GET`/`PATCH`/`DELETE /v1/live2d/models/{id}`, `GET /v1/live2d/active` (the active avatar when it is a Live2D model, with file URLs under `/v1/live2d/files/` and `core.url` `/v1/live2d/core.js`), `GET /v1/live2d/files/{token}/{*path}`, `GET`/`PUT`/`DELETE /v1/live2d/core`, `POST /v1/live2d/core/fetch` and `GET /v1/live2d/core.js`. They answer as before.
 

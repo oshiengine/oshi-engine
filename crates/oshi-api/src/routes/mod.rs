@@ -255,7 +255,16 @@ pub fn all() -> Router<ApiState> {
             "/v1/avatars/runtimes/cubism-core/fetch",
             post(avatars::core_fetch),
         )
-        .route("/v1/avatars/runtimes/cubism-core.js", get(avatars::core_js))
+        .route(
+            "/v1/avatars/runtimes/spine/fetch",
+            post(avatars::spine_fetch),
+        )
+        .route(
+            "/v1/avatars/runtimes/spine/{version}",
+            delete(avatars::spine_delete)
+                .merge(put(avatars::spine_put).layer(DefaultBodyLimit::disable())),
+        )
+        .route("/v1/avatars/runtimes/{file}", get(avatars::runtime_js))
         .route("/v1/avatars/files/{token}/{*path}", get(avatars::file))
         .route(
             "/v1/avatars/{id}",

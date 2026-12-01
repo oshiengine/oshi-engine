@@ -335,6 +335,12 @@ v0.8.2 only ships the browser module as 0.7.1. Its fix from after 0.8.0 (pages a
 - Draw order from names (`_bg`, `_back`, `_b` behind; `_m`; plain; `_t`; `_fg`, `_front`), because nothing in the files says how game parts stack. Blue Archive and Azur Lane come out right; anything else the owner fixes in the preview, which can also hide a skeleton that came along in the folder.
 - One zip is one avatar. A zip with a Live2D model and Spine skeletons is refused rather than guessing which one was meant.
 - The official spine-ts builds for 3.6 and 3.7 have no binary reader (`SkeletonBinary` came to spine-ts in 3.8; checked in both branch builds and sources). Binary 3.6 and 3.7 skeletons, such as Azur Lane chibis, are refused with a message that says so; their JSON exports play.
+- Spine runtimes: the license text (checked December 2026, "last updated November 14, 2026") still allows Products only for users with their own Spine Editor license unless the distributor holds one and meets Section 2 of the editor license, so nothing changes from the plan: never shipped, downloaded after the owner accepts, the link next to the button.
+- The acceptance is stored once in the settings table, with its date and the license URL. Later downloads (a new version for a new import, a fetch after deleting one) need no second click, and an import that needs a missing version fetches it in the background. Asking again for every version would only train the owner to click through.
+- Pins: one exact build per version with the sha256 of the script, in one table (`SPINE_BUILDS`). 3.6 to 3.8 come from `raw.githubusercontent.com` at a commit of their branch, not the branch head, so the file cannot move under the pin. 4.x come from the npm registry tarball (the official package), unpacked in the engine with `tar` and `flate2`, which were already workspace dependencies; CDNs that serve single npm files are mirrors, not the source. The newest patch of each line was pinned: 4.0.31, 4.1.56, 4.2.120.
+- A download that does not match its pin is refused. An owner upload is not held to the pin, like a Cubism Core upload: offline owners may have another patch release, which reads the same data. It must look like spine-webgl (the `spine` global and its main classes), and `pinned` in the status says whether it is the official file.
+- Hiding a skeleton also drops its Spine version from what the page loads.
+- Avatar ids `active`, `runtimes` and `files` are skipped (`-2` is added), since they are routes under `/v1/avatars/`.
 
 ## For the owner to do by hand
 

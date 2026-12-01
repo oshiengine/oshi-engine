@@ -3,6 +3,8 @@
 //! license, or uploads a copy. They are kept under `<data>/runtimes/` and
 //! served same-origin.
 
+use std::io::Read as _;
+
 use chrono::{DateTime, Utc};
 use oshi_core::hash::sha256_hex;
 use oshi_core::paths::write_atomic;
@@ -254,5 +256,350 @@ impl Engine {
             self.avatar_changed();
         }
         Ok(existed)
+    }
+}
+
+// ---- Spine ----------------------------------------------------------------------
+
+/// Settings table key for the owner's acceptance of the Spine license.
+const SPINE_LICENSE_KEY: &str = "avatars.spine_license";
+/// Largest script and npm tarball accepted.
+const SPINE_MAX_BYTES: usize = 4 << 20;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LicenseAcceptance {
+    pub accepted_at: DateTime<Utc>,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SpineInstalled {
+    pub size: u64,
+    pub sha256: String,
+    pub installed_at: DateTime<Utc>,
+    /// Where it came from; `None` when the owner uploaded it.
+    pub source_url: Option<String>,
+    /// Whether it is the pinned official build.
+    pub pinned: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SpineBuildStatus {
+    #[serde(flatten)]
+    pub build: SpineBuild,
+    pub installed: Option<SpineInstalled>,
+    /// An imported avatar uses this version.
+    pub needed: bool,
+    /// Where the browser loads it from.
+    pub script_url: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SpineStatus {
+    pub license_url: &'static str,
+    pub accepted: Option<LicenseAcceptance>,
+    pub builds: Vec<SpineBuildStatus>,
+}
+
+/// URL the browser loads a Spine build from.
+pub fn spine_script_url(version: &str) -> String {
+    format!("/v1/avatars/runtimes/spine-{version}.js")
+}
+
+/// A spine-webgl build defines the `spine` global with these in it.
+fn looks_like_spine(bytes: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    text.contains("var spine")
+        && ["SkeletonJson", "AssetManager", "AnimationState"]
+            .iter()
+            .all(|n| text.contains(n))
+}
+
+/// The file `inner` from a gzipped npm tarball.
+fn from_tarball(tgz: &[u8], inner: &str) -> Result<Vec<u8>> {
+    let gz = flate2::read::GzDecoder::new(tgz);
+    let mut ar = tar::Archive::new(gz);
+    for entry in ar
+        .entries()
+        .map_err(|e| Error::invalid(format!("tarball: {e}")))?
+    {
+        let mut e = entry.map_err(|e| Error::invalid(format!("tarball: {e}")))?;
+        let path = e
+            .path()
+            .map_err(|e| Error::invalid(format!("tarball: {e}")))?
+            .to_string_lossy()
+            .into_owned();
+        if path == inner {
+            if e.size() as usize > SPINE_MAX_BYTES {
+                return Err(Error::invalid(format!("{inner} is too large")));
+            }
+            let mut out = Vec::new();
+            std::io::Read::read_to_end(&mut (&mut e).take(SPINE_MAX_BYTES as u64 + 1), &mut out)
+                .map_err(|e| Error::invalid(format!("tarball: {e}")))?;
+            return Ok(out);
+        }
+    }
+    Err(Error::invalid(format!("the tarball has no {inner}")))
+}
+
+impl Engine {
+    fn spine_dir(&self, version: &str) -> std::path::PathBuf {
+        self.inner
+            .paths
+            .runtimes_dir()
+            .join(format!("spine-{version}"))
+    }
+
+    fn spine_installed(&self, version: &str) -> Option<SpineInstalled> {
+        let dir = self.spine_dir(version);
+        std::fs::read_to_string(dir.join(INFO))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .filter(|_| dir.join("spine-webgl.js").is_file())
+    }
+
+    /// Spine versions the imported avatars use.
+    pub fn spine_needed(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .avatars()
+            .iter()
+            .flat_map(|a| a.skeletons.iter().map(|s| s.runtime.clone()))
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    pub async fn spine_license(&self) -> Option<LicenseAcceptance> {
+        self.inner
+            .db
+            .call(|c| oshi_store::settings::get(c, SPINE_LICENSE_KEY))
+            .await
+            .ok()
+            .flatten()
+    }
+
+    /// Records that the owner accepted the Spine Runtimes License.
+    pub async fn spine_accept_license(&self) -> Result<()> {
+        let now = self.now();
+        let v = LicenseAcceptance {
+            accepted_at: now,
+            url: SPINE_LICENSE_URL.into(),
+        };
+        self.inner
+            .db
+            .call(move |c| oshi_store::settings::set(c, SPINE_LICENSE_KEY, &v, now))
+            .await
+    }
+
+    pub async fn spine_status(&self) -> SpineStatus {
+        let needed = self.spine_needed();
+        SpineStatus {
+            license_url: SPINE_LICENSE_URL,
+            accepted: self.spine_license().await,
+            builds: SPINE_BUILDS
+                .iter()
+                .map(|b| SpineBuildStatus {
+                    build: *b,
+                    installed: self.spine_installed(b.version),
+                    needed: needed.iter().any(|v| v == b.version),
+                    script_url: spine_script_url(b.version),
+                })
+                .collect(),
+        }
+    }
+
+    /// Whether the Spine build for `version` is there.
+    pub fn spine_ready(&self, version: &str) -> bool {
+        self.spine_installed(version).is_some()
+    }
+
+    /// Stores a Spine build. Downloads must be the pinned file; an owner
+    /// upload only has to look like spine-webgl, and says whether it is.
+    pub async fn spine_install(
+        &self,
+        version: &str,
+        bytes: Vec<u8>,
+        source_url: Option<String>,
+    ) -> Result<SpineStatus> {
+        let build = spine_runtime(version).ok_or_else(|| {
+            Error::invalid(format!(
+                "Spine {version} is not supported; supported are {}",
+                spine_versions().join(", ")
+            ))
+        })?;
+        if bytes.is_empty() || bytes.len() > SPINE_MAX_BYTES {
+            return Err(Error::invalid(
+                "a Spine runtime must be between 1 byte and 4 MB",
+            ));
+        }
+        let sha256 = sha256_hex(&bytes);
+        let pinned = sha256 == build.sha256;
+        if source_url.is_some() && !pinned {
+            return Err(Error::invalid(format!(
+                "the Spine {version} runtime downloaded from {} has sha256 {sha256}, not the pinned {}; refused",
+                build.url, build.sha256
+            )));
+        }
+        if !pinned && !looks_like_spine(&bytes) {
+            return Err(Error::invalid(
+                "this does not look like a spine-webgl build",
+            ));
+        }
+        let info = SpineInstalled {
+            size: bytes.len() as u64,
+            sha256,
+            installed_at: self.now(),
+            source_url,
+            pinned,
+        };
+        let dir = self.spine_dir(version);
+        write_atomic(&dir.join("spine-webgl.js"), &bytes)?;
+        write_atomic(
+            &dir.join(INFO),
+            serde_json::to_string_pretty(&info)?.as_bytes(),
+        )?;
+        tracing::info!(version, pinned, "spine runtime installed");
+        self.avatar_changed();
+        Ok(self.spine_status().await)
+    }
+
+    /// Downloads the pinned build of `version` from its official URL.
+    pub async fn spine_fetch_one(&self, version: &str) -> Result<()> {
+        let build = spine_runtime(version)
+            .ok_or_else(|| Error::invalid(format!("Spine {version} is not supported")))?;
+        let raw = download(build.url, SPINE_MAX_BYTES).await?;
+        let bytes = match build.inner {
+            Some(inner) => {
+                let inner = inner.to_string();
+                tokio::task::spawn_blocking(move || from_tarball(&raw, &inner))
+                    .await
+                    .map_err(|e| Error::internal(format!("untar: {e}")))??
+            }
+            None => raw,
+        };
+        self.spine_install(version, bytes, Some(build.url.to_string()))
+            .await?;
+        Ok(())
+    }
+
+    /// Downloads `versions`, or every version an avatar needs that is
+    /// missing. The license must have been accepted.
+    pub async fn spine_fetch(&self, versions: Option<Vec<String>>) -> Result<SpineStatus> {
+        if self.spine_license().await.is_none() {
+            return Err(Error::invalid(format!(
+                "the Spine runtimes are licensed software; accept the Spine Runtimes License ({SPINE_LICENSE_URL}) with accept_license: true"
+            )));
+        }
+        let list = match versions {
+            Some(v) => v,
+            None => self
+                .spine_needed()
+                .into_iter()
+                .filter(|v| !self.spine_ready(v))
+                .collect(),
+        };
+        for v in &list {
+            self.spine_fetch_one(v).await?;
+        }
+        Ok(self.spine_status().await)
+    }
+
+    /// After an import: fetch what the new avatar needs once the license
+    /// was accepted. Failures are logged; the owner can fetch again.
+    pub(crate) fn spine_fetch_missing(&self) {
+        let engine = self.clone();
+        tokio::spawn(async move {
+            if engine.spine_license().await.is_none() {
+                return;
+            }
+            if let Err(e) = engine.spine_fetch(None).await {
+                tracing::warn!(error = %e, "could not fetch a spine runtime");
+            }
+        });
+    }
+
+    pub async fn spine_script(&self, version: &str) -> Result<Vec<u8>> {
+        if spine_runtime(version).is_none() {
+            return Err(Error::not_found("no such runtime"));
+        }
+        tokio::fs::read(self.spine_dir(version).join("spine-webgl.js"))
+            .await
+            .map_err(|_| Error::not_found(format!("the Spine {version} runtime is not installed")))
+    }
+
+    pub async fn spine_remove(&self, version: &str) -> Result<bool> {
+        if spine_runtime(version).is_none() {
+            return Ok(false);
+        }
+        let existed = remove_files(&self.spine_dir(version), &["spine-webgl.js", INFO])?;
+        if existed {
+            self.avatar_changed();
+        }
+        Ok(existed)
+    }
+}
+
+/// A script the page loads before it draws an avatar.
+#[derive(Debug, Clone, Serialize)]
+pub struct RuntimeScript {
+    /// `cubism-core`, `spine-4.2`, `cubism2`.
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    pub url: String,
+    pub installed: bool,
+}
+
+/// What an avatar needs to be drawn.
+#[derive(Debug, Clone, Serialize)]
+pub struct RuntimeNeed {
+    /// Every script is there.
+    pub installed: bool,
+    pub license_url: &'static str,
+    pub scripts: Vec<RuntimeScript>,
+}
+
+impl Engine {
+    /// The runtimes the page needs for `a`, in load order.
+    pub fn avatar_runtime(&self, a: &super::Avatar) -> RuntimeNeed {
+        let (license_url, scripts) = match a.kind {
+            super::AvatarKind::Live2d => {
+                let core = self.cubism_core_status();
+                (
+                    CORE_LICENSE_URL,
+                    vec![RuntimeScript {
+                        id: "cubism-core".into(),
+                        version: None,
+                        url: core.url.into(),
+                        installed: core.installed,
+                    }],
+                )
+            }
+            super::AvatarKind::Spine => {
+                let mut versions: Vec<&str> = a.shown().map(|s| s.runtime.as_str()).collect();
+                versions.sort();
+                versions.dedup();
+                (
+                    SPINE_LICENSE_URL,
+                    versions
+                        .into_iter()
+                        .map(|v| RuntimeScript {
+                            id: format!("spine-{v}"),
+                            version: Some(v.to_string()),
+                            url: spine_script_url(v),
+                            installed: self.spine_ready(v),
+                        })
+                        .collect(),
+                )
+            }
+        };
+        RuntimeNeed {
+            installed: scripts.iter().all(|s| s.installed),
+            license_url,
+            scripts,
+        }
     }
 }

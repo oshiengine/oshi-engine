@@ -355,7 +355,10 @@ impl Engine {
         let base = slugify(&name).unwrap_or_else(|| "avatar".into());
         let mut id = base.clone();
         let mut n = 2;
-        while self.avatar_dir(&id).exists() {
+        // Route names under /v1/avatars/ are not ids.
+        while self.avatar_dir(&id).exists()
+            || ["active", "runtimes", "files"].contains(&id.as_str())
+        {
             let suffix = format!("-{n}");
             id = format!("{}{suffix}", &base[..base.len().min(40 - suffix.len())]);
             n += 1;
@@ -375,6 +378,9 @@ impl Engine {
             return Err(e);
         }
         tracing::info!(avatar = %id, kind = avatar.kind.as_str(), files = avatar.files, "avatar added");
+        if avatar.kind == AvatarKind::Spine {
+            self.spine_fetch_missing();
+        }
         // `avatar.model` may already name it.
         if self.config().avatar.active_model() == Some(id.as_str()) {
             self.avatar_changed();
