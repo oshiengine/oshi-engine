@@ -812,6 +812,13 @@ pub struct LifeConfig {
     pub always_online: Vec<String>,
     /// Days her past activities are kept; 0 keeps them all.
     pub activity_history_days: u32,
+    /// Now and then she plans an event of her own.
+    pub events: bool,
+    /// Events a week on average at sociability 0.5; more when she is
+    /// sociable, fewer when she is not.
+    pub events_per_week: f32,
+    /// Events she plans at most in seven days.
+    pub max_events_per_week: u32,
 }
 
 impl Default for LifeConfig {
@@ -826,6 +833,9 @@ impl Default for LifeConfig {
             goodbye_grace_seconds: 90,
             always_online: vec!["terminal".into()],
             activity_history_days: 90,
+            events: true,
+            events_per_week: 2.0,
+            max_events_per_week: 4,
         }
     }
 }

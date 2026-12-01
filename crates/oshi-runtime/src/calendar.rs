@@ -592,7 +592,19 @@ impl Engine {
                         )
                     })
                     .collect();
-                (capitalize(&a.title), parts.join("\n"))
+                let mut lines = parts;
+                // One of her events: what it is, and the reader's own invite.
+                if let Some(e) = a.is_event().then(|| self.life_event(a.id)).flatten() {
+                    if !e.note.is_empty() {
+                        lines.insert(0, e.note.clone());
+                    }
+                    if let Some(g) = e.guests.iter().find(|g| g.user_id == Some(user.id))
+                        && let Some(line) = crate::life_events::feed_status(&g.status, &user.locale)
+                    {
+                        lines.push(line);
+                    }
+                }
+                (capitalize(&a.title), lines.join("\n"))
             };
             events.push(FeedEvent {
                 uid: format!("{}@oshi", a.id),

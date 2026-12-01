@@ -184,13 +184,21 @@ fn query(c: &Connection, filter: &str, args: &[&dyn rusqlite::ToSql]) -> Result<
     .db()
 }
 
-/// Drops the activities `user` joined. Returns how many.
+/// Drops the activities `user` joined. Her own events stay; the person
+/// only leaves the guest list. Returns how many.
 pub fn delete_joined_by(c: &Connection, user: &UserId) -> Result<usize> {
     c.execute(
-        "DELETE FROM activities WHERE id IN (
+        "DELETE FROM activities WHERE decided_by != 'event' AND id IN (
             SELECT p.activity_id FROM activity_contacts p JOIN contacts k ON k.id = p.contact_id
              WHERE k.user_id = ?1)",
         [user.to_string()],
     )
     .db()
+}
+
+/// Deletes one activity, with what hangs on it. True when it was there.
+pub fn delete(c: &Connection, id: &ActivityId) -> Result<bool> {
+    c.execute("DELETE FROM activities WHERE id = ?1", [id.to_string()])
+        .db()
+        .map(|n| n > 0)
 }

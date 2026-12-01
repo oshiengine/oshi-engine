@@ -344,6 +344,39 @@ INSERT INTO activity_contacts (activity_id, contact_id)
 SELECT activity_id, user_id FROM activity_people;
 DROP TABLE activity_people;
 "#,
+    // 9: her own events: what is kept on top of their activity, and the
+    // people she invites with their answers
+    r#"
+CREATE TABLE life_events (
+    activity_id TEXT PRIMARY KEY REFERENCES activities(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    origin TEXT NOT NULL,
+    roll_date TEXT,
+    outcome TEXT,
+    outcome_at TEXT,
+    before_user TEXT REFERENCES users(id) ON DELETE SET NULL,
+    before_at TEXT,
+    after_user TEXT REFERENCES users(id) ON DELETE SET NULL,
+    after_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX life_events_created ON life_events(created_at);
+
+CREATE TABLE life_event_guests (
+    activity_id TEXT NOT NULL REFERENCES life_events(activity_id) ON DELETE CASCADE,
+    contact_id TEXT NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+    status TEXT NOT NULL,
+    queued_at TEXT,
+    invited_at TEXT,
+    platform TEXT,
+    chat_id TEXT REFERENCES chats(id) ON DELETE SET NULL,
+    answered_at TEXT,
+    PRIMARY KEY (activity_id, contact_id)
+);
+CREATE INDEX life_event_guests_contact ON life_event_guests(contact_id);
+"#,
 ];
 
 pub(crate) fn apply(conn: &mut Connection) -> Result<()> {

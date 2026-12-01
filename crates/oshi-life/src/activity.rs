@@ -74,6 +74,9 @@ pub struct PlannedRef {
     /// Out somewhere with no scene, or on the way: away in novel mode.
     #[serde(default)]
     pub away: bool,
+    /// One of her own events.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub event: bool,
 }
 
 impl Block {

@@ -34,6 +34,8 @@ pub enum IncidentKind {
     MemoryRejected,
     ContextOverflow,
     ProviderError,
+    /// An event the model planned did not fit and was dropped.
+    EventDropped,
 }
 
 impl IncidentKind {
@@ -53,6 +55,7 @@ impl IncidentKind {
             IncidentKind::MemoryRejected => "memory_rejected",
             IncidentKind::ContextOverflow => "context_overflow",
             IncidentKind::ProviderError => "provider_error",
+            IncidentKind::EventDropped => "event_dropped",
         }
     }
 }
@@ -132,7 +135,8 @@ pub fn recovery_for(kind: IncidentKind, attempt: u32, max_retries: u32) -> Recov
         | K::MalformedToolCall
         | K::UnknownTool
         | K::MemoryRejected
-        | K::CompactionSpam => Recovery::Continue,
+        | K::CompactionSpam
+        | K::EventDropped => Recovery::Continue,
         _ if attempt > max_retries => abort(kind.as_str()),
         K::Loop if attempt == 0 => Recovery::Retry {
             temperature_delta: -0.2,

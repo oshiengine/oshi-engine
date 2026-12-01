@@ -796,6 +796,11 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
                 now_block.push_str(" When one moves or falls through, change it with change_activity.");
             }
         }
+        let events = engine.event_lines(&chat, user.as_ref(), now);
+        if !events.is_empty() {
+            now_block.push('\n');
+            now_block.push_str(&events);
+        }
         let emotion_block = engine
             .inner
             .emotion_engine
@@ -881,6 +886,13 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
                     ("ago", &ago),
                 ],
             );
+            situation_block = format!("{situation_block}\n\n{text}").trim().to_string();
+        }
+        // An invite or talk about one of her events says which one.
+        if let (Situation::Initiative { reason, .. }, Some(u)) = (&situation, &user)
+            && reason.is_event()
+            && let Some(text) = engine.event_cue(u, *reason, now).await
+        {
             situation_block = format!("{situation_block}\n\n{text}").trim().to_string();
         }
         // Small models follow the end of the prompt best.
@@ -1161,6 +1173,7 @@ async fn generate_and_deliver(
                                 | crate::whereabouts::NOTE_WHEREABOUTS
                                 | crate::activities::START_ACTIVITY
                                 | crate::activities::CHANGE_ACTIVITY
+                                | crate::life_events::ANSWER_INVITE
                         ) {
                             guard.forget(&call);
                         }
@@ -1607,6 +1620,11 @@ async fn execute_tool(
                 }
                 text
             }
+            crate::life_events::ANSWER_INVITE if spec.is_some() => {
+                engine
+                    .answer_invite_call(&ctx.chat, ctx.user.as_ref(), &call.arguments)
+                    .await
+            }
             tools::GO_TO => match &ctx.user {
                 Some(u) if spec.is_some() => {
                     engine
@@ -1905,12 +1923,21 @@ async fn after_turn(
                 .iter()
                 .any(|t| t.name == crate::activities::START_ACTIVITY))
         .then(|| (ctx.chat.id, said_at.unwrap_or(now)));
+        // Private chats where she waits for their answer to an invite.
+        let invites = (ctx.chat.kind == ChatKind::Private
+            && !user_text.trim().is_empty()
+            && ctx
+                .tools
+                .iter()
+                .any(|t| t.name == crate::life_events::ANSWER_INVITE))
+        .then(|| (ctx.chat.id, said_at.unwrap_or(now)));
         let _ = bg.send(BackgroundJob::Appraise {
             user_id: u.id,
             user_text: user_text.clone(),
             reply: reply.clone(),
             whereabouts,
             plans,
+            invites,
         });
     }
     if !user_text.trim().is_empty() {
@@ -1988,8 +2015,16 @@ async fn after_turn(
             })
             .await?;
     }
-    if let Situation::Initiative { user_id, .. } = situation {
+    if let Situation::Initiative {
+        user_id, reason, ..
+    } = situation
+    {
         crate::life::note_initiative(engine, *user_id, now).await?;
+        if *reason == InitiativeReason::EventInvite
+            && let Some(at) = sent.iter().map(|m| m.created_at).max()
+        {
+            engine.invite_sent(*user_id, &ctx.chat, at).await;
+        }
     }
     Ok(())
 }

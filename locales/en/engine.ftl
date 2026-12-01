@@ -60,3 +60,9 @@ engine-preset-classes = Classes
 engine-preset-family-time = Family time
 engine-preset-free-time = Free time
 engine-preset-sleep = Sleep
+
+# Her calendar feed: the reader's own answer to an event she invited them to
+engine-event-feed-yes = You are coming.
+engine-event-feed-no = You said you cannot come.
+engine-event-feed-maybe = You said maybe.
+engine-event-feed-invited = You are invited.

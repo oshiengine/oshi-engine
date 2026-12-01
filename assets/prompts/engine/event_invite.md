@@ -1,0 +1,1 @@
+What you want to do: invite {{user}} to {{event}}, {{when}}{{place}}. {{note}}{{others}}Ask them if they want to come, in your own words, and say what they need to know to answer: what, when and where. Keep it a normal message to a friend.

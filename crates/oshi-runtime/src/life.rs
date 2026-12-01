@@ -39,7 +39,7 @@ pub(crate) fn her_day(engine: &Engine, now: DateTime<Utc>) -> String {
 
 /// Users she is talking with now, promised to write back to, or already
 /// plans to write to.
-fn busy_users(engine: &Engine) -> Vec<UserId> {
+pub(crate) fn busy_users(engine: &Engine) -> Vec<UserId> {
     let mut busy: Vec<UserId> = engine
         .inner
         .sessions
@@ -64,7 +64,7 @@ fn busy_users(engine: &Engine) -> Vec<UserId> {
 
 /// Whether she may write first to `u`: not while they are already talking,
 /// and not when a message to them is already queued.
-fn may_write_first(engine: &Engine, u: &User, busy: &[UserId]) -> bool {
+pub(crate) fn may_write_first(engine: &Engine, u: &User, busy: &[UserId]) -> bool {
     u.enabled
         && u.role != UserRole::Guest
         && engine.feature_enabled(u, feature::INITIATIVE)
@@ -112,7 +112,7 @@ pub(crate) async fn initiative_context(
 }
 
 /// Queues a message she writes first.
-fn queue_initiative(
+pub(crate) fn queue_initiative(
     engine: &Engine,
     scheduled: &mut Vec<Job>,
     ctx: &InitiativeContext,
@@ -244,6 +244,8 @@ async fn tick(engine: &Engine, tick_secs: u64, n: u64) -> Result<TickReport> {
 
     // Activities start, move on to their next part and end.
     engine.activity_tick(now).await;
+    // Her events: invites close when they start, she notes how they went.
+    engine.event_tick(now).await;
     // Who is around: idle pages, closed pages, the minutes after a message.
     engine.refresh_presence().await;
     // Novel mode: where she is follows her day even with life off.
@@ -276,7 +278,11 @@ async fn tick(engine: &Engine, tick_secs: u64, n: u64) -> Result<TickReport> {
     }
     if cfg.life.enabled {
         presence(engine, now, &mut report.scheduled).await?;
+        if cfg.life.events {
+            engine.event_roll_tick(now).await;
+        }
         if cfg.life.initiative {
+            engine.event_initiatives(now, &mut report.scheduled).await?;
             calendar_followups(engine, now, &mut report.scheduled).await?;
             initiative(engine, now, tick_secs, &mut report.scheduled).await?;
         }

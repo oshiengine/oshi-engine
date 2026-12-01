@@ -14,6 +14,7 @@ pub mod forget;
 pub mod incidents;
 pub mod invites;
 pub mod keys;
+pub mod life_events;
 pub mod logins;
 pub mod media;
 pub mod memories;

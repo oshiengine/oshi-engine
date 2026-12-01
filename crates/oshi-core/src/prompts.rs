@@ -106,6 +106,26 @@ const EMBEDDED: &[(&str, &str)] = &[
         "texting_in_person",
         include_str!("../../../assets/prompts/engine/texting_in_person.md"),
     ),
+    (
+        "event_plan",
+        include_str!("../../../assets/prompts/engine/event_plan.md"),
+    ),
+    (
+        "event_invite",
+        include_str!("../../../assets/prompts/engine/event_invite.md"),
+    ),
+    (
+        "event_before",
+        include_str!("../../../assets/prompts/engine/event_before.md"),
+    ),
+    (
+        "event_after",
+        include_str!("../../../assets/prompts/engine/event_after.md"),
+    ),
+    (
+        "event_outcome",
+        include_str!("../../../assets/prompts/engine/event_outcome.md"),
+    ),
 ];
 
 #[derive(Debug, Clone)]

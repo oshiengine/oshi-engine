@@ -68,9 +68,16 @@
 //! message, or "busy, later" with [`LifeSim::check_back_at`]), and
 //! [`LifeSim::initiative`] decides when she writes first. The formulas are
 //! on each method.
+//!
+//! # Her own events
+//!
+//! [`LifeSim::event_roll`] decides on which days she plans an event of her
+//! own and when in the day she decides, [`LifeSim::free_slots`] which
+//! stretches of the coming days are free for one (`events.rs`).
 
 mod activity;
 mod describe;
+pub mod events;
 mod initiative;
 mod plan;
 pub mod planned;
@@ -88,6 +95,7 @@ use oshi_core::ids::ActivityId;
 use oshi_core::week::WeekBlock;
 
 pub use activity::{Activity, Block, DayPlan, FixedRef, PlannedRef};
+pub use events::{EventKind, EventLoad, EventRoll, FreeSlot};
 pub use initiative::{InitiativeContext, InitiativeDecision, InitiativeReason};
 pub use planned::{
     ActivityPlace, ActivityStatus, Companion, DecidedBy, Decider, Draft, Leg, Part,

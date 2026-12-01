@@ -5,6 +5,7 @@ mod character;
 mod chat;
 mod contacts;
 mod events;
+mod life_events;
 mod live2d;
 mod media;
 mod modules;
@@ -174,6 +175,16 @@ pub fn all() -> Router<ApiState> {
             get(activities::get_one)
                 .patch(activities::change)
                 .delete(activities::cancel),
+        )
+        .route(
+            "/v1/character/events",
+            get(life_events::list).post(life_events::plan),
+        )
+        .route(
+            "/v1/character/events/{id}",
+            get(life_events::get_one)
+                .patch(life_events::change)
+                .delete(life_events::delete),
         )
         .route(
             "/v1/character/album",

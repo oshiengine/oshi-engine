@@ -121,13 +121,21 @@ pub async fn life(
         .unwrap_or_else(|| s.engine.now().with_timezone(&tz).date_naive());
     let plan = s.engine.day_plan(date);
     let (from, to) = (plan.start(), plan.end());
+    // Who she invited and their answers are for keys that read users.
+    let people = auth.0.require(Scope::UsersRead).is_ok();
     let activities: Vec<_> = match (from, to) {
         (Some(f), Some(t)) => s
             .engine
             .activities_between(f, t)
             .await?
             .iter()
-            .map(|a| s.engine.activity_view(a))
+            .map(|a| {
+                let mut v = s.engine.activity_view(a);
+                if !people && let Some(e) = v.event.as_mut() {
+                    e.guests.clear();
+                }
+                v
+            })
             .collect(),
         _ => Vec::new(),
     };

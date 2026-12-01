@@ -168,6 +168,9 @@ pub struct ActivityView {
     /// The part running now, as an index in `parts`.
     pub current_part: Option<usize>,
     pub summary: String,
+    /// For one of her own events: its kind, guests and how it went.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event: Option<oshi_store::life_events::LifeEventRow>,
 }
 
 /// One line of a day as she lived it.
@@ -263,12 +266,12 @@ fn from_row(r: ActivityRow) -> Option<PlannedActivity> {
     })
 }
 
-fn hm(t: DateTime<Utc>, tz: chrono_tz::Tz) -> String {
+pub(crate) fn hm(t: DateTime<Utc>, tz: chrono_tz::Tz) -> String {
     t.with_timezone(&tz).format("%H:%M").to_string()
 }
 
 /// "today", "tomorrow" or the weekday of `t`, seen from `now`.
-fn day_word(t: DateTime<Utc>, now: DateTime<Utc>, tz: chrono_tz::Tz) -> String {
+pub(crate) fn day_word(t: DateTime<Utc>, now: DateTime<Utc>, tz: chrono_tz::Tz) -> String {
     let d = t.with_timezone(&tz).date_naive();
     let today = now.with_timezone(&tz).date_naive();
     if d == today {
@@ -285,7 +288,7 @@ fn day_word(t: DateTime<Utc>, now: DateTime<Utc>, tz: chrono_tz::Tz) -> String {
 }
 
 /// Words a model writes for "nothing here".
-fn placeholder(s: &str) -> bool {
+pub(crate) fn placeholder(s: &str) -> bool {
     matches!(
         s.trim().trim_matches(['.', '…']).to_lowercase().as_str(),
         "" | "none" | "null" | "n/a" | "na" | "no" | "nobody" | "nothing" | "-" | "empty" | "alone"
@@ -315,7 +318,7 @@ pub fn parse_kind(s: &str) -> Option<Activity> {
 }
 
 /// `h:m` and am/pm from text like `18:30`, `6.30pm`, `8`, `20h`.
-fn time_of_day(t: &str) -> Option<(u32, u32, Option<bool>)> {
+pub(crate) fn time_of_day(t: &str) -> Option<(u32, u32, Option<bool>)> {
     let t = t.trim().trim_end_matches('.');
     let (body, pm) = if let Some(b) = t.strip_suffix("pm").or_else(|| t.strip_suffix("p.m")) {
         (b.trim(), Some(true))
@@ -342,7 +345,12 @@ fn time_of_day(t: &str) -> Option<(u32, u32, Option<bool>)> {
     Some((h, m, pm))
 }
 
-fn local_at(tz: chrono_tz::Tz, date: NaiveDate, h: u32, m: u32) -> Option<DateTime<Utc>> {
+pub(crate) fn local_at(
+    tz: chrono_tz::Tz,
+    date: NaiveDate,
+    h: u32,
+    m: u32,
+) -> Option<DateTime<Utc>> {
     let time = NaiveTime::from_hms_opt(h, m, 0)?;
     tz.from_local_datetime(&date.and_time(time))
         .earliest()
@@ -618,7 +626,7 @@ pub fn parse_steps(text: &str) -> Vec<(String, u32)> {
         .collect()
 }
 
-fn clean_title(s: &str) -> String {
+pub(crate) fn clean_title(s: &str) -> String {
     truncate_chars(
         clean_name(s)
             .trim_matches(|c: char| !c.is_alphanumeric() && c != ')' && c != '\'')
@@ -687,7 +695,7 @@ impl Engine {
         if let Ok(mut life) = self.inner.life.write() {
             *life = life.clone().with_activities(list);
         }
-        Ok(())
+        self.load_events().await
     }
 
     /// One activity, from the database.
@@ -743,6 +751,7 @@ impl Engine {
         activity.status = a.status_at(now);
         ActivityView {
             summary: a.summary(),
+            event: a.is_event().then(|| self.life_event(a.id)).flatten(),
             activity,
             parts,
             current_part,
@@ -892,6 +901,16 @@ impl Engine {
         &self,
         input: ActivityInput,
     ) -> std::result::Result<(PlannedActivity, Vec<String>), ActivityError> {
+        self.plan_activity_in(input, None).await
+    }
+
+    /// [`Self::plan_activity`]; with `within`, the whole activity, trips
+    /// included, is moved and if needed shortened to fit in that stretch.
+    pub(crate) async fn plan_activity_in(
+        &self,
+        input: ActivityInput,
+        within: Option<(DateTime<Utc>, DateTime<Utc>)>,
+    ) -> std::result::Result<(PlannedActivity, Vec<String>), ActivityError> {
         let _one = self.inner.activities.write.lock().await;
         // Whole seconds, as the database keeps them.
         let now = self.now().trunc_subsecs(0);
@@ -975,6 +994,9 @@ impl Engine {
                     hm(draft.stay_start, tz)
                 ));
             }
+        }
+        if let Some((w0, w1)) = within {
+            fit_into(&mut draft, w0.max(now), w1)?;
         }
         let (start, end, steps) = draft.layout();
         let with = self.companions(&input.with).await;
@@ -1080,7 +1102,7 @@ impl Engine {
         out
     }
 
-    async fn store_activity(&self, a: &PlannedActivity) -> Result<()> {
+    pub(crate) async fn store_activity(&self, a: &PlannedActivity) -> Result<()> {
         let row = to_row(a);
         self.inner.db.call(move |c| store::save(c, &row)).await
     }
@@ -1106,7 +1128,7 @@ impl Engine {
         self.inner.scheduler.wake();
     }
 
-    fn activity_event(&self, a: &PlannedActivity, change: &str) {
+    pub(crate) fn activity_event(&self, a: &PlannedActivity, change: &str) {
         self.inner.bus.publish(
             Audience::Admin,
             EngineEvent::ActivityChanged {
@@ -2044,6 +2066,38 @@ impl Engine {
             Err(e) => tracing::debug!(?e, "a plan from the appraisal was not kept"),
         }
     }
+}
+
+/// Moves a draft so it starts and ends inside `w0..w1`, earlier first and
+/// then shorter, down to 30 minutes there.
+fn fit_into(
+    d: &mut Draft,
+    w0: DateTime<Utc>,
+    w1: DateTime<Utc>,
+) -> std::result::Result<(), ActivityError> {
+    let too_short = || ActivityError::Invalid("It does not fit in that free time.".into());
+    if w1 <= w0 {
+        return Err(too_short());
+    }
+    let (s, _, _) = d.layout();
+    if s < w0 {
+        d.stay_start += w0 - s;
+    }
+    let (s, e, _) = d.layout();
+    if e > w1 {
+        d.stay_start -= (e - w1).min(s - w0);
+        let (_, e, _) = d.layout();
+        if e > w1 {
+            let over = ((e - w1).num_seconds() + 59) / 60;
+            let left = d.stay_minutes as i64 - over;
+            if left < 30 {
+                return Err(too_short());
+            }
+            d.stay_minutes = left as u32;
+            d.parts.clear();
+        }
+    }
+    Ok(())
 }
 
 fn internal(e: Error) -> ActivityError {

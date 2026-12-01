@@ -62,6 +62,8 @@ pub enum Decider {
     Caught,
     /// The owner or an admin, through the API or the CLI.
     Admin,
+    /// One of her own events, planned by the engine on her behalf.
+    Event,
 }
 
 impl Decider {
@@ -70,6 +72,7 @@ impl Decider {
             Decider::Her => "her",
             Decider::Caught => "caught",
             Decider::Admin => "admin",
+            Decider::Event => "event",
         }
     }
 
@@ -78,6 +81,7 @@ impl Decider {
             "her" => Decider::Her,
             "caught" => Decider::Caught,
             "admin" => Decider::Admin,
+            "event" => Decider::Event,
             _ => return None,
         })
     }
@@ -194,6 +198,11 @@ impl PlannedActivity {
 
     pub fn overlaps(&self, start: DateTime<Utc>, end: DateTime<Utc>) -> bool {
         self.start < end && start < self.end
+    }
+
+    /// One of her own events.
+    pub fn is_event(&self) -> bool {
+        self.decided_by.by == Decider::Event
     }
 
     /// Out of her home (or on the way).
@@ -567,6 +576,7 @@ pub(crate) fn blocks_of(a: &PlannedActivity, base: &dyn Fn(Activity) -> f32) -> 
                     travel,
                     away: travel || (a.out() && scene.is_none()),
                     scene,
+                    event: a.is_event(),
                 }),
                 fixed: None,
             }

@@ -18,6 +18,7 @@ pub mod contacts;
 mod forget;
 mod inbound;
 mod life;
+pub mod life_events;
 mod link;
 pub mod live2d;
 mod media;
@@ -212,6 +213,8 @@ pub(crate) struct Inner {
     pub travel: travel::TravelState,
     /// Her activities over the day plan.
     pub activities: activities::ActivityState,
+    /// Her own events on top of them.
+    pub events: life_events::EventState,
     /// Whether the people she talks with are online, per platform.
     pub people: user_presence::PeopleState,
     /// Key for signed file URLs, read once.
@@ -370,6 +373,7 @@ impl Engine {
             novel: Default::default(),
             travel: Default::default(),
             activities: Default::default(),
+            events: Default::default(),
             people: Default::default(),
             signing_key: Mutex::new(None),
             shutdown,

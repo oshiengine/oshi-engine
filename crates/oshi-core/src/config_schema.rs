@@ -447,6 +447,15 @@ pub fn settings_schema() -> BTreeMap<String, Field> {
     s.add("life.goodbye_grace_seconds", int().unit("seconds"));
     s.add("life.always_online", list(text()));
     s.add("life.activity_history_days", int().min(0.0).unit("days"));
+    s.add("life.events", boolean());
+    s.add(
+        "life.events_per_week",
+        float().range(0.0, 14.0).unit("per_week"),
+    );
+    s.add(
+        "life.max_events_per_week",
+        int().range(0.0, 14.0).unit("per_week"),
+    );
 
     s.add("stance", section());
     s.add("stance.enabled", boolean());

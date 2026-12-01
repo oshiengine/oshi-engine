@@ -38,6 +38,12 @@ pub enum InitiativeReason {
     CalendarFollowUp,
     /// Novel mode: they walked in where she is without a word.
     WalkedIn,
+    /// She invites them to an event of hers.
+    EventInvite,
+    /// An event of hers is coming up and she talks about it.
+    EventBefore,
+    /// An event of hers just ended and she tells them how it went.
+    EventAfter,
 }
 
 impl InitiativeReason {
@@ -51,7 +57,20 @@ impl InitiativeReason {
             InitiativeReason::Bored => "bored",
             InitiativeReason::CalendarFollowUp => "calendar_follow_up",
             InitiativeReason::WalkedIn => "walked_in",
+            InitiativeReason::EventInvite => "event_invite",
+            InitiativeReason::EventBefore => "event_before",
+            InitiativeReason::EventAfter => "event_after",
         }
+    }
+
+    /// Initiatives about one of her events.
+    pub fn is_event(self) -> bool {
+        matches!(
+            self,
+            InitiativeReason::EventInvite
+                | InitiativeReason::EventBefore
+                | InitiativeReason::EventAfter
+        )
     }
 
     /// Short instruction for the model writing the message.
@@ -73,6 +92,13 @@ impl InitiativeReason {
                 "Something they had planned just ended, and you want to ask how it went."
             }
             InitiativeReason::WalkedIn => "They just walked in where you are.",
+            InitiativeReason::EventInvite => "You are planning something and want to invite them.",
+            InitiativeReason::EventBefore => {
+                "Something you planned is coming up and it is on your mind."
+            }
+            InitiativeReason::EventAfter => {
+                "Something you did just ended and you want to tell them about it."
+            }
         }
     }
 }

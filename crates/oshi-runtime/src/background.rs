@@ -29,6 +29,9 @@ pub enum BackgroundJob {
         /// Private chats with her activity tools: the chat and when the
         /// words were said, to catch a plan she agreed to without the tool.
         plans: Option<(ChatId, DateTime<Utc>)>,
+        /// Private chats with an invite waiting for an answer: the chat and
+        /// when the words were said.
+        invites: Option<(ChatId, DateTime<Utc>)>,
     },
     /// Feed the topic tracker; may request a compaction.
     ObserveTopic { chat_id: ChatId, text: String },
@@ -49,6 +52,12 @@ pub enum BackgroundJob {
     },
     /// Embed memories stored without a vector.
     Backfill,
+    /// Plan one of her own events.
+    PlanEvent {
+        trigger: crate::life_events::PlanTrigger,
+    },
+    /// Write down how one of her events went.
+    EventOutcome { id: oshi_core::ids::ActivityId },
 }
 
 /// Memories embedded per backfill job.
@@ -91,7 +100,21 @@ async fn run(engine: &Engine, job: BackgroundJob) -> Result<()> {
             reply,
             whereabouts,
             plans,
-        } => appraise(engine, user_id, &user_text, &reply, whereabouts, plans).await,
+            invites,
+        } => {
+            appraise(
+                engine,
+                user_id,
+                &user_text,
+                &reply,
+                whereabouts,
+                plans,
+                invites,
+            )
+            .await
+        }
+        BackgroundJob::PlanEvent { trigger } => engine.plan_event(trigger).await.map(|_| ()),
+        BackgroundJob::EventOutcome { id } => engine.write_outcome(id).await,
         BackgroundJob::ObserveTopic { chat_id, text } => {
             observe_topic(engine, chat_id, &text).await
         }
@@ -136,6 +159,7 @@ async fn appraise(
     reply: &str,
     whereabouts: Option<(Platform, DateTime<Utc>)>,
     plans: Option<(ChatId, DateTime<Utc>)>,
+    invites: Option<(ChatId, DateTime<Utc>)>,
 ) -> Result<()> {
     let cfg = engine.config();
     let now = engine.now();
@@ -158,8 +182,11 @@ async fn appraise(
             }
             None => String::new(),
         };
+        let invite = invites
+            .and_then(|_| engine.invite_rule(user_id))
+            .unwrap_or_default();
         let system = format!(
-            "{}{going}{plan}\n\nCharacter: {}\n{}\n\nHow she felt before: {}",
+            "{}{going}{plan}{invite}\n\nCharacter: {}\n{}\n\nHow she felt before: {}",
             oshi_emotion::appraisal_instructions(),
             cfg.character.name,
             persona,
@@ -182,6 +209,11 @@ async fn appraise(
                     let said = format!("{user_text}\n{reply}");
                     engine
                         .activity_from_appraisal(user_id, chat, said_at, &said, &v)
+                        .await;
+                }
+                if let Some((chat, said_at)) = invites {
+                    engine
+                        .invite_from_appraisal(user_id, chat, said_at, user_text, &v)
                         .await;
                 }
                 oshi_emotion::parse_appraisal(&v.to_string())

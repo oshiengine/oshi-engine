@@ -215,6 +215,18 @@ pub(crate) async fn for_chat(
         tools.push(engine.travel_tool());
     }
     tools.extend(engine.activity_tools(chat, enabled));
+    // Their answer to an invite of hers, in a private chat with them.
+    if chat.kind == oshi_core::platform::ChatKind::Private
+        && let Some(uid) = chat.user_id
+        && let Ok(Some(u)) = engine
+            .inner
+            .db
+            .call(move |c| oshi_store::users::get(c, &uid))
+            .await
+        && let Some(t) = engine.answer_invite_tool(&u)
+    {
+        tools.push(t);
+    }
     // Where the person she talks with is going; one person per chat. Not
     // on a phone app while they stand in front of her; said in person, it
     // counts.

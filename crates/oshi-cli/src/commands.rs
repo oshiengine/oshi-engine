@@ -1113,6 +1113,15 @@ pub enum LifeCmd {
     /// Change or cancel one activity
     #[command(subcommand)]
     Activity(ActivityCmd),
+    /// Her own events, who she invited and their answers, and today's roll
+    Events {
+        /// YYYY-MM-DD; without it, two weeks back and ahead
+        #[arg(long)]
+        date: Option<String>,
+    },
+    /// Plan, change or delete one of her events
+    #[command(subcommand)]
+    Event(EventCmd),
     /// Her plans for a week, with where each block comes from
     Week {
         /// First day, YYYY-MM-DD (default today)
@@ -1124,6 +1133,33 @@ pub enum LifeCmd {
     /// The blocks of her week
     #[command(subcommand)]
     Block(BlockCmd),
+}
+
+#[derive(Subcommand)]
+pub enum EventCmd {
+    /// She plans one now
+    Plan,
+    /// Move, resize or rename one, or set someone's answer
+    Change {
+        id: String,
+        /// 20:00, tomorrow 18:30, or RFC 3339
+        #[arg(long)]
+        at: Option<String>,
+        #[arg(long)]
+        minutes: Option<u32>,
+        #[arg(long)]
+        title: Option<String>,
+        /// A contact id from `oshi life events`, with --answer
+        #[arg(long)]
+        guest: Option<String>,
+        /// yes, no, maybe or invited
+        #[arg(long)]
+        answer: Option<String>,
+    },
+    /// Call one off
+    Cancel { id: String },
+    /// Delete one with its guests
+    Delete { id: String },
 }
 
 #[derive(Subcommand)]
@@ -1274,6 +1310,136 @@ pub async fn activity(api: &Api, c: ActivityCmd) -> anyhow::Result<()> {
     };
     print_activity(&v["activity"], tz);
     for n in v["notes"].as_array().into_iter().flatten() {
+        println!("  {}", n.as_str().unwrap_or_default());
+    }
+    Ok(())
+}
+
+/// One event: the activity line, the note, how it went and each guest.
+fn print_event(v: &Value, tz: chrono_tz::Tz) {
+    print_activity(v, tz);
+    let e = &v["event"];
+    let note = s(e, "/note");
+    if !note.is_empty() {
+        println!("        {} · {}", s(e, "/kind"), note);
+    }
+    for g in e["guests"].as_array().into_iter().flatten() {
+        println!(
+            "        {:<10} {}  [{}]",
+            oshi_i18n::t(&format!(
+                "cli-event-guest-{}",
+                s(g, "/status").replace('_', "-")
+            )),
+            s(g, "/name"),
+            s(g, "/contact_id")
+        );
+    }
+    let outcome = s(e, "/outcome");
+    if !outcome.is_empty() {
+        println!(
+            "        {}",
+            oshi_i18n::ta("cli-event-outcome", &[("text", &outcome)])
+        );
+    }
+}
+
+async fn events(api: &Api, date: Option<String>) -> anyhow::Result<()> {
+    let p: Value = api.get("/v1/character/profile").await?;
+    let tz: chrono_tz::Tz = s(&p, "/timezone").parse().unwrap_or(chrono_tz::UTC);
+    let path = match date {
+        Some(d) => format!("/v1/character/events?date={}", urlencode(&d)),
+        None => "/v1/character/events".into(),
+    };
+    let v: Value = api.get(&path).await?;
+    let r = &v["roll"];
+    let key = if v["enabled"].as_bool() == Some(false) {
+        "cli-event-roll-off"
+    } else if r["done"].as_bool() == Some(true) {
+        if r["plan"].as_bool() == Some(true) {
+            "cli-event-roll-yes"
+        } else if r["capped"].as_bool() == Some(true) {
+            "cli-event-roll-capped"
+        } else {
+            "cli-event-roll-no"
+        }
+    } else {
+        "cli-event-roll-later"
+    };
+    let chance = format!("{:.0}", r["chance"].as_f64().unwrap_or(0.0) * 100.0);
+    println!(
+        "{}\n",
+        oshi_i18n::ta(
+            key,
+            &[("chance", &chance), ("time", &local_hm(r, "/at", tz))]
+        )
+    );
+    let list = v["events"].as_array().cloned().unwrap_or_default();
+    if list.is_empty() {
+        println!("{}", oshi_i18n::t("cli-events-none"));
+    }
+    for e in list {
+        print_event(&e, tz);
+    }
+    Ok(())
+}
+
+pub async fn event(api: &Api, c: EventCmd) -> anyhow::Result<()> {
+    let tz: chrono_tz::Tz = {
+        let p: Value = api.get("/v1/character/profile").await?;
+        s(&p, "/timezone").parse().unwrap_or(chrono_tz::UTC)
+    };
+    let v: Value = match c {
+        EventCmd::Plan => {
+            let v: Value = api.post("/v1/character/events", &json!({})).await?;
+            match v.get("event").filter(|e| e.is_object()) {
+                Some(e) => print_event(e, tz),
+                None => println!(
+                    "{}",
+                    oshi_i18n::ta("cli-event-dropped", &[("why", &s(&v, "/dropped"))])
+                ),
+            }
+            return print_list(&v["notes"]);
+        }
+        EventCmd::Change {
+            id,
+            at,
+            minutes,
+            title,
+            guest,
+            answer,
+        } => {
+            let answers: Vec<Value> = match (guest, answer) {
+                (Some(g), Some(a)) => vec![json!({ "contact_id": g, "status": a })],
+                (None, None) => Vec::new(),
+                _ => anyhow::bail!(oshi_i18n::t("cli-event-guest-and-answer")),
+            };
+            api.patch(
+                &format!("/v1/character/events/{}", urlencode(&id)),
+                &json!({ "at": at, "minutes": minutes, "title": title, "answers": answers }),
+            )
+            .await?
+        }
+        EventCmd::Cancel { id } => {
+            api.patch(
+                &format!("/v1/character/events/{}", urlencode(&id)),
+                &json!({ "cancel": true }),
+            )
+            .await?
+        }
+        EventCmd::Delete { id } => {
+            let _: Value = api
+                .delete(&format!("/v1/character/events/{}", urlencode(&id)))
+                .await?;
+            println!("{}", oshi_i18n::t("cli-event-deleted"));
+            return Ok(());
+        }
+    };
+    print_event(&v["event"], tz);
+    print_list(&v["notes"])
+}
+
+fn print_list(v: &Value) -> anyhow::Result<()> {
+    for n in v.as_array().into_iter().flatten() {
         println!("  {}", n.as_str().unwrap_or_default());
     }
     Ok(())
@@ -1466,6 +1632,8 @@ async fn week(api: &Api, date: Option<String>, days: u32) -> anyhow::Result<()> 
 pub async fn life(api: &Api, c: LifeCmd) -> anyhow::Result<()> {
     match c {
         LifeCmd::Activity(c) => return activity(api, c).await,
+        LifeCmd::Events { date } => return events(api, date).await,
+        LifeCmd::Event(c) => return event(api, c).await,
         LifeCmd::Block(c) => return block(api, c).await,
         LifeCmd::Week { date, days } => return week(api, date, days).await,
         LifeCmd::Activities { date } => {
