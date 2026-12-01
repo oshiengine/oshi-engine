@@ -6,7 +6,7 @@ use chrono::{DateTime, Duration, Utc};
 use oshi_core::Result;
 use oshi_core::ids::{ChatId, SessionId, UserId};
 use oshi_core::message::{Role, StoredMessage};
-use oshi_core::platform::Platform;
+use oshi_core::platform::{ChatKind, Platform};
 use oshi_emotion::{Appraisal, apply_relationship};
 use oshi_memory::maintain::{self, ExtractInput};
 use oshi_memory::{TopicTracker, TranscriptLine};
@@ -425,10 +425,10 @@ async fn consolidate_range(
 
     let mut new_items: Vec<String> = Vec::new();
     if memory_on {
-        let mut known = user
-            .as_ref()
-            .map(|u| engine.inner.profiles.read(&u.id).unwrap_or_default())
-            .unwrap_or_default();
+        let mut known = match &user {
+            Some(u) => engine.user_profile(&u.id).await.unwrap_or_default(),
+            None => String::new(),
+        };
         // Recent memories too, so a later session does not store them again.
         if let Some(u) = &user {
             let recent = engine
@@ -472,6 +472,7 @@ async fn consolidate_range(
         for inc in oshi_watcher::memory_guard::check_items(&texts) {
             engine.record_incident(inc, Some(chat_id));
         }
+        let mut stored = Vec::new();
         for mut d in drafts {
             // A plan for next week is remembered from when she heard it;
             // its date stays in the sentence.
@@ -484,11 +485,25 @@ async fn consolidate_range(
                 .remember(d, &emotion, engine.now())
                 .await?
             {
-                new_items.push(m.content);
+                new_items.push(m.content.clone());
+                stored.push(m);
             }
         }
+        // People named in a private chat become contacts, or get the news
+        // in their notes; then the new memories are tied to them.
+        if let Some(u) = &user
+            && chat.kind == ChatKind::Private
+        {
+            if let Err(e) = engine.people_from_chat(u, chat_id, &lines, until).await {
+                tracing::warn!(error = %e, "people from the conversation failed");
+            }
+            if !chat_exists(engine, chat_id).await {
+                return Ok(());
+            }
+        }
+        engine.link_people(user.as_ref(), &stored).await;
         if let Some(u) = &user {
-            let current = engine.inner.profiles.read(&u.id).unwrap_or_default();
+            let current = engine.user_profile(&u.id).await.unwrap_or_default();
             let input = maintain::ProfileInput {
                 name: &name,
                 user_name: &u.display_name,
@@ -500,7 +515,12 @@ async fn consolidate_range(
             match maintain::update_profile(llm, prompts, input).await {
                 Ok(_) if !chat_exists(engine, chat_id).await => return Ok(()),
                 Ok(text) => {
-                    if let Err(e) = engine.inner.profiles.write(&u.id, &text) {
+                    let written = match engine.contact_of_user(u.id).await {
+                        Ok(Some(k)) => engine.write_notes(&k, &text).await.map(|_| ()),
+                        Ok(None) => Ok(()),
+                        Err(e) => Err(e),
+                    };
+                    if let Err(e) = written {
                         engine.record_incident(
                             Incident {
                                 kind: IncidentKind::MemoryRejected,

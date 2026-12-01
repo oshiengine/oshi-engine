@@ -680,7 +680,7 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
                     .call(move |c| chats::last_interaction(c, &id))
                     .await?;
                 (
-                    engine.inner.profiles.read(&u.id).unwrap_or_default(),
+                    engine.about_user(u).await,
                     elsewhere(engine, u, &chat, tz).await.unwrap_or_default(),
                     last,
                 )
@@ -1552,7 +1552,20 @@ async fn execute_tool(
                 "Noted.".into()
             }
             tools::SEND_MESSAGE => {
-                send_elsewhere(engine, ctx, &arg("platform"), &arg("text")).await
+                // Only the person in this chat; anyone else gets a plain answer.
+                let refused = match &ctx.user {
+                    Some(u) => engine.cannot_write_to(u, &arg("to")).await,
+                    None => None,
+                };
+                match refused {
+                    Some(why) => why,
+                    None => send_elsewhere(engine, ctx, &arg("platform"), &arg("text")).await,
+                }
+            }
+            crate::contacts::LOOK_UP if spec.is_some() => {
+                engine
+                    .look_up(ctx.chat.kind, ctx.user.as_ref(), &arg("name"))
+                    .await
             }
             tools::SEND_STICKER => {
                 crate::media::queue_sticker(&ctx.outgoing, &ctx.tools, &arg("emoji"))

@@ -37,9 +37,9 @@ pub enum PlaceCmd {
         /// home or work
         #[arg(long)]
         role: Option<String>,
-        /// User id whose home this is (with --role home)
-        #[arg(long)]
-        user: Option<String>,
+        /// Contact or user id whose home this is (with --role home)
+        #[arg(long, alias = "user")]
+        contact: Option<String>,
     },
     /// Put a novel scene at a place
     Scene {
@@ -60,7 +60,7 @@ pub async fn place(api: &Api, c: PlaceCmd) -> anyhow::Result<()> {
                 println!("{}", oshi_i18n::t("cli-place-empty"));
             }
             for p in list {
-                let role = match (s(&p, "/role").as_str(), p["user"].is_string()) {
+                let role = match (s(&p, "/role").as_str(), p["contact"].is_string()) {
                     ("home", true) => oshi_i18n::t("cli-place-their-home"),
                     ("home", false) => oshi_i18n::t("cli-place-home"),
                     ("work", _) => oshi_i18n::t("cli-place-work"),
@@ -93,7 +93,7 @@ pub async fn place(api: &Api, c: PlaceCmd) -> anyhow::Result<()> {
             x,
             y,
             role,
-            user,
+            contact,
         } => {
             let fictional = x.is_some() || y.is_some();
             let (mut lat, mut lon, mut address) = (lat, lon, address.unwrap_or_default());
@@ -126,7 +126,7 @@ pub async fn place(api: &Api, c: PlaceCmd) -> anyhow::Result<()> {
                 "id": id, "name": name,
                 "kind": if fictional { "fictional" } else { "real" },
                 "address": address, "lat": lat, "lon": lon, "x": x, "y": y,
-                "role": role, "user": user,
+                "role": role, "contact": contact,
             });
             let v: Value = api.post("/v1/places", &body).await?;
             println!(

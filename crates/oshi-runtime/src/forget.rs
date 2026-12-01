@@ -18,6 +18,8 @@ pub struct Removed {
     pub messages: usize,
     pub memories: usize,
     pub files: usize,
+    /// Their contact and the people she learned about from them.
+    pub contacts: usize,
 }
 
 impl Engine {
@@ -29,22 +31,36 @@ impl Engine {
             .call(move |c| chats::get(c, &id))
             .await?
             .ok_or_else(|| Error::not_found(format!("chat {id}")))?;
-        self.delete_all(vec![id], None).await
+        self.delete_all(vec![id], None, false).await
     }
 
     /// Deletes a person: their chats with her, their messages in group
-    /// chats, the memories, profile notes and opinions about them, and the
-    /// user with their accounts, keys and logins.
+    /// chats, the memories and opinions about them, their contact with her
+    /// notes, the people she learned about from them, and the user with
+    /// their accounts, keys and logins.
     pub async fn delete_user(&self, id: UserId) -> Result<Removed> {
+        self.delete_user_with(id, false).await
+    }
+
+    /// [`Self::delete_user`]; with `keep_contact` their contact stays as
+    /// someone she knows who is not a user, with her notes, how she feels
+    /// about them, where they live and her plans with them. Their chats and
+    /// the memories from them still go.
+    pub async fn delete_user_with(&self, id: UserId, keep_contact: bool) -> Result<Removed> {
         let chats = self
             .inner
             .db
             .call(move |c| forget::chats_of(c, &id))
             .await?;
-        self.delete_all(chats, Some(id)).await
+        self.delete_all(chats, Some(id), keep_contact).await
     }
 
-    async fn delete_all(&self, chats: Vec<ChatId>, user: Option<UserId>) -> Result<Removed> {
+    async fn delete_all(
+        &self,
+        chats: Vec<ChatId>,
+        user: Option<UserId>,
+        keep_contact: bool,
+    ) -> Result<Removed> {
         // Stop work first, so nothing writes the rows back.
         let jobs = self.inner.scheduler.drop_for(&chats, user.as_ref());
         if let Ok(mut s) = self.inner.sessions.lock() {
@@ -68,8 +84,9 @@ impl Engine {
             keys.push(crate::whereabouts::whereabouts_key(u));
         }
 
-        // Plans made with them go; the rest only lose the link.
-        if let Some(u) = user {
+        // Plans made with them go, unless they stay a contact; the rest only
+        // lose the link.
+        if let Some(u) = user.filter(|_| !keep_contact) {
             let n = self
                 .inner
                 .db
@@ -80,10 +97,11 @@ impl Engine {
             }
         }
         let gone = chats.clone();
+        let keep = keep_contact.then(|| self.now());
         let f = self
             .inner
             .db
-            .call(move |c| forget::forget(c, &gone, user.as_ref(), &keys))
+            .call(move |c| forget::forget(c, &gone, user.as_ref(), &keys, keep))
             .await?;
         self.inner.long.unindex(&f.memories);
         for id in &f.media {
@@ -93,10 +111,13 @@ impl Engine {
                 Err(e) => tracing::warn!(media = %id, error = %e, "could not remove media file"),
             }
         }
+        for k in &f.contacts {
+            self.forget_places(*k);
+        }
         if let Some(u) = user {
             self.forget_presence(u).await;
-            self.forget_places(u);
-            self.inner.profiles.delete(&u)?;
+            // Old copies of the notes; a kept contact has them anyway.
+            self.legacy_notes().delete(&u)?;
             if let Ok(mut l) = self.inner.stances.lock() {
                 let theirs: Vec<_> = l
                     .entries()
@@ -120,12 +141,14 @@ impl Engine {
             messages: f.messages,
             memories: f.memories.len(),
             files: f.media.len(),
+            contacts: f.contacts.len(),
         };
         tracing::info!(
             chats = removed.chats,
             messages = removed.messages,
             memories = removed.memories,
             files = removed.files,
+            contacts = removed.contacts,
             jobs,
             user = %user.map(|u| u.to_string()).unwrap_or_default(),
             "deleted"

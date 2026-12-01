@@ -1,7 +1,7 @@
 //! Places: real ones with coordinates, and made-up ones drawn on a board
 //! in metres. Novel mode scenes point at a place with their `place` field.
 
-use oshi_core::ids::UserId;
+use oshi_core::ids::ContactId;
 use oshi_core::text::{fold_words, is_slug};
 use oshi_core::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -30,7 +30,7 @@ impl PlaceKind {
     }
 }
 
-/// What a place is to her: home or work. With `user` set, home is that
+/// What a place is to her: home or work. With `contact` set, home is that
 /// person's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -47,9 +47,10 @@ pub struct Place {
     pub kind: PlaceKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<PlaceRole>,
-    /// The person who lives here, for a home that is not hers.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub user: Option<UserId>,
+    /// The person who lives here, for a home that is not hers. Files from
+    /// before contacts say `user`; a user's contact has the same id.
+    #[serde(default, alias = "user", skip_serializing_if = "Option::is_none")]
+    pub contact: Option<ContactId>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub address: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -89,7 +90,7 @@ impl Place {
 
     /// Her home (not someone else's).
     pub fn is_her(&self, role: PlaceRole) -> bool {
-        self.role == Some(role) && self.user.is_none()
+        self.role == Some(role) && self.contact.is_none()
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -127,7 +128,7 @@ impl Place {
                 }
             }
         }
-        if self.user.is_some() && self.role != Some(PlaceRole::Home) {
+        if self.contact.is_some() && self.role != Some(PlaceRole::Home) {
             return Err(Error::invalid(
                 "a place can belong to a person only as their home",
             ));

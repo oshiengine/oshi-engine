@@ -1,4 +1,5 @@
-//! Users, platform identities, per-user feature switches and relationships.
+//! Users, platform identities and per-user feature switches. How she feels
+//! about each user lives on their contact (`contacts`).
 
 use std::collections::BTreeMap;
 
@@ -9,7 +10,7 @@ use oshi_core::platform::Platform;
 use oshi_core::user::{Identity, User, UserRole};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use crate::util::{SqlResultExt, fmt_ts, opt_ts, parse_id, parse_ts};
+use crate::util::{SqlResultExt, fmt_ts, parse_id, parse_ts};
 
 fn row_user(r: &Row<'_>) -> rusqlite::Result<User> {
     let id: String = r.get("id")?;
@@ -61,7 +62,7 @@ pub fn create(c: &Connection, u: &User) -> Result<()> {
     for (f, on) in &u.features {
         set_feature(c, &u.id, f, Some(*on))?;
     }
-    upsert_relationship(c, &Relationship::new(u.id))?;
+    crate::contacts::ensure_for_user(c, &u.id)?;
     Ok(())
 }
 
@@ -151,6 +152,12 @@ pub fn update(c: &Connection, u: &User) -> Result<()> {
     if n == 0 {
         return Err(oshi_core::Error::not_found(format!("user {}", u.id)));
     }
+    // The contact keeps the name for when the user is gone.
+    c.execute(
+        "UPDATE contacts SET name = ?2 WHERE user_id = ?1",
+        params![u.id.to_string(), u.display_name],
+    )
+    .db()?;
     Ok(())
 }
 
@@ -263,6 +270,7 @@ pub fn move_platform(
             params![from.to_string(), to.to_string()],
         )
         .db()?;
+        crate::contacts::move_learned(c, from, to)?;
     }
     Ok(())
 }
@@ -287,57 +295,18 @@ pub fn identities(c: &Connection, user: &UserId) -> Result<Vec<Identity>> {
     .db()
 }
 
-fn row_rel(r: &Row<'_>) -> rusqlite::Result<Relationship> {
-    let uid: String = r.get("user_id")?;
-    Ok(Relationship {
-        user_id: parse_id(&uid)?,
-        affection: r.get::<_, f64>("affection")? as f32,
-        trust: r.get::<_, f64>("trust")? as f32,
-        familiarity: r.get::<_, f64>("familiarity")? as f32,
-        irritation: r.get::<_, f64>("irritation")? as f32,
-        priority_bias: r.get::<_, f64>("priority_bias")? as f32,
-        last_interaction_at: opt_ts(r.get("last_interaction_at")?),
-    })
-}
-
+/// How she feels about a user, from their contact.
 pub fn relationship(c: &Connection, user: &UserId) -> Result<Relationship> {
-    Ok(c.query_row(
-        "SELECT * FROM relationships WHERE user_id = ?1",
-        [user.to_string()],
-        row_rel,
-    )
-    .optional()
-    .db()?
-    .unwrap_or_else(|| Relationship::new(*user)))
+    Ok(crate::contacts::bond_of_user(c, user)?
+        .map(|b| b.relationship(*user))
+        .unwrap_or_else(|| Relationship::new(*user)))
 }
 
 pub fn relationships(c: &Connection) -> Result<Vec<Relationship>> {
-    let mut st = c.prepare("SELECT * FROM relationships").db()?;
-    st.query_map([], row_rel)
-        .db()?
-        .collect::<rusqlite::Result<_>>()
-        .db()
+    crate::contacts::user_bonds(c)
 }
 
+/// Saves the relationship numbers on the user's contact.
 pub fn upsert_relationship(c: &Connection, r: &Relationship) -> Result<()> {
-    c.execute(
-        "INSERT INTO relationships (user_id, affection, trust, familiarity, irritation, priority_bias, last_interaction_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-         ON CONFLICT (user_id) DO UPDATE SET
-            affection = excluded.affection, trust = excluded.trust,
-            familiarity = excluded.familiarity, irritation = excluded.irritation,
-            priority_bias = excluded.priority_bias,
-            last_interaction_at = excluded.last_interaction_at",
-        params![
-            r.user_id.to_string(),
-            r.affection as f64,
-            r.trust as f64,
-            r.familiarity as f64,
-            r.irritation as f64,
-            r.priority_bias as f64,
-            r.last_interaction_at.as_ref().map(fmt_ts)
-        ],
-    )
-    .db()?;
-    Ok(())
+    crate::contacts::set_bond_of_user(c, r)
 }

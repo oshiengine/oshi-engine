@@ -290,17 +290,78 @@ CREATE TABLE activity_people (
 );
 CREATE INDEX activity_people_user ON activity_people(user_id);
 "#,
+    // 8: contacts: every person she knows. A user's contact has the user's
+    // id and takes over the relationship row; people who join activities
+    // become contacts too. Copies first, drops the old tables after.
+    r#"
+CREATE TABLE contacts (
+    id TEXT PRIMARY KEY,
+    user_id TEXT UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    aliases TEXT NOT NULL DEFAULT '[]',
+    relation TEXT NOT NULL DEFAULT '',
+    how_met TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    notes_prev TEXT,
+    home_text TEXT NOT NULL DEFAULT '',
+    birthday TEXT,
+    affection REAL NOT NULL DEFAULT 0.3,
+    trust REAL NOT NULL DEFAULT 0.3,
+    familiarity REAL NOT NULL DEFAULT 0.0,
+    irritation REAL NOT NULL DEFAULT 0.0,
+    priority_bias REAL NOT NULL DEFAULT 0.0,
+    last_interaction_at TEXT,
+    source TEXT NOT NULL,
+    learned_from TEXT REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX contacts_learned ON contacts(learned_from);
+
+INSERT INTO contacts (id, user_id, name, affection, trust, familiarity, irritation,
+                      priority_bias, last_interaction_at, source, created_at, updated_at)
+SELECT u.id, u.id, u.display_name,
+       COALESCE(r.affection, 0.3), COALESCE(r.trust, 0.3), COALESCE(r.familiarity, 0.0),
+       COALESCE(r.irritation, 0.0), COALESCE(r.priority_bias, 0.0), r.last_interaction_at,
+       'migration', u.created_at, u.created_at
+  FROM users u LEFT JOIN relationships r ON r.user_id = u.id;
+DROP TABLE relationships;
+
+CREATE TABLE contact_memories (
+    contact_id TEXT NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+    memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+    PRIMARY KEY (contact_id, memory_id)
+);
+CREATE INDEX contact_memories_memory ON contact_memories(memory_id);
+
+CREATE TABLE activity_contacts (
+    activity_id TEXT NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
+    contact_id TEXT NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+    PRIMARY KEY (activity_id, contact_id)
+);
+CREATE INDEX activity_contacts_contact ON activity_contacts(contact_id);
+INSERT INTO activity_contacts (activity_id, contact_id)
+SELECT activity_id, user_id FROM activity_people;
+DROP TABLE activity_people;
+"#,
 ];
 
 pub(crate) fn apply(conn: &mut Connection) -> Result<()> {
+    migrate_to(conn, latest())
+}
+
+/// Applies the steps up to `version`, for checking how an older database
+/// moves forward.
+pub fn migrate_to(conn: &mut Connection, version: i64) -> Result<()> {
     let current: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .db()?;
     for (i, sql) in STEPS.iter().enumerate() {
-        let version = i as i64 + 1;
-        if version <= current {
+        let version_i = i as i64 + 1;
+        if version_i <= current || version_i > version {
             continue;
         }
+        let version = version_i;
         let tx = conn.transaction().db()?;
         tx.execute_batch(sql).db()?;
         tx.pragma_update(None, "user_version", version).db()?;

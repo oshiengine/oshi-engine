@@ -3,6 +3,7 @@ pub mod auth;
 mod calendar;
 mod character;
 mod chat;
+mod contacts;
 mod events;
 mod live2d;
 mod media;
@@ -111,6 +112,26 @@ pub fn all() -> Router<ApiState> {
         .route(
             "/v1/users/{id}/profile",
             get(people::get_profile).put(people::put_profile),
+        )
+        .route("/v1/contacts", get(contacts::list).post(contacts::create))
+        .route("/v1/contacts/lookup", get(contacts::lookup))
+        .route(
+            "/v1/contacts/{id}",
+            get(contacts::get_one)
+                .patch(contacts::update)
+                .delete(contacts::remove),
+        )
+        .route(
+            "/v1/contacts/{id}/notes",
+            get(contacts::get_notes).put(contacts::put_notes),
+        )
+        .route(
+            "/v1/contacts/{id}/memories",
+            get(contacts::memories).post(contacts::link_memory),
+        )
+        .route(
+            "/v1/contacts/{id}/memories/{memory}",
+            delete(contacts::unlink_memory),
         )
         .route("/v1/keys", get(people::list_keys).post(people::create_key))
         .route("/v1/keys/{id}", delete(people::revoke_key))

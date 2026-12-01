@@ -308,7 +308,7 @@ impl Engine {
                 }
             }
             if linked.removed
-                && let Err(e) = self.inner.profiles.delete(&prev)
+                && let Err(e) = self.legacy_notes().delete(&prev)
             {
                 tracing::warn!(error = %e, "could not remove the guest profile");
             }

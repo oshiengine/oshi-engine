@@ -14,6 +14,7 @@ pub mod background;
 pub mod bus;
 pub mod calendar;
 mod commands;
+pub mod contacts;
 mod forget;
 mod inbound;
 mod life;
@@ -181,7 +182,6 @@ pub(crate) struct Inner {
     pub personality: RwLock<String>,
     pub short: ShortMemory,
     pub long: LongMemory,
-    pub profiles: UserProfiles,
     pub emotion_engine: RwLock<EmotionEngine>,
     pub emotion: RwLock<EmotionState>,
     pub life: RwLock<LifeSim>,
@@ -313,7 +313,6 @@ impl Engine {
         let prompts = PromptLibrary::load(Some(&paths.engine_prompts_dir()));
         let personality = std::fs::read_to_string(paths.personality()).unwrap_or_default();
         let short = ShortMemory::new(&paths, cfg.memory.short_memory_max_chars);
-        let user_profiles = UserProfiles::new(&paths, cfg.memory.profile_max_chars);
         let long = LongMemory::open(db.clone(), llm.embedding.clone()).await?;
         let emotion_engine = EmotionEngine::new(&cfg.emotion, &cfg.character);
         let now = clock.now();
@@ -350,7 +349,6 @@ impl Engine {
             personality: RwLock::new(personality),
             short,
             long,
-            profiles: user_profiles,
             emotion_engine: RwLock::new(emotion_engine),
             emotion: RwLock::new(emotion),
             life: RwLock::new(life),
@@ -382,6 +380,10 @@ impl Engine {
             Ok(0) => {}
             Ok(n) => tracing::info!(n, "default scenes added"),
             Err(e) => tracing::warn!(error = %e, "could not add the default scenes"),
+        }
+        // Notes files of before contacts; a file that cannot move stays.
+        if let Err(e) = engine.migrate_notes().await {
+            tracing::warn!(error = %e, "could not move notes into contacts");
         }
         engine.load_activities().await?;
         engine.load_her().await?;
@@ -480,9 +482,6 @@ impl Engine {
         self.inner
             .short
             .set_max_chars(cfg.memory.short_memory_max_chars);
-        self.inner
-            .profiles
-            .set_max_chars(cfg.memory.profile_max_chars);
         let restart_required = cfg.server.bind.trim() != self.inner.start_bind;
         let live2d = !same(&old.live2d, &cfg.live2d);
         let world = !same(&old.character, &cfg.character) || !same(&old.life, &cfg.life);
@@ -853,12 +852,9 @@ impl Engine {
         self.inner.short.write_manual(text)
     }
 
-    pub fn user_profile(&self, user: &UserId) -> Result<String> {
-        self.inner.profiles.read(user)
-    }
-
-    pub fn set_user_profile(&self, user: &UserId, text: &str) -> Result<String> {
-        self.inner.profiles.write_manual(user, text)
+    /// The notes files from before contacts, for leftovers and copies.
+    pub(crate) fn legacy_notes(&self) -> UserProfiles {
+        UserProfiles::new(&self.inner.paths, self.config().memory.profile_max_chars)
     }
 
     pub async fn recall(

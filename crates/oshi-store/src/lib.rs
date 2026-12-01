@@ -9,6 +9,7 @@
 pub mod activities;
 pub mod calendar;
 pub mod chats;
+pub mod contacts;
 pub mod forget;
 pub mod incidents;
 pub mod invites;
@@ -22,6 +23,7 @@ pub mod users;
 mod util;
 
 pub use migrations::latest as latest_schema_version;
+pub use migrations::migrate_to;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -30,6 +32,7 @@ use oshi_core::{Error, Result};
 pub use rusqlite::Connection;
 
 pub use chats::{Chat, SessionRecord};
+pub use contacts::{Bond, Contact, ContactSource};
 pub use incidents::IncidentRow;
 pub use keys::ApiKeyRecord;
 pub use logins::LoginRecord;

@@ -1,7 +1,7 @@
 //! Deleting chats and people together with what is stored about them.
 
 use oshi_core::Result;
-use oshi_core::ids::{ChatId, MediaId, MemoryId, UserId};
+use oshi_core::ids::{ChatId, ContactId, MediaId, MemoryId, UserId};
 use rusqlite::{Connection, params};
 
 use crate::util::{SqlResultExt, parse_id};
@@ -14,6 +14,8 @@ pub struct Forgotten {
     pub messages: usize,
     pub memories: Vec<MemoryId>,
     pub media: Vec<MediaId>,
+    /// The person's contact and the people she learned about from them.
+    pub contacts: Vec<ContactId>,
     pub user: bool,
 }
 
@@ -30,13 +32,16 @@ pub fn chats_of(c: &Connection, user: &UserId) -> Result<Vec<ChatId>> {
 /// the memories written from them, their incidents, and files used only
 /// there. With `user`, also that person's messages in other chats, the
 /// memories about them, their uploads, and the user row; foreign keys take
-/// their accounts, keys, logins and calendars with it. `keys` are settings
+/// their accounts, keys, logins, calendars, their contact and the contacts
+/// learned in their chats with it. `keep_contact` (the time now) first turns
+/// their contact into someone who is not a user, so it stays. `keys` are settings
 /// rows (runtime state) to drop too. Pinned and album files always stay.
 pub fn forget(
     c: &mut Connection,
     chats: &[ChatId],
     user: Option<&UserId>,
     keys: &[String],
+    keep_contact: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Result<Forgotten> {
     let list = serde_json::to_string(&chats.iter().map(|c| c.to_string()).collect::<Vec<_>>())?;
     let uid = user.map(|u| u.to_string());
@@ -93,7 +98,16 @@ pub fn forget(
             [&list],
         )
         .db()?;
+    if let (Some(u), Some(now)) = (user, keep_contact) {
+        crate::contacts::detach_user(&tx, u, now)?;
+    }
     if let Some(u) = &uid {
+        out.contacts = ids(
+            &tx,
+            "SELECT id FROM contacts WHERE ?2 IS NOT NULL AND (user_id = ?2 OR learned_from = ?2)",
+            &list,
+            &uid,
+        )?;
         out.user = tx.execute("DELETE FROM users WHERE id = ?1", [u]).db()? > 0;
     }
     tx.commit().db()?;

@@ -79,3 +79,13 @@ id_type!(
     /// Something she does on top of her day plan, like sushi at 8.
     ActivityId
 );
+id_type!(
+    /// A person she knows. A user's contact has the same id as the user.
+    ContactId
+);
+
+impl From<UserId> for ContactId {
+    fn from(u: UserId) -> Self {
+        Self(u.0)
+    }
+}

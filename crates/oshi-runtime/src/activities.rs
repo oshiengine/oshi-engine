@@ -15,7 +15,7 @@ use chrono::{
 };
 use oshi_core::event::{Audience, EngineEvent};
 use oshi_core::feature;
-use oshi_core::ids::{ActivityId, ChatId, UserId};
+use oshi_core::ids::{ActivityId, ChatId, ContactId, UserId};
 use oshi_core::platform::ChatKind;
 use oshi_core::text::{clean_name, fold_words, truncate_chars};
 use oshi_core::tool::{ToolOwner, ToolSpec};
@@ -93,7 +93,8 @@ pub struct ActivityInput {
     /// When she is there; `None` for now.
     pub at: Option<DateTime<Utc>>,
     pub place: Option<String>,
-    pub with: Vec<UserId>,
+    /// Contacts who join; a user's contact has the user's id.
+    pub with: Vec<ContactId>,
     /// Parts in order with their minutes; empty: one part, the title.
     pub steps: Vec<(String, u32)>,
     pub decided_by: DecidedBy,
@@ -215,7 +216,15 @@ fn to_row(a: &PlannedActivity) -> ActivityRow {
         user_id: a.decided_by.user_id,
         chat_id: a.decided_by.chat_id,
         data: serde_json::to_value(&data).unwrap_or_default(),
-        with: a.with.iter().map(|c| (c.user_id, c.name.clone())).collect(),
+        with: a
+            .with
+            .iter()
+            .map(|c| store::ActivityPerson {
+                contact_id: c.contact_id,
+                user_id: c.user_id,
+                name: c.name.clone(),
+            })
+            .collect(),
         created_at: a.created_at,
         updated_at: a.updated_at,
     }
@@ -235,7 +244,11 @@ fn from_row(r: ActivityRow) -> Option<PlannedActivity> {
         with: r
             .with
             .into_iter()
-            .map(|(user_id, name)| Companion { user_id, name })
+            .map(|p| Companion {
+                contact_id: p.contact_id,
+                user_id: p.user_id,
+                name: p.name,
+            })
             .collect(),
         decided_by: DecidedBy {
             by: Decider::parse(&r.decided_by).unwrap_or(Decider::Her),
@@ -1038,30 +1051,32 @@ impl Engine {
         Ok((a, notes))
     }
 
-    async fn companions(&self, ids: &[UserId]) -> Vec<Companion> {
+    async fn companions(&self, ids: &[ContactId]) -> Vec<Companion> {
         let ids = ids.to_vec();
-        let users = self
+        let people = self
             .inner
             .db
             .call(move |c| {
                 let mut out = Vec::new();
                 for id in ids {
-                    if let Some(u) = oshi_store::users::get(c, &id)? {
-                        out.push(u);
+                    if let Some(k) = oshi_store::contacts::get(c, &id)? {
+                        out.push(k);
                     }
                 }
                 Ok(out)
             })
             .await
             .unwrap_or_default();
-        let mut out: Vec<Companion> = users
-            .into_iter()
-            .map(|u| Companion {
-                user_id: u.id,
-                name: clean_name(&u.display_name),
-            })
-            .collect();
-        out.dedup_by(|a, b| a.user_id == b.user_id);
+        let mut out: Vec<Companion> = Vec::new();
+        for k in people {
+            if !out.iter().any(|c| c.contact_id == k.id) {
+                out.push(Companion {
+                    contact_id: k.id,
+                    user_id: k.user_id,
+                    name: clean_name(&k.name),
+                });
+            }
+        }
         out
     }
 
@@ -1437,7 +1452,7 @@ impl Engine {
         let places: Vec<String> = self
             .places()
             .into_iter()
-            .filter(|p| p.user.is_none())
+            .filter(|p| p.contact.is_none())
             .take(10)
             .map(|p| match p.role {
                 Some(PlaceRole::Home) => "home".to_string(),
@@ -1470,7 +1485,7 @@ impl Engine {
                     "minutes": {"type": "integer", "description": "How long it takes once you are there", "examples": [60]},
                     "at": {"type": "string", "description": "When it starts: now, or the time you agreed on, like 20:00 or tomorrow 18:30", "examples": ["20:00"]},
                     "place": {"type": "string", "description": "Where, when it is not at home"},
-                    "with": {"type": "string", "description": "\"you\" when the person you are talking with joins"},
+                    "with": {"type": "string", "description": "\"you\" when the person you are talking with joins, and the names of others who come"},
                     "steps": {"type": "string", "description": "Parts in order with minutes, like: choosing from the menu 5; eating 60. Leave out the way there and back"}
                 },
                 "required": ["title", "kind", "minutes", "at"]
@@ -1587,7 +1602,8 @@ impl Engine {
                     let others: Vec<&str> = a
                         .with
                         .iter()
-                        .filter(|c| c.user_id != u.id)
+                        // People who are not users cannot change it with her.
+                        .filter(|c| c.user_id.is_some() && c.user_id != Some(u.id))
                         .map(|c| c.name.as_str())
                         .collect();
                     if !others.is_empty() {
@@ -1680,32 +1696,27 @@ impl Engine {
     }
 
     /// People `with` names: "you" and the like for the person she talks
-    /// with, otherwise people she knows by name.
-    async fn with_from(&self, text: Option<&str>, user: Option<&User>) -> Vec<UserId> {
+    /// with, otherwise people she knows by name or another name she uses,
+    /// among the contacts this person may hear about.
+    async fn with_from(&self, text: Option<&str>, user: Option<&User>) -> Vec<ContactId> {
         let Some(text) = text else {
             return Vec::new();
         };
         let words = fold_words(text);
-        let mut out = Vec::new();
+        let mut out: Vec<ContactId> = Vec::new();
         let me = ["you", "us", "we", "together", "both", "me", "user"];
         if let Some(u) = user
-            && (words.iter().any(|w| me.contains(&w.as_str())) || {
-                let n = fold_words(&u.display_name);
-                !n.is_empty() && n.iter().all(|w| words.contains(w))
-            })
+            && words.iter().any(|w| me.contains(&w.as_str()))
         {
-            out.push(u.id);
+            out.push(u.id.into());
         }
-        let people = self
-            .inner
-            .db
-            .call(|c| oshi_store::users::list(c))
-            .await
-            .unwrap_or_default();
-        for p in people {
-            let n = fold_words(&p.display_name);
-            if !n.is_empty() && n.iter().all(|w| words.contains(w)) && !out.contains(&p.id) {
-                out.push(p.id);
+        for k in self.contacts_known_to(user).await {
+            let named = k.names().any(|n| {
+                let n = fold_words(n);
+                !n.is_empty() && n.iter().all(|w| words.contains(w))
+            });
+            if named && !out.contains(&k.id) {
+                out.push(k.id);
             }
         }
         out
@@ -1972,7 +1983,7 @@ impl Engine {
                 a.counts()
                     && a.start > now
                     && (a.decided_by.chat_id == Some(chat_id)
-                        || a.with.iter().any(|c| c.user_id == user))
+                        || a.with.iter().any(|c| c.user_id == Some(user)))
                     && (fold_words(&a.title).iter().any(|w| words.contains(w))
                         || (!title_said && caught_kind == Some(a.kind)))
             })
@@ -2016,7 +2027,7 @@ impl Engine {
             minutes,
             at,
             place: Some(text("place")).filter(|p| !p.is_empty()),
-            with: if joins { vec![user] } else { Vec::new() },
+            with: if joins { vec![user.into()] } else { Vec::new() },
             steps: Vec::new(),
             decided_by: DecidedBy {
                 by: Decider::Caught,

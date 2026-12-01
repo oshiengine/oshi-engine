@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use oshi_core::Error;
-use oshi_core::ids::{ActivityId, UserId};
+use oshi_core::ids::{ActivityId, ContactId};
 use oshi_core::scope::Scope;
 use oshi_life::{ActivityStatus, DecidedBy, Decider};
 use oshi_runtime::activities::{self, ActivityChange, ActivityInput};
@@ -130,8 +130,9 @@ pub struct CreateBody {
     /// RFC 3339, or text like `20:00` or `tomorrow 18:30`; unset: now.
     at: Option<String>,
     place: Option<String>,
+    /// Contact ids; a user's id is their contact's.
     #[serde(default)]
-    with: Vec<UserId>,
+    with: Vec<ContactId>,
     #[serde(default)]
     steps: Vec<StepIn>,
 }

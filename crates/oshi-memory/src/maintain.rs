@@ -169,6 +169,204 @@ pub async fn extract_memories(
     Ok(out)
 }
 
+/// Someone named in a conversation, after the checks in [`extract_people`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PersonDraft {
+    /// As written in the conversation.
+    pub name: String,
+    /// Who they are, in a few words; may be empty.
+    pub relation: String,
+    /// Only she named them, in her own lines.
+    pub by_her: bool,
+    /// Something new about them, one sentence; may be empty.
+    pub note: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawPerson {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    relation: String,
+    #[serde(default)]
+    note: String,
+}
+
+/// People kept from one conversation at most.
+pub const MAX_PEOPLE: usize = 5;
+
+/// Words that name a role, not a person.
+const ROLE_WORDS: &[&str] = &[
+    "mom",
+    "mum",
+    "mother",
+    "mommy",
+    "mama",
+    "mamma",
+    "dad",
+    "father",
+    "daddy",
+    "papa",
+    "papà",
+    "sister",
+    "brother",
+    "sis",
+    "bro",
+    "boss",
+    "friend",
+    "friends",
+    "girlfriend",
+    "boyfriend",
+    "wife",
+    "husband",
+    "partner",
+    "grandma",
+    "grandpa",
+    "granny",
+    "nonna",
+    "nonno",
+    "aunt",
+    "uncle",
+    "cousin",
+    "son",
+    "daughter",
+    "baby",
+    "kid",
+    "kids",
+    "everyone",
+    "someone",
+    "nobody",
+    "people",
+    "guy",
+    "girl",
+    "teacher",
+    "doctor",
+    "neighbour",
+    "neighbor",
+    "coworker",
+    "colleague",
+    "roommate",
+    "my",
+    "your",
+    "the",
+    "a",
+    "an",
+    "and",
+];
+
+pub struct PeopleInput<'a> {
+    pub name: &'a str,
+    pub user_name: &'a str,
+    /// People she already knows, one per line, so names are kept the same.
+    pub known: &'a str,
+    pub lines: &'a [TranscriptLine],
+    pub tz: chrono_tz::Tz,
+}
+
+/// People named in a conversation who are neither her nor the person she
+/// talks with. A name the transcript does not contain is dropped, and so
+/// are roles without a name, her name and theirs. `by_her` comes from
+/// where the name appears, not from the model: a name the other person
+/// wrote was told to her.
+pub async fn extract_people(
+    llm: &ModelHandle,
+    prompts: &PromptLibrary,
+    input: PeopleInput<'_>,
+) -> Result<Vec<PersonDraft>> {
+    if input.lines.is_empty() {
+        return Ok(Vec::new());
+    }
+    let known = if input.known.trim().is_empty() {
+        "(nobody yet)"
+    } else {
+        input.known
+    };
+    let days = input
+        .lines
+        .last()
+        .map(|l| calendar(l.at, input.tz))
+        .unwrap_or_default();
+    let system = prompts.render(
+        "people_extract",
+        &[
+            ("name", input.name),
+            ("user", input.user_name),
+            ("known", known),
+            ("calendar", &days),
+        ],
+    );
+    let transcript = render_transcript(input.lines, input.tz);
+    let value = llm.complete_json(&system, &transcript).await?;
+    Ok(check_people(&value, &input))
+}
+
+/// The checks of [`extract_people`] on a model answer
+/// (`{"people": [{"name", "relation", "note"}]}`).
+pub fn check_people(value: &serde_json::Value, input: &PeopleInput<'_>) -> Vec<PersonDraft> {
+    use oshi_core::text::{clean_name, fold_words, truncate_chars};
+    let raw: Vec<RawPerson> = value
+        .get("people")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .unwrap_or_default()
+        .unwrap_or_default();
+    let line_words = |by_her: bool| -> Vec<Vec<String>> {
+        input
+            .lines
+            .iter()
+            .filter(|l| (l.speaker == input.name) == by_her)
+            .map(|l| fold_words(&sanitize::for_transcript(&l.text)))
+            .collect()
+    };
+    let (theirs, hers) = (line_words(false), line_words(true));
+    let said_in = |name: &[String], lines: &[Vec<String>]| {
+        lines.iter().any(|w| name.iter().all(|n| w.contains(n)))
+    };
+    let (me, them) = (fold_words(input.name), fold_words(input.user_name));
+    let mut out: Vec<PersonDraft> = Vec::new();
+    for p in raw.into_iter().take(24) {
+        let name = clean_name(p.name.trim().trim_matches(['"', '\'', '.', ',']));
+        let folded = fold_words(&name);
+        let chars = name.chars().count();
+        if !(2..=40).contains(&chars)
+            || folded.is_empty()
+            || folded.len() > 4
+            || name.chars().any(|c| c.is_ascii_digit())
+            || folded.iter().all(|w| ROLE_WORDS.contains(&w.as_str()))
+            || folded == me
+            || folded == them
+            || out.iter().any(|o| fold_words(&o.name) == folded)
+        {
+            continue;
+        }
+        let by_her = if said_in(&folded, &theirs) {
+            false
+        } else if said_in(&folded, &hers) {
+            true
+        } else {
+            // Not in the conversation: made up.
+            continue;
+        };
+        let note = sanitize::sanitize_item(&p.note)
+            .map(|n| truncate_chars(&n.split_whitespace().collect::<Vec<_>>().join(" "), 200))
+            .unwrap_or_default();
+        let relation = sanitize::sanitize_item(&p.relation)
+            .map(|r| truncate_chars(&clean_name(&r), 60))
+            .unwrap_or_default();
+        out.push(PersonDraft {
+            name,
+            relation,
+            by_her,
+            note,
+        });
+        if out.len() >= MAX_PEOPLE {
+            break;
+        }
+    }
+    out
+}
+
 /// Output tokens a note of `max_chars` may need, with some slack.
 fn note_budget(max_chars: usize) -> u32 {
     (max_chars / 3 + 256).min(8192) as u32

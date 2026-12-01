@@ -19,18 +19,36 @@ fn may_read(auth: &Auth) -> Result<(), ApiError> {
     auth.require(Scope::UsersRead)
 }
 
-fn out(s: &ApiState, p: Place) -> Value {
+/// A place with its scenes, and `user` when it is a user's home, as before
+/// contacts.
+async fn out(s: &ApiState, p: Place) -> Value {
     let scenes = s.engine.scenes_at(&p.id);
+    let user = match p.contact {
+        Some(k) => s
+            .engine
+            .contact(k)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|k| k.user_id),
+        None => None,
+    };
     let mut v = serde_json::to_value(&p).unwrap_or_default();
     if let Some(o) = v.as_object_mut() {
         o.insert("scenes".into(), json!(scenes));
+        if let Some(u) = user {
+            o.insert("user".into(), json!(u));
+        }
     }
     v
 }
 
 pub async fn list(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
     may_read(&auth)?;
-    let list: Vec<Value> = s.engine.places().into_iter().map(|p| out(&s, p)).collect();
+    let mut list = Vec::new();
+    for p in s.engine.places() {
+        list.push(out(&s, p).await);
+    }
     to_json(list)
 }
 
@@ -44,7 +62,7 @@ pub async fn get_one(
         .engine
         .place(&id)
         .ok_or_else(|| Error::not_found(format!("place {id}")))?;
-    Ok(Json(out(&s, p)))
+    Ok(Json(out(&s, p).await))
 }
 
 pub async fn create(
@@ -54,7 +72,7 @@ pub async fn create(
 ) -> ApiResult<Json<Value>> {
     auth.require(Scope::CharacterWrite)?;
     let p = s.engine.place_create(b).await?;
-    Ok(Json(out(&s, p)))
+    Ok(Json(out(&s, p).await))
 }
 
 pub async fn update(
@@ -65,7 +83,7 @@ pub async fn update(
 ) -> ApiResult<Json<Value>> {
     auth.require(Scope::CharacterWrite)?;
     let p = s.engine.place_update(&id, b).await?;
-    Ok(Json(out(&s, p)))
+    Ok(Json(out(&s, p).await))
 }
 
 pub async fn remove(

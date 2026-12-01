@@ -1,5 +1,5 @@
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use chrono::{DateTime, Utc};
 use oshi_auth::NewKey;
 use oshi_core::Error;
@@ -181,19 +181,27 @@ pub async fn update_user(
     to_json(u)
 }
 
+#[derive(Deserialize)]
+pub struct DeleteQuery {
+    /// Keep their contact as someone she knows who is not a user.
+    #[serde(default)]
+    keep_contact: bool,
+}
+
 pub async fn delete_user(
     State(s): State<ApiState>,
     auth: Auth,
     Path(id): Path<UserId>,
+    Query(q): Query<DeleteQuery>,
 ) -> ApiResult<Json<Value>> {
     auth.require(Scope::UsersWrite)?;
     let u = load_user(&s, id).await?;
     if u.role == UserRole::Owner {
         return Err(ApiError(Error::forbidden("the owner cannot be deleted")));
     }
-    let removed = s.engine.delete_user(id).await?;
+    let removed = s.engine.delete_user_with(id, q.keep_contact).await?;
     s.auth_cache.clear();
-    to_json(json!({ "deleted": true, "removed": removed }))
+    to_json(json!({ "deleted": true, "removed": removed, "kept_contact": q.keep_contact }))
 }
 
 /// Only the owner changes which accounts are the owner's: an admin who
@@ -370,7 +378,7 @@ pub async fn get_profile(
     Path(id): Path<UserId>,
 ) -> ApiResult<Json<Value>> {
     auth.require(Scope::MemoryRead)?;
-    to_json(json!({ "text": s.engine.user_profile(&id)? }))
+    to_json(json!({ "text": s.engine.user_profile(&id).await? }))
 }
 
 #[derive(Deserialize)]
@@ -385,7 +393,8 @@ pub async fn put_profile(
     Json(b): Json<TextBody>,
 ) -> ApiResult<Json<Value>> {
     auth.require(Scope::MemoryWrite)?;
-    to_json(json!({ "text": s.engine.set_user_profile(&id, &b.text)? }))
+    load_user(&s, id).await?;
+    to_json(json!({ "text": s.engine.set_user_profile(&id, &b.text).await? }))
 }
 
 pub async fn list_keys(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {

@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::emotion::EmotionState;
-use crate::ids::{ActivityId, ChatId, UserId};
+use crate::ids::{ActivityId, ChatId, ContactId, UserId};
 use crate::message::OutboundMessage;
 use crate::platform::Platform;
 use crate::presence::PlatformState;
@@ -174,6 +174,14 @@ pub enum EngineEvent {
         /// `planned`, `running`, `done` or `cancelled`.
         status: String,
     },
+    /// A contact was added, changed or deleted, by the owner or after a
+    /// conversation. Admins only; fetch it again by `id`.
+    ContactChanged {
+        id: ContactId,
+        /// `added`, `changed` or `deleted`.
+        change: String,
+        name: String,
+    },
 }
 
 impl EngineEvent {
@@ -193,6 +201,7 @@ impl EngineEvent {
             EngineEvent::Live2dChanged { .. } => "live2d_changed",
             EngineEvent::UserPresence { .. } => "user_presence",
             EngineEvent::ActivityChanged { .. } => "activity_changed",
+            EngineEvent::ContactChanged { .. } => "contact_changed",
         }
     }
 }

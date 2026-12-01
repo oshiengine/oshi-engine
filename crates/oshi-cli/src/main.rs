@@ -3,6 +3,7 @@
 mod chat;
 mod client;
 mod commands;
+mod contacts;
 mod init;
 mod logging;
 mod novel;
@@ -64,6 +65,9 @@ enum Command {
     /// Users, linked accounts and per-user features
     #[command(subcommand)]
     User(commands::UserCmd),
+    /// The people she knows: users and the people of her life
+    #[command(subcommand)]
+    Contact(contacts::ContactCmd),
     /// Personality and profile
     #[command(subcommand)]
     Character(commands::CharacterCmd),
@@ -176,6 +180,7 @@ async fn run(cli: Cli, paths: DataPaths) -> anyhow::Result<u8> {
         Command::Key(c) => commands::key(&api()?, c).await.map(|_| 0),
         Command::Login(c) => commands::login(&api()?, c).await.map(|_| 0),
         Command::User(c) => commands::user(&api()?, c).await.map(|_| 0),
+        Command::Contact(c) => contacts::contact(&api()?, c).await.map(|_| 0),
         Command::Character(c) => commands::character(&paths, &api()?, c).await.map(|_| 0),
         Command::Memory(c) => commands::memory(&paths, &api()?, c).await.map(|_| 0),
         Command::Life(c) => commands::life(&api()?, c).await.map(|_| 0),

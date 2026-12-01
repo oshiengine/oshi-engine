@@ -35,6 +35,10 @@ const EMBEDDED: &[(&str, &str)] = &[
         include_str!("../../../assets/prompts/engine/user_profile.md"),
     ),
     (
+        "people_extract",
+        include_str!("../../../assets/prompts/engine/people_extract.md"),
+    ),
+    (
         "goodbye",
         include_str!("../../../assets/prompts/engine/goodbye.md"),
     ),

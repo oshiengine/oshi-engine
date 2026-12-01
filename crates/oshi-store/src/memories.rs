@@ -75,7 +75,7 @@ pub struct MemoryRecord {
     pub last_recalled_at: Option<DateTime<Utc>>,
 }
 
-fn row_memory(r: &Row<'_>) -> rusqlite::Result<MemoryRecord> {
+pub(crate) fn row_memory(r: &Row<'_>) -> rusqlite::Result<MemoryRecord> {
     let id: String = r.get("id")?;
     let uid: Option<String> = r.get("user_id")?;
     let chat: Option<String> = r.get("chat_id")?;

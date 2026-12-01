@@ -9,7 +9,7 @@
 //! so the day stays the same for a given seed, date and stored activities.
 
 use chrono::{DateTime, Duration, Utc};
-use oshi_core::ids::{ActivityId, ChatId, UserId};
+use oshi_core::ids::{ActivityId, ChatId, ContactId, UserId};
 use serde::{Deserialize, Serialize};
 
 use crate::activity::{Activity, Block, DayPlan, PlannedRef};
@@ -95,11 +95,24 @@ pub struct DecidedBy {
     pub platform: Option<String>,
 }
 
-/// Someone she does it with.
+/// Someone she does it with: a contact, and their user when they are one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Companion {
-    pub user_id: UserId,
+    pub contact_id: ContactId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<UserId>,
     pub name: String,
+}
+
+impl Companion {
+    /// A user, whose contact has the same id.
+    pub fn user(user_id: UserId, name: impl Into<String>) -> Self {
+        Self {
+            contact_id: user_id.into(),
+            user_id: Some(user_id),
+            name: name.into(),
+        }
+    }
 }
 
 /// Where it happens.

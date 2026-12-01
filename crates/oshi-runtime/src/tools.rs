@@ -65,7 +65,8 @@ pub fn builtin() -> Vec<ToolSpec> {
                 "type": "object",
                 "properties": {
                     "platform": {"type": "string", "description": "App to write on, e.g. telegram"},
-                    "text": {"type": "string", "description": "The message"}
+                    "text": {"type": "string", "description": "The message"},
+                    "to": {"type": "string", "description": "Leave it out: it goes to the person you are talking with"}
                 },
                 "required": ["platform", "text"]
             }),
@@ -83,6 +84,7 @@ pub fn builtin() -> Vec<ToolSpec> {
             owner: ToolOwner::Engine,
             feature: None,
         },
+        crate::Engine::look_up_tool(),
     ]
 }
 

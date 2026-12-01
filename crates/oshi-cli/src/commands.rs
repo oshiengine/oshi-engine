@@ -133,6 +133,7 @@ fn removed_line(r: &Value) -> String {
             ("messages", &n("messages")),
             ("memories", &n("memories")),
             ("files", &n("files")),
+            ("contacts", &n("contacts")),
         ],
     )
 }
@@ -539,6 +540,9 @@ pub enum UserCmd {
     /// what she remembers about them
     Remove {
         id: String,
+        /// Keep their contact as someone she knows who is not a user
+        #[arg(long)]
+        keep_contact: bool,
     },
     /// List chats, all of them or one user's
     Chats {
@@ -626,12 +630,20 @@ pub async fn user(api: &Api, c: UserCmd) -> anyhow::Result<()> {
         UserCmd::Show { id } => {
             let v: Value = api.get(&format!("/v1/users/{id}")).await?;
             print_json(&v);
-            let r: Value = api.get(&format!("/v1/users/{id}/relationship")).await?;
+            let r: Value = api.get(&format!("/v1/contacts/{id}")).await?;
             print_json(&r);
         }
-        UserCmd::Remove { id } => {
-            let v: Value = api.delete(&format!("/v1/users/{id}")).await?;
+        UserCmd::Remove { id, keep_contact } => {
+            let q = if keep_contact {
+                "?keep_contact=true"
+            } else {
+                ""
+            };
+            let v: Value = api.delete(&format!("/v1/users/{id}{q}")).await?;
             println!("{}", oshi_i18n::t("cli-user-removed"));
+            if keep_contact {
+                println!("{}", oshi_i18n::t("cli-user-contact-kept"));
+            }
             println!("  {}", removed_line(&v["removed"]));
         }
         UserCmd::Chats { id } => {

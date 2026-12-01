@@ -2,7 +2,7 @@
 //!
 //! Places are TOML files in `<data>/character/places/`, like scenes. Her
 //! home and workplace are places with a role; a person's home is a place
-//! with their user id. Scenes say which place they are at.
+//! with their contact id. Scenes say which place they are at.
 //!
 //! Real places are routed through a MOTIS server (`travel.router_url`,
 //! Transitous by default): one `/plan` gives walking, cycling, driving and
@@ -21,13 +21,13 @@ use std::time::Duration as StdDuration;
 use chrono::{DateTime, Duration, Utc};
 use oshi_core::character::TravelMeans;
 use oshi_core::feature;
-use oshi_core::ids::UserId;
+use oshi_core::ids::ContactId;
 use oshi_core::paths::write_atomic;
 use oshi_core::text::{clean_name, is_slug, slugify, truncate_chars};
 use oshi_core::tool::{ToolOwner, ToolSpec};
 use oshi_core::{Error, Result};
 use oshi_life::Activity;
-use oshi_store::{settings, users};
+use oshi_store::settings;
 use oshi_travel::cache::{self, DailyCount, KeptPlan};
 use oshi_travel::motis::{self, GeoMatch, Planned};
 use oshi_travel::place::{self as places_mod, possessive_home, role_of};
@@ -102,7 +102,7 @@ pub fn list(dir: &Path) -> Vec<Place> {
             Err(err) => tracing::warn!(error = %err, "place skipped"),
         }
     }
-    let rank = |p: &Place| match (p.role, p.user.is_some(), p.learned) {
+    let rank = |p: &Place| match (p.role, p.contact.is_some(), p.learned) {
         (Some(PlaceRole::Home), false, _) => 0,
         (Some(PlaceRole::Work), _, _) => 1,
         (_, _, false) => 2,
@@ -140,8 +140,9 @@ pub struct PlaceInput {
     pub kind: PlaceKind,
     #[serde(default)]
     pub role: Option<PlaceRole>,
-    #[serde(default)]
-    pub user: Option<UserId>,
+    /// Whose home it is; `user` (a user id) still works.
+    #[serde(default, alias = "user")]
+    pub contact: Option<ContactId>,
     #[serde(default)]
     pub address: String,
     #[serde(default)]
@@ -329,7 +330,7 @@ impl Engine {
             name: clean_name(input.name.trim()),
             kind: input.kind,
             role: input.role,
-            user: input.user,
+            contact: input.contact,
             address: truncate_chars(&clean_name(input.address.trim()), 200),
             lat: input.lat.filter(|_| real),
             lon: input.lon.filter(|_| real),
@@ -342,24 +343,33 @@ impl Engine {
     /// Saves a place. A role moves to it from the place that had it.
     async fn store_place(&self, p: Place) -> Result<Place> {
         p.validate()?;
-        if let Some(u) = p.user {
-            let known = self.inner.db.call(move |c| users::get(c, &u)).await?;
+        if let Some(k) = p.contact {
+            let known = self
+                .inner
+                .db
+                .call(move |c| oshi_store::contacts::get(c, &k))
+                .await?;
             if known.is_none() {
-                return Err(Error::invalid(format!("there is no user {u}")));
+                return Err(Error::invalid(format!("there is no contact {k}")));
             }
         }
         let dir = self.places_dir();
         if let Some(role) = p.role {
             for mut other in list(&dir) {
-                if other.id != p.id && other.role == Some(role) && other.user == p.user {
+                if other.id != p.id && other.role == Some(role) && other.contact == p.contact {
                     other.role = None;
-                    other.user = None;
+                    other.contact = None;
                     save(&dir, &other)?;
                 }
             }
         }
         save(&dir, &p)?;
         Ok(p)
+    }
+
+    /// Saves a place as it is; its role moves from the place that had it.
+    pub(crate) async fn save_place(&self, p: Place) -> Result<Place> {
+        self.store_place(p).await
     }
 
     pub async fn place_create(&self, input: PlaceInput) -> Result<Place> {
@@ -404,11 +414,11 @@ impl Engine {
         Ok(true)
     }
 
-    /// Forgets the homes of a deleted person.
-    pub(crate) fn forget_places(&self, user: UserId) {
+    /// Forgets the homes of a deleted contact.
+    pub(crate) fn forget_places(&self, contact: ContactId) {
         let dir = self.places_dir();
         for p in list(&dir) {
-            if p.user == Some(user)
+            if p.contact == Some(contact)
                 && let Err(e) = std::fs::remove_file(file(&dir, &p.id))
             {
                 tracing::warn!(error = %e, place = %p.id, "could not remove a person's home");
@@ -656,16 +666,21 @@ impl Engine {
             let people = self
                 .inner
                 .db
-                .call(|c| users::list(c))
+                .call(|c| oshi_store::contacts::list(c))
                 .await
                 .unwrap_or_default();
             let fold = |s: &str| oshi_core::text::fold_words(s).join(" ");
-            if let Some(u) = people.iter().find(|u| fold(&u.display_name) == fold(&name))
-                && let Some(p) = all
-                    .iter()
-                    .find(|p| p.user == Some(u.id) && p.role == Some(PlaceRole::Home))
+            let homes = |k: &oshi_store::Contact| {
+                all.iter()
+                    .find(|p| p.contact == Some(k.id) && p.role == Some(PlaceRole::Home))
+                    .cloned()
+            };
+            if let Some(p) = people
+                .iter()
+                .filter(|k| k.names().any(|n| fold(n) == fold(&name)))
+                .find_map(homes)
             {
-                return Ok(p.clone());
+                return Ok(p);
             }
         }
         if let Some(p) = places_mod::find(&all, &t) {
@@ -702,7 +717,7 @@ impl Engine {
             name,
             kind: PlaceKind::Real,
             role: None,
-            user: None,
+            contact: None,
             address: truncate_chars(&m.address, 200),
             lat: Some(m.lat),
             lon: Some(m.lon),
@@ -894,9 +909,9 @@ impl Engine {
         let known = self
             .places()
             .into_iter()
-            .filter(|p| p.user.is_none() || p.role == Some(PlaceRole::Home))
+            .filter(|p| p.contact.is_none() || p.role == Some(PlaceRole::Home))
             .take(MAX_IN_TOOL)
-            .map(|p| match (p.role, p.user.is_some()) {
+            .map(|p| match (p.role, p.contact.is_some()) {
                 (Some(PlaceRole::Home), false) => format!("home ({})", p.name),
                 (Some(PlaceRole::Work), _) => format!("work ({})", p.name),
                 _ => p.name,
