@@ -941,6 +941,7 @@ impl<'a> Planner<'a> {
             activity,
             label: label.to_string(),
             availability: self.availability(activity),
+            planned: None,
         });
     }
 }

@@ -26,6 +26,7 @@ What a save does to work that is already running:
 - `live2d`: the next `GET /v1/live2d/active` returns the new model and settings, and the next turn offers `act` with that model's motions. Open novel pages pick it up when they reload the model. `max_model_mb` applies to the next upload.
 - `watcher`: new checks use the new limits at once, open chats included. Incidents and correction stats stay.
 - `stance`: new ratings use the new lock times. Opinions that are already locked keep their end time.
+- `life.activity_history_days`: the next cleanup, every four hours of life ticks, uses the new value.
 - `logging`: the level and the log file switch at once. `RUST_LOG`, when set, wins over `logging.level`.
 - `server`: CORS, `serve_ui` and the UI domains read the config on every request.
 - `auth`: the next login gets the new session length; the failed-login limits apply to the next attempt. Sessions already handed out keep their expiry.
@@ -248,6 +249,7 @@ max_initiatives_per_day = 4
 user_quiet_hours = [23, 8]
 goodbye_grace_seconds = 90
 always_online = ["terminal"]
+activity_history_days = 90       # her past activities are kept this long; 0 keeps them all
 
 [stance]
 enabled = true
@@ -292,7 +294,7 @@ file = true
 
 ## Per-user features
 
-Features are switches checked per user: `chat`, `initiative`, `memory`, `stance`, `novel`, `live2d`, `browser`, `calendar`, `attachments`, `travel`, plus any a module declares. `attachments` covers reading photos and voice messages and the `send_sticker` and `send_photo` tools. `travel` gives her the `travel_time` tool and is off by default, since each call may ask an outside server. `novel` lets the user into novel mode and gives her `go_to` there; `live2d` adds the model and the `act` tool on top. Resolution order: the user's override, `users.default_features`, then the built-in or module default. Guests get only `users.guest_features`.
+Features are switches checked per user: `chat`, `initiative`, `memory`, `stance`, `novel`, `live2d`, `browser`, `calendar`, `attachments`, `travel`, `activities`, plus any a module declares. `attachments` covers reading photos and voice messages and the `send_sticker` and `send_photo` tools. `travel` gives her the `travel_time` tool and is off by default, since each call may ask an outside server. `activities` (on by default) lets her plan, start and change her activities in private chats with that person; `activity_history` is offered wherever it is on (`life.md`, Activities). `novel` lets the user into novel mode and gives her `go_to` there; `live2d` adds the model and the `act` tool on top. Resolution order: the user's override, `users.default_features`, then the built-in or module default. Guests get only `users.guest_features`.
 
 ```
 oshi user feature <id> initiative off

@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::emotion::EmotionState;
-use crate::ids::{ChatId, UserId};
+use crate::ids::{ActivityId, ChatId, UserId};
 use crate::message::OutboundMessage;
 use crate::platform::Platform;
 use crate::presence::PlatformState;
@@ -164,6 +164,16 @@ pub enum EngineEvent {
         #[serde(flatten)]
         presence: PlatformState,
     },
+    /// One of her activities was planned, started, moved to its next part,
+    /// ended, changed or cancelled. Admins only; fetch it again by `id`.
+    ActivityChanged {
+        id: ActivityId,
+        /// `planned`, `started`, `step`, `ended`, `changed` or `cancelled`.
+        change: String,
+        title: String,
+        /// `planned`, `running`, `done` or `cancelled`.
+        status: String,
+    },
 }
 
 impl EngineEvent {
@@ -182,6 +192,7 @@ impl EngineEvent {
             EngineEvent::ModuleSettingsChanged { .. } => "module_settings_changed",
             EngineEvent::Live2dChanged { .. } => "live2d_changed",
             EngineEvent::UserPresence { .. } => "user_presence",
+            EngineEvent::ActivityChanged { .. } => "activity_changed",
         }
     }
 }

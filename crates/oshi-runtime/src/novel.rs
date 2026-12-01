@@ -318,7 +318,7 @@ impl Engine {
                 .map(|s| s.name.clone()),
             scene_id: track.current,
             reason,
-            activity: block.label.clone(),
+            activity: crate::doing_label(&block),
             activity_kind: block.activity,
             asleep: block.activity == Activity::Sleep,
             until,
@@ -594,7 +594,7 @@ impl Engine {
                 platform,
                 online: to.is_some(),
                 until: Some(block.end),
-                activity: Some(block.label),
+                activity: Some(crate::doing_label(&block)),
             },
         );
     }
@@ -745,7 +745,7 @@ impl Engine {
                 background: scene.background_for(night),
                 her_location: her.clone(),
                 asleep,
-                activity: block.label.clone(),
+                activity: crate::doing_label(&block),
                 trip,
             };
             let old = self

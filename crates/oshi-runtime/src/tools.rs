@@ -212,6 +212,7 @@ pub(crate) async fn for_chat(
     if enabled(feature::TRAVEL) {
         tools.push(engine.travel_tool());
     }
+    tools.extend(engine.activity_tools(chat, enabled));
     // Where the person she talks with is going; one person per chat. Not
     // on a phone app while they stand in front of her; said in person, it
     // counts.

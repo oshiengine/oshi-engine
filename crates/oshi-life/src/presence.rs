@@ -423,17 +423,28 @@ impl LifeSim {
             Activity::Social => 0.02,
             Activity::Free => 0.03,
             Activity::WindDown => -0.1,
+            Activity::Errand => -0.03,
+            Activity::Outing => 0.0,
         };
         (circadian + shift).clamp(0.1, 1.0) as f32
     }
 }
 
 fn same_kind(a: &Block, b: &Block) -> bool {
-    a.activity == b.activity && a.label == b.label
+    a.activity == b.activity
+        && a.label == b.label
+        && a.planned.as_ref().map(|p| p.id) == b.planned.as_ref().map(|p| p.id)
 }
 
 /// Why an online session ends when the next block starts.
 pub(crate) fn transition_reason(next: &Block) -> String {
+    if let Some(p) = &next.planned {
+        return if p.travel && p.step == Some(0) {
+            format!("time to leave for {}", p.title)
+        } else {
+            format!("time for {}", p.title)
+        };
+    }
     let l = next.label.as_str();
     match next.activity {
         Activity::Sleep if l.contains("nap") => "taking a nap".into(),
@@ -459,11 +470,16 @@ pub(crate) fn transition_reason(next: &Block) -> String {
         Activity::Social => l.into(),
         Activity::Free => "taking a break from the phone".into(),
         Activity::WindDown => "getting ready for bed".into(),
+        Activity::Errand => format!("time for {l}"),
+        Activity::Outing => "going out".into(),
     }
 }
 
 /// Why a session ends in the middle of a block.
 pub(crate) fn session_end_reason(cur: &Block) -> String {
+    if let Some(p) = &cur.planned {
+        return format!("busy with {}", p.title);
+    }
     match cur.activity {
         Activity::Work => "back to work",
         Activity::Study => "back to studying",
@@ -473,6 +489,8 @@ pub(crate) fn session_end_reason(cur: &Block) -> String {
         Activity::Exercise => "working out",
         Activity::MorningRoutine => "getting ready",
         Activity::Sleep => "going back to sleep",
+        Activity::Errand => "running errands",
+        Activity::Outing => "out",
         Activity::Free | Activity::WindDown | Activity::Hobby | Activity::Chores => {
             "putting the phone down for a bit"
         }

@@ -9,6 +9,7 @@
 //! Modules and UIs never call subsystems directly; they go through the
 //! methods on [`Engine`], usually via the HTTP API.
 
+pub mod activities;
 pub mod background;
 pub mod bus;
 pub mod calendar;
@@ -208,6 +209,8 @@ pub(crate) struct Inner {
     pub novel: novel::NovelState,
     /// Route lookups.
     pub travel: travel::TravelState,
+    /// Her activities over the day plan.
+    pub activities: activities::ActivityState,
     /// Whether the people she talks with are online, per platform.
     pub people: user_presence::PeopleState,
     /// Key for signed file URLs, read once.
@@ -239,6 +242,15 @@ const WATCHER_STATS_KEY: &str = "watcher.correction_stats";
 
 /// Capabilities and sticker emoji of a client platform.
 pub type ClientCaps = (Vec<String>, Vec<String>);
+
+/// What she is doing in a block: the label, or the activity and its part.
+pub fn doing_label(b: &oshi_life::Block) -> String {
+    match &b.planned {
+        Some(p) if p.title != b.label => format!("{} · {}", p.title, b.label),
+        Some(p) => p.title.clone(),
+        None => b.label.clone(),
+    }
+}
 
 /// See [`Engine::personality_for_prompt`].
 pub fn persona_text(raw: &str) -> String {
@@ -358,6 +370,7 @@ impl Engine {
             calendar_busy: Default::default(),
             novel: Default::default(),
             travel: Default::default(),
+            activities: Default::default(),
             people: Default::default(),
             signing_key: Mutex::new(None),
             shutdown,
@@ -369,6 +382,7 @@ impl Engine {
             Ok(n) => tracing::info!(n, "default scenes added"),
             Err(e) => tracing::warn!(error = %e, "could not add the default scenes"),
         }
+        engine.load_activities().await?;
         engine.load_her().await?;
         engine.restore_phone().await?;
         engine.load_presence().await?;
@@ -444,8 +458,9 @@ impl Engine {
                 Err(e) => tracing::warn!(error = %e, "could not reload the memory index"),
             }
         }
+        let activities = self.activity_list();
         if let Ok(mut l) = self.inner.life.write() {
-            *l = LifeSim::new(cfg.character.clone(), cfg.life.clone());
+            *l = LifeSim::new(cfg.character.clone(), cfg.life.clone()).with_activities(activities);
         }
         if let Ok(mut e) = self.inner.emotion_engine.write() {
             *e = EmotionEngine::new(&cfg.emotion, &cfg.character);
@@ -593,7 +608,7 @@ impl Engine {
             character: cfg.character.name.clone(),
             mood: emotion.describe(),
             emotion,
-            doing: block.label.clone(),
+            doing: doing_label(&block),
             presence: self.presence_all(),
             busy: self.inner.scheduler.is_busy(),
             pending_jobs: self.inner.scheduler.pending().len(),

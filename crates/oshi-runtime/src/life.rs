@@ -242,6 +242,8 @@ async fn tick(engine: &Engine, tick_secs: u64, n: u64) -> Result<TickReport> {
         engine.set_emotion_state(s);
     }
 
+    // Activities start, move on to their next part and end.
+    engine.activity_tick(now).await;
     // Who is around: idle pages, closed pages, the minutes after a message.
     engine.refresh_presence().await;
     // Novel mode: where she is follows her day even with life off.
@@ -293,6 +295,11 @@ async fn tick(engine: &Engine, tick_secs: u64, n: u64) -> Result<TickReport> {
         tracing::warn!(error = %e, "media retention failed");
     }
     if n.is_multiple_of(240) {
+        match engine.prune_activities(now).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(n, "old activities forgotten"),
+            Err(e) => tracing::warn!(error = %e, "activity retention failed"),
+        }
         let week = now - Duration::days(7);
         let month = now - Duration::days(30);
         engine

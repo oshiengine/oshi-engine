@@ -515,13 +515,14 @@ impl Engine {
         motis::parse_geocode(&body, &text, near).map_err(Error::unavailable)
     }
 
-    /// A plan between two real points: kept, or looked up.
+    /// A plan between two real points: kept, or looked up when `lookup`.
     async fn plan(
         &self,
         from: (f64, f64),
         to: (f64, f64),
         at: DateTime<Utc>,
         need_transit: bool,
+        lookup: bool,
     ) -> Result<Planned> {
         let cfg = self.config().travel;
         let tz = self.config().character.tz();
@@ -553,6 +554,9 @@ impl Engine {
             let mut planned = p.planned(slot);
             planned.transit.clear();
             return Ok(planned);
+        }
+        if !lookup {
+            return Err(Error::unavailable("no kept route"));
         }
         let base = cfg
             .router()
@@ -610,8 +614,9 @@ impl Engine {
     }
 
     /// The place `text` names. Unknown names are looked up as addresses
-    /// when the trip is in the real world, and saved when `learn`.
-    async fn resolve(
+    /// when the trip is in the real world, and saved when `learn`. A
+    /// `Fictional` world never looks anything up.
+    pub(crate) async fn resolve(
         &self,
         text: &str,
         world: Option<PlaceKind>,
@@ -721,14 +726,17 @@ impl Engine {
             .resolve(req.from.as_deref().unwrap_or(""), None, req.learn)
             .await?;
         let to = self.resolve(&req.to, Some(from.kind), req.learn).await?;
-        self.journey_between(&from, &to, &req).await
+        self.journey_between(&from, &to, &req, true).await
     }
 
-    async fn journey_between(
+    /// Ways between two places. Without `lookups` real trips use a kept
+    /// route or the guess from the distance, with no request.
+    pub(crate) async fn journey_between(
         &self,
         from: &Place,
         to: &Place,
         req: &TripRequest,
+        lookups: bool,
     ) -> std::result::Result<Journey, TravelError> {
         let worlds = || TravelError::Worlds {
             from: from.name.clone(),
@@ -756,12 +764,12 @@ impl Engine {
                 ));
             }
         }
-        let lookups = self.config().travel.router().is_some();
+        let router = self.config().travel.router().is_some();
         let (source, options) = match (point_of(from), point_of(to)) {
-            (Some(_), Some(_)) if !lookups => (Source::Estimate, route::estimates(straight)),
+            (Some(_), Some(_)) if !router => (Source::Estimate, route::estimates(straight)),
             (Some(pa), Some(pb)) => {
                 match self
-                    .plan(pa, pb, depart, allowed.contains(&Mode::Transit))
+                    .plan(pa, pb, depart, allowed.contains(&Mode::Transit), lookups)
                     .await
                 {
                     // Ways the router left out are too long or impossible.
@@ -820,7 +828,7 @@ impl Engine {
             means,
             learn: false,
         };
-        let j = self.journey_between(&a, &b, &req).await.ok()?;
+        let j = self.journey_between(&a, &b, &req, true).await.ok()?;
         let o = j.chosen()?;
         let now = self.now();
         let arrive = now + Duration::minutes(o.minutes as i64);

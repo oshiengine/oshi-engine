@@ -61,17 +61,25 @@ mod activity;
 mod describe;
 mod initiative;
 mod plan;
+pub mod planned;
 mod presence;
 mod season;
 mod tz;
 mod window;
 
+use std::sync::Arc;
+
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use oshi_core::character::CharacterProfile;
 use oshi_core::config::LifeConfig;
+use oshi_core::ids::ActivityId;
 
-pub use activity::{Activity, Block, DayPlan};
+pub use activity::{Activity, Block, DayPlan, PlannedRef};
 pub use initiative::{InitiativeContext, InitiativeDecision, InitiativeReason};
+pub use planned::{
+    ActivityPlace, ActivityStatus, Companion, DecidedBy, Decider, Draft, Leg, Part,
+    PlannedActivity, Step,
+};
 pub use presence::{OnlineWindow, PresenceState, acceptance};
 pub use season::{Season, season};
 pub use window::PickUp;
@@ -82,12 +90,62 @@ pub struct LifeSim {
     profile: CharacterProfile,
     cfg: LifeConfig,
     tz: chrono_tz::Tz,
+    /// Her activities, which take the place of the plan while they last.
+    activities: Arc<Vec<PlannedActivity>>,
 }
 
 impl LifeSim {
     pub fn new(profile: CharacterProfile, cfg: LifeConfig) -> Self {
         let tz = profile.tz();
-        Self { profile, cfg, tz }
+        Self {
+            profile,
+            cfg,
+            tz,
+            activities: Arc::default(),
+        }
+    }
+
+    /// The same simulation with these activities over her plan.
+    pub fn with_activities(mut self, list: Arc<Vec<PlannedActivity>>) -> Self {
+        self.activities = list;
+        self
+    }
+
+    /// Activities she has, cancelled ones included.
+    pub fn activities(&self) -> &[PlannedActivity] {
+        &self.activities
+    }
+
+    pub fn shared_activities(&self) -> Arc<Vec<PlannedActivity>> {
+        self.activities.clone()
+    }
+
+    pub fn activity(&self, id: &ActivityId) -> Option<&PlannedActivity> {
+        self.activities.iter().find(|a| &a.id == id)
+    }
+
+    /// The activity running at `t`.
+    pub fn activity_at(&self, t: DateTime<Utc>) -> Option<&PlannedActivity> {
+        self.activities
+            .iter()
+            .filter(|a| a.counts() && a.contains(t))
+            .min_by_key(|a| a.start)
+    }
+
+    /// Activities that start after `t` and before `until`, soonest first.
+    pub fn upcoming(&self, t: DateTime<Utc>, until: DateTime<Utc>) -> Vec<&PlannedActivity> {
+        let mut out: Vec<&PlannedActivity> = self
+            .activities
+            .iter()
+            .filter(|a| a.counts() && a.start > t && a.start < until)
+            .collect();
+        out.sort_by_key(|a| a.start);
+        out
+    }
+
+    /// How reachable she is during `activity` of her plan, from her profile.
+    pub fn availability_of(&self, activity: Activity) -> f32 {
+        plan::Planner::new(&self.profile).availability(activity)
     }
 
     pub fn profile(&self) -> &CharacterProfile {
@@ -106,6 +164,16 @@ impl LifeSim {
     /// The plan for one local date, covering local midnight to the next
     /// local midnight with contiguous blocks.
     pub fn day_plan(&self, date: NaiveDate) -> DayPlan {
+        let planner = plan::Planner::new(&self.profile);
+        let mut p = planner.day_plan(date);
+        if !self.activities.is_empty() {
+            planned::overlay(&mut p, &self.activities, &|a| planner.availability(a));
+        }
+        p
+    }
+
+    /// The plan alone for one date, without her activities.
+    pub fn base_plan(&self, date: NaiveDate) -> DayPlan {
         plan::Planner::new(&self.profile).day_plan(date)
     }
 
@@ -123,6 +191,7 @@ impl LifeSim {
             activity: Activity::Free,
             label: "relaxing at home".into(),
             availability: Activity::Free.base_availability(),
+            planned: None,
         }
     }
 

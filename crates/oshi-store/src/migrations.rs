@@ -265,6 +265,31 @@ CREATE INDEX messages_external ON messages(chat_id, external_id) WHERE external_
 CREATE INDEX chats_user ON chats(user_id);
 CREATE INDEX media_user ON media(user_id, created_at);
 "#,
+    // 7: her activities and who joins them
+    r#"
+CREATE TABLE activities (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    start_at TEXT NOT NULL,
+    end_at TEXT NOT NULL,
+    status TEXT NOT NULL,
+    decided_by TEXT NOT NULL,
+    user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    chat_id TEXT REFERENCES chats(id) ON DELETE SET NULL,
+    data TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX activities_time ON activities(end_at, start_at);
+
+CREATE TABLE activity_people (
+    activity_id TEXT NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    PRIMARY KEY (activity_id, user_id)
+);
+CREATE INDEX activity_people_user ON activity_people(user_id);
+"#,
 ];
 
 pub(crate) fn apply(conn: &mut Connection) -> Result<()> {

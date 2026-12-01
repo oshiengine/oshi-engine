@@ -75,3 +75,7 @@ id_type!(
     /// A tool invocation, used to route results from modules back to a turn.
     CallId
 );
+id_type!(
+    /// Something she does on top of her day plan, like sushi at 8.
+    ActivityId
+);

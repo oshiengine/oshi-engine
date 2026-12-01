@@ -26,6 +26,9 @@ pub enum BackgroundJob {
         /// Private chats: where the words were said, so the same call can
         /// catch where they said they were going when she did not note it.
         whereabouts: Option<(Platform, DateTime<Utc>)>,
+        /// Private chats with her activity tools: the chat and when the
+        /// words were said, to catch a plan she agreed to without the tool.
+        plans: Option<(ChatId, DateTime<Utc>)>,
     },
     /// Feed the topic tracker; may request a compaction.
     ObserveTopic { chat_id: ChatId, text: String },
@@ -87,7 +90,8 @@ async fn run(engine: &Engine, job: BackgroundJob) -> Result<()> {
             user_text,
             reply,
             whereabouts,
-        } => appraise(engine, user_id, &user_text, &reply, whereabouts).await,
+            plans,
+        } => appraise(engine, user_id, &user_text, &reply, whereabouts, plans).await,
         BackgroundJob::ObserveTopic { chat_id, text } => {
             observe_topic(engine, chat_id, &text).await
         }
@@ -131,6 +135,7 @@ async fn appraise(
     user_text: &str,
     reply: &str,
     whereabouts: Option<(Platform, DateTime<Utc>)>,
+    plans: Option<(ChatId, DateTime<Utc>)>,
 ) -> Result<()> {
     let cfg = engine.config();
     let now = engine.now();
@@ -141,8 +146,13 @@ async fn appraise(
         } else {
             ""
         };
+        let plan = if plans.is_some() {
+            crate::activities::PLAN_RULE
+        } else {
+            ""
+        };
         let system = format!(
-            "{}{going}\n\nCharacter: {}\n{}\n\nHow she felt before: {}",
+            "{}{going}{plan}\n\nCharacter: {}\n{}\n\nHow she felt before: {}",
             oshi_emotion::appraisal_instructions(),
             cfg.character.name,
             persona,
@@ -159,6 +169,12 @@ async fn appraise(
                 if let Some((platform, said_at)) = &whereabouts {
                     engine
                         .whereabouts_from_appraisal(user_id, platform, *said_at, user_text, &v)
+                        .await;
+                }
+                if let Some((chat, said_at)) = plans {
+                    let said = format!("{user_text}\n{reply}");
+                    engine
+                        .activity_from_appraisal(user_id, chat, said_at, &said, &v)
                         .await;
                 }
                 oshi_emotion::parse_appraisal(&v.to_string())

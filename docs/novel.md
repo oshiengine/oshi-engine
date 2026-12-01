@@ -34,6 +34,8 @@ The CLI: `oshi scene list | show | add | edit | background <id> <file> [--night]
 
 Her place follows her day plan at `now`: the block she is in picks the scene (above). When no scene matches she is away from the shared world, for example at work when there is no work scene. Same seed and date, same places: it is all computed from the plan.
 
+Her activities (`life.md`, Activities) take the place of plan blocks. One at a place with a scene puts her in that scene while she is there; on the way there and back, and at a place with no scene, she is away; one at home, or with no place, uses the scenes of its kind as plan blocks do. `her.activity` on the novel page shows the activity title and the part she is in, like "sushi · eating"; who comes along is not shown.
+
 Three things change that for a while:
 
 - `go_to`: she goes with the user to another scene. She stays there until that conversation has been quiet for `memory.session_idle_minutes` or the plan block ends, whichever comes first. Then her plan takes over again and the user stays where they are.

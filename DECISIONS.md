@@ -239,6 +239,23 @@ v0.8.2 only ships the browser module as 0.7.1. Its fix from after 0.8.0 (pages a
 - The settings map uses OpenStreetMap's tiles with a small built-in tile viewer (no map library). The settings part's content policy allows images from the configured tile host only. `map_tiles_url` can point at another tile server or be emptied to turn the map off.
 - Live runs (OpenRouter, December 2026, Mika at home in Pigneto, "how long would it take you to get to the Colosseum?"): Gemma 3 12B wrote the call as a `<tool_call>` tag and answered "Public transport is way faster, like 12 minutes. Metro from Pigneto." from the result. Llama 3.1 8B called it once (first with the Japanese "The Colosseum", which led to the geocoding fixes), then guessed "about 20 minutes" without it on the next run. Mistral Small 3.2 never called it and guessed, even with a line in `core.md`. Small models will guess travel times sometimes; the tool helps the ones that use tools.
 
+## Activities (0.12)
+
+- Activities are stored rows laid over the generated plan, not a new kind of plan. `LifeSim::with_activities` takes them as input, so the day is still the same for a seed, a date and the stored activities, and everything that reads blocks (presence, reply delays, windows, goodbyes, "Right now", novel scenes, the feed) follows them without its own code. When one ends, the plan takes over again.
+- Trips there and back are parts of the activity, with their minutes stored on it. The engine works them out once when the activity is made or moved: made-up places need no network, real ones use a kept route or a lookup that gives up after 6 seconds and falls back to the distance guess. The plan never waits on the network, and the `travel` feature only gates her own tool, as in 0.11.
+- One activity at a time. A new one that overlaps is refused and the answer names the other one, so the model decides whether to move or cancel it. Starting something "now" ends what runs now instead, since that is what a person does.
+- She cannot be in two places, so an activity replaces work blocks too. She is told it does ("It falls in at the office, which it replaces"), which lets her or the owner see the conflict.
+- Availability while out is at most 0.35 and with company 0.3, under the 0.4 a window needs. Going out ends a phone chat at the time she leaves, with "time to leave for sushi" as the goodbye reason. An open window is cut at that time when the activity is planned, and the life tick says goodbye.
+- When she starts something now that leaves no room for the phone, her reply in that turn is her goodbye: the window closes and she goes offline after the usual grace. No second goodbye message is sent.
+- Plans she agrees to in words are caught by the appraisal call that already runs after each private exchange (no extra model call), as for whereabouts in 0.10. A caught plan is kept only when a word of its title and its hour were said, and nothing was planned in that chat since, so the model cannot invent one. It is stored as `caught`.
+- Her tools are offered only in private chats, behind a new `activities` feature that is on by default (no network). Plans made with one person can only be changed in a chat with that person. `activity_history` is offered wherever the feature is on.
+- Reading activities over the API needs `users:read` as well, because they name who joins, and user keys are refused, as for the life route.
+- Parts are stored as JSON on the activity row. People who join are in their own table, so deleting a person deletes the plans they joined and nothing else. Activities are engine state and never reach memory; what she says about them does, the normal way.
+- History is one day at a time: plan blocks and activities together, cancelled ones marked. Past activities are kept `life.activity_history_days` (90 by default).
+- The schedule feed shows one entry per activity with its parts in the description, instead of one entry per part, so calendar apps show "Sushi" once.
+- Times are kept to whole seconds, since the database keeps milliseconds and a sub-second gap showed as a free-time part.
+- Two kinds were added for things the plan did not have: `errand` and `outing`.
+
 ## For the owner to do by hand
 
 - Dokploy services made with 0.9.0 or earlier: in the Domains tab, change each domain's service from `engine` to `oshi-engine`, then deploy.

@@ -108,6 +108,7 @@ cli-status-failing = failing
 cli-presence-online = online
 cli-presence-offline = offline
 cli-presence-until = until { $time }
+cli-activities-none = No activities.
 cli-doctor-label-config = config
 cli-doctor-label-env = env
 cli-doctor-label-database = database

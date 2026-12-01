@@ -79,7 +79,13 @@ GET/POST          /v1/keys | DELETE /v1/keys/{id}     keys:manage
 GET               /v1/scopes                          keys:manage  {"scopes": [...], "levels": {"viewer": [...], ...}}
 
 GET/PUT  /v1/character/personality | /v1/character/profile
-GET      /v1/character/emotion | /v1/character/life?date= (not user keys) | /v1/character/presence
+GET      /v1/character/emotion | /v1/character/life?date= (not user keys; plan blocks with her activities over them, and `activities`) | /v1/character/presence
+GET      /v1/activities?from=&to=&date=&status=  character:read and users:read, not user keys: `current` and the activities in the range (default yesterday to 14 days ahead)
+GET      /v1/activities/history?date=          same: one day as she lived it, plan blocks and activities
+GET      /v1/activities/{id}                   same
+POST     /v1/activities                        character:write  {"title", "kind", "minutes"?, "at"?, "place"?, "with"?: [user ids], "steps"?: [{"title", "minutes"}]}; no `at`: now
+PATCH    /v1/activities/{id}                   character:write  {"at"?, "minutes"?, "title"?, "step"?, "cancel"?}; with `step` only that part
+DELETE   /v1/activities/{id}                   character:write  cancels a planned one, stops a running one
 GET      /v1/character/album                  character:read
 POST     /v1/character/album                  character:write  raw image + ?description=&tags=, or JSON
 PATCH/DELETE /v1/character/album/{id}         character:write
@@ -456,7 +462,7 @@ The engine keeps, per person and platform, whether they are `online`, `idle` or 
 
 ## Events
 
-Each WebSocket text frame is an envelope `{"seq", "at", "audience", "event"}`. `event.type` is one of `message_outbound`, `typing`, `presence`, `emotion_changed`, `scene_changed`, `animation`, `live2d_changed`, `tool_invoke`, `watcher_incident`, `module_status`, `update_status`, `module_settings_changed`, `user_presence`. Each key only gets the events meant for it: a module key sees events for its own platforms and module; a user key sees `message_outbound` addressed to its user, `typing` in its private chats on client platforms, `presence`, and the `scene_changed` and `animation` sent to its user; admins see everything. With `?mine=true` a key bound to a user (an owner or admin login playing in novel mode) gets only what a user key of that user gets.
+Each WebSocket text frame is an envelope `{"seq", "at", "audience", "event"}`. `event.type` is one of `message_outbound`, `typing`, `presence`, `emotion_changed`, `scene_changed`, `animation`, `live2d_changed`, `tool_invoke`, `watcher_incident`, `module_status`, `update_status`, `module_settings_changed`, `user_presence`, `activity_changed`. Each key only gets the events meant for it: a module key sees events for its own platforms and module; a user key sees `message_outbound` addressed to its user, `typing` in its private chats on client platforms, `presence`, and the `scene_changed` and `animation` sent to its user; admins see everything. With `?mine=true` a key bound to a user (an owner or admin login playing in novel mode) gets only what a user key of that user gets.
 
 `presence` is her own presence. `user_presence` goes to admins only, when a person's state on a platform changes:
 
@@ -464,6 +470,30 @@ Each WebSocket text frame is an envelope `{"seq", "at", "audience", "event"}`. `
 {"type": "user_presence", "user_id": "0193…", "platform": "webchat", "state": "online",
  "since": "…", "last_active_at": "…", "shown": "full"}
 ```
+
+`activity_changed` goes to admins only, when one of her activities is planned, starts, moves to its next part, ends, changes or is cancelled. Fetch it again by id for the rest:
+
+```json
+{"type": "activity_changed", "id": "0193…", "change": "step", "title": "sushi", "status": "running"}
+```
+
+`change` is `planned`, `started`, `step`, `ended`, `changed` or `cancelled`; `status` is `planned`, `running`, `done` or `cancelled`.
+
+An activity as the routes return it:
+
+```json
+{"id": "0193…", "title": "sushi", "kind": "meal", "start": "…19:40", "end": "…21:40", "status": "running",
+ "steps": [{"title": "walking to Sushi Ko", "kind": "commute", "start": "…", "end": "…", "travel": "walk"},
+           {"title": "choosing from the menu", "kind": "meal", "start": "…", "end": "…"}, …],
+ "place": {"id": "sushi-ko", "name": "Sushi Ko", "scene": "sushi-bar", "home": false},
+ "with": [{"user_id": "0193…", "name": "Ana"}],
+ "decided_by": {"by": "her", "user_id": "0193…", "chat_id": "0193…", "platform": "webchat"},
+ "created_at": "…", "updated_at": "…", "moved_from": "…", "ended_early": false,
+ "summary": "sushi with Ana", "current_part": 2,
+ "parts": [{"start", "end", "label", "kind", "step", "travel", "availability"}, …]}
+```
+
+`parts` are the steps with the free time between them (`step: null`). `decided_by.by` is `her` (her tool), `caught` (she agreed in words, the engine noticed) or `admin`. Errors: 400 for a time that is not still to come, a kind it does not know or a part it does not have; 409 when it would overlap another planned or running activity (the message names it) or is over.
 
 `animation` carries `start_at` on the server clock. Clients send `{"type": "ping", "t": <ms>}` and get `{"type": "pong", "t", "server"}` to estimate the clock offset, so every open instance starts the motion at the same moment. A client socket (`?platform=`) also sends `{"type": "active"}` and `{"type": "idle"}` (see [People online](#people-online)); its pongs add `idle_minutes`.
 

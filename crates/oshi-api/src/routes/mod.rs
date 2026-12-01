@@ -1,3 +1,4 @@
+mod activities;
 pub mod auth;
 mod calendar;
 mod character;
@@ -125,6 +126,17 @@ pub fn all() -> Router<ApiState> {
         .route("/v1/character/emotion", get(character::emotion))
         .route("/v1/character/life", get(character::life))
         .route("/v1/character/presence", get(character::presence))
+        .route(
+            "/v1/activities",
+            get(activities::list).post(activities::create),
+        )
+        .route("/v1/activities/history", get(activities::history))
+        .route(
+            "/v1/activities/{id}",
+            get(activities::get_one)
+                .patch(activities::change)
+                .delete(activities::cancel),
+        )
         .route(
             "/v1/character/album",
             get(media::album).merge(post(media::album_add).layer(DefaultBodyLimit::disable())),

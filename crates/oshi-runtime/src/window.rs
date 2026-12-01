@@ -132,7 +132,7 @@ impl Engine {
             .next_offline(self.now(), platform.as_str(), &self.emotion())
     }
 
-    async fn save_windows(&self) {
+    pub(crate) async fn save_windows(&self) {
         let now = self.now();
         let open: std::collections::BTreeMap<String, Window> = self
             .inner

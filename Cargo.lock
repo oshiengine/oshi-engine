@@ -1722,6 +1722,7 @@ dependencies = [
  "oshi-auth",
  "oshi-core",
  "oshi-i18n",
+ "oshi-life",
  "oshi-modules",
  "oshi-runtime",
  "oshi-store",

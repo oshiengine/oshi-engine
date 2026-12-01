@@ -6,6 +6,7 @@
 //! All access goes through [`Db::call`], which runs the closure on the
 //! blocking pool so async code never blocks on disk.
 
+pub mod activities;
 pub mod calendar;
 pub mod chats;
 pub mod forget;

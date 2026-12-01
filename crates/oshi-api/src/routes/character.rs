@@ -119,7 +119,23 @@ pub async fn life(
     let date = q
         .date
         .unwrap_or_else(|| s.engine.now().with_timezone(&tz).date_naive());
-    to_json(json!({ "plan": s.engine.day_plan(date), "now": s.engine.describe_now() }))
+    let plan = s.engine.day_plan(date);
+    let (from, to) = (plan.start(), plan.end());
+    let activities: Vec<_> = match (from, to) {
+        (Some(f), Some(t)) => s
+            .engine
+            .activities_between(f, t)
+            .await?
+            .iter()
+            .map(|a| s.engine.activity_view(a))
+            .collect(),
+        _ => Vec::new(),
+    };
+    to_json(json!({
+        "plan": plan,
+        "now": s.engine.describe_now(),
+        "activities": activities,
+    }))
 }
 
 pub async fn presence(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {

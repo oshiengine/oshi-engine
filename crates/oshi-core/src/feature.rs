@@ -23,6 +23,8 @@ pub const CALENDAR: &str = "calendar";
 pub const ATTACHMENTS: &str = "attachments";
 /// The travel time tool.
 pub const TRAVEL: &str = "travel";
+/// She can plan, start and change activities in chats with this person.
+pub const ACTIVITIES: &str = "activities";
 
 /// Features known to the engine, with whether they default to on.
 pub const BUILTIN: &[(&str, bool)] = &[
@@ -36,4 +38,5 @@ pub const BUILTIN: &[(&str, bool)] = &[
     (CALENDAR, false),
     (ATTACHMENTS, true),
     (TRAVEL, false),
+    (ACTIVITIES, true),
 ];

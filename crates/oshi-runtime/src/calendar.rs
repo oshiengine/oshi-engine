@@ -540,11 +540,13 @@ impl Engine {
         let today = now.with_timezone(&tz).date_naive();
         let busy_only = cfg.calendar.her_feed == HerFeed::Busy;
         let mut events = Vec::new();
-        for d in 0..cfg.calendar.feed_days.clamp(1, 365) {
-            let date = today + Duration::days(d as i64);
+        let days = cfg.calendar.feed_days.clamp(1, 365) as i64;
+        for d in 0..days {
+            let date = today + Duration::days(d);
             for b in life.day_plan(date).blocks {
                 // Free time is not an entry; sleep is busy but private.
-                if b.availability >= 0.8 {
+                // Activities are one entry each, below.
+                if b.availability >= 0.8 || b.planned.is_some() {
                     continue;
                 }
                 let start = b.start.max(date_start(tz, date));
@@ -568,6 +570,38 @@ impl Engine {
                     busy: b.availability < 0.5,
                 });
             }
+        }
+        let from = date_start(tz, today);
+        let to = date_start(tz, today + Duration::days(days));
+        for a in life
+            .activities()
+            .iter()
+            .filter(|a| a.counts() && a.overlaps(from, to))
+        {
+            let (summary, description) = if busy_only {
+                ("Busy".to_string(), String::new())
+            } else {
+                let parts: Vec<String> = a
+                    .parts()
+                    .iter()
+                    .map(|p| {
+                        format!(
+                            "{} {}",
+                            p.start.with_timezone(&tz).format("%H:%M"),
+                            a.part_label(p)
+                        )
+                    })
+                    .collect();
+                (capitalize(&a.title), parts.join("\n"))
+            };
+            events.push(FeedEvent {
+                uid: format!("{}@oshi", a.id),
+                start: a.start,
+                end: a.end,
+                summary,
+                description,
+                busy: true,
+            });
         }
         events.sort_by_key(|e| e.start);
         events.dedup_by(|a, b| a.uid == b.uid);

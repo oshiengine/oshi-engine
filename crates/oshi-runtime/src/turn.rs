@@ -480,6 +480,8 @@ struct TurnContext {
     outgoing: std::sync::Mutex<Vec<Attachment>>,
     /// Live2D motion and expression from `act`, sent with the reply.
     animation: std::sync::Mutex<Option<crate::live2d::Act>>,
+    /// She started something that takes her away from the phone now.
+    leaving: std::sync::Mutex<Option<String>>,
 }
 
 pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situation) -> Result<()> {
@@ -780,6 +782,10 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
                 now_block.push_str(&line);
             }
         }
+        if let Some(plans) = life.plans_line(now, 4) {
+            now_block.push('\n');
+            now_block.push_str(&plans);
+        }
         let emotion_block = engine
             .inner
             .emotion_engine
@@ -812,19 +818,24 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
             user.as_ref(),
             last_contact,
         );
+        // "busy with sushi at Sushi Ko (eating)" inside an activity.
+        let doing = match &engine.life().block_at(now).planned {
+            Some(p) if p.title != planned.activity_label => {
+                format!("busy with {} ({})", p.title, planned.activity_label)
+            }
+            Some(p) => format!("busy with {}", p.title),
+            None => planned.activity_label.clone(),
+        };
         if stolen_moment && answering {
-            let busy = engine
-                .inner
-                .prompts
-                .render("busy", &[("activity", &planned.activity_label)]);
+            let busy = engine.inner.prompts.render("busy", &[("activity", &doing)]);
             situation_block = format!("{situation_block}\n\n{busy}").trim().to_string();
         }
         if let Some(at) = busy_later {
             let back = at.with_timezone(&tz).format("%H:%M").to_string();
-            let busy = engine.inner.prompts.render(
-                "busy_later",
-                &[("activity", &planned.activity_label), ("back", &back)],
-            );
+            let busy = engine
+                .inner
+                .prompts
+                .render("busy_later", &[("activity", &doing), ("back", &back)]);
             situation_block = format!("{situation_block}\n\n{busy}").trim().to_string();
         }
         if let (Some(scene), Some(u)) = (&in_front_at, &user)
@@ -932,6 +943,7 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
             priority,
             outgoing: Default::default(),
             animation: Default::default(),
+            leaving: Default::default(),
         };
         generate_and_deliver(engine, &ctx, messages, &situation).await
     }
@@ -1128,7 +1140,7 @@ async fn generate_and_deliver(
                             );
                         }
                         let mut out = execute_tool(engine, ctx, &call, &mut leave_reason).await;
-                        // Sending, acting and walking are actions: the same
+                        // Sending, acting, walking and planning are actions: the same
                         // call may come again later.
                         if matches!(
                             call.name.as_str(),
@@ -1137,6 +1149,8 @@ async fn generate_and_deliver(
                                 | tools::ACT
                                 | tools::GO_TO
                                 | crate::whereabouts::NOTE_WHEREABOUTS
+                                | crate::activities::START_ACTIVITY
+                                | crate::activities::CHANGE_ACTIVITY
                         ) {
                             guard.forget(&call);
                         }
@@ -1557,6 +1571,19 @@ async fn execute_tool(
             crate::travel::TRAVEL_TIME if spec.is_some() => {
                 engine.travel_call(&call.arguments).await
             }
+            crate::activities::START_ACTIVITY
+            | crate::activities::CHANGE_ACTIVITY
+            | crate::activities::ACTIVITY_HISTORY
+                if spec.is_some() =>
+            {
+                let (text, leaving) = engine
+                    .activity_call(&call.name, &ctx.chat, ctx.user.as_ref(), &call.arguments)
+                    .await;
+                if let (Some(why), Ok(mut slot)) = (leaving, ctx.leaving.lock()) {
+                    *slot = Some(why);
+                }
+                text
+            }
             tools::GO_TO => match &ctx.user {
                 Some(u) if spec.is_some() => {
                     engine
@@ -1846,11 +1873,21 @@ async fn after_turn(
                 .iter()
                 .any(|t| t.name == crate::whereabouts::NOTE_WHEREABOUTS))
         .then(|| (ctx.chat.platform.clone(), said_at.unwrap_or(now)));
+        // Private chats where she plans activities: a plan she agreed to
+        // without the tool.
+        let plans = (ctx.chat.kind == ChatKind::Private
+            && !user_text.trim().is_empty()
+            && ctx
+                .tools
+                .iter()
+                .any(|t| t.name == crate::activities::START_ACTIVITY))
+        .then(|| (ctx.chat.id, said_at.unwrap_or(now)));
         let _ = bg.send(BackgroundJob::Appraise {
             user_id: u.id,
             user_text: user_text.clone(),
             reply: reply.clone(),
             whereabouts,
+            plans,
         });
     }
     if !user_text.trim().is_empty() {
@@ -1867,9 +1904,20 @@ async fn after_turn(
         });
     }
 
+    // She started something that takes her away now: she said so already.
+    let off_to = ctx
+        .leaving
+        .lock()
+        .ok()
+        .and_then(|l| l.clone())
+        .filter(|_| !crate::novel::is_novel(&ctx.chat.platform));
+    if off_to.is_some() {
+        engine.close_window(&ctx.chat.platform).await;
+    }
     let goodbye = matches!(situation, Situation::Goodbye { .. })
         || ctx.stolen_moment
-        || ctx.busy_later.is_some();
+        || ctx.busy_later.is_some()
+        || off_to.is_some();
     if goodbye || leave.is_some() {
         let grace = Duration::seconds(cfg.life.goodbye_grace_seconds as i64);
         if let Ok(mut s) = engine.inner.sessions.lock()

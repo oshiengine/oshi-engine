@@ -1092,10 +1092,196 @@ pub enum LifeCmd {
     },
     /// Online or offline per platform
     Presence,
+    /// Her activities: one day as she lived it, or what is coming
+    Activities {
+        /// YYYY-MM-DD; without it, now and what is planned
+        #[arg(long)]
+        date: Option<String>,
+    },
+    /// Change or cancel one activity
+    #[command(subcommand)]
+    Activity(ActivityCmd),
+}
+
+#[derive(Subcommand)]
+pub enum ActivityCmd {
+    /// Plan one, or start it now without --at
+    Add {
+        title: String,
+        /// meal, social, outing, exercise, hobby, errand, chores, free, work, study
+        #[arg(long)]
+        kind: String,
+        /// How long she is there, without the trips
+        #[arg(long)]
+        minutes: Option<u32>,
+        /// 20:00, tomorrow 18:30, or RFC 3339
+        #[arg(long)]
+        at: Option<String>,
+        #[arg(long)]
+        place: Option<String>,
+        /// A part, as "title=minutes"; repeat in order
+        #[arg(long = "step")]
+        steps: Vec<String>,
+    },
+    /// Move, resize or rename one; --step for one part
+    Change {
+        id: String,
+        #[arg(long)]
+        at: Option<String>,
+        #[arg(long)]
+        minutes: Option<u32>,
+        #[arg(long)]
+        title: Option<String>,
+        /// Part number, from 1
+        #[arg(long)]
+        step: Option<usize>,
+    },
+    /// Call one off (stops it when it runs); --step for one part
+    Cancel {
+        id: String,
+        #[arg(long)]
+        step: Option<usize>,
+    },
+}
+
+fn local_hm(v: &Value, ptr: &str, tz: chrono_tz::Tz) -> String {
+    chrono::DateTime::parse_from_rfc3339(&s(v, ptr))
+        .map(|t| t.with_timezone(&tz).format("%H:%M").to_string())
+        .unwrap_or_default()
+}
+
+/// One activity: a heading line and its parts.
+fn print_activity(a: &Value, tz: chrono_tz::Tz) {
+    let day = chrono::DateTime::parse_from_rfc3339(&s(a, "/start"))
+        .map(|t| t.with_timezone(&tz).format("%a %d %b").to_string())
+        .unwrap_or_default();
+    println!(
+        "{day}  {}–{}  {:<9} {}  [{}]",
+        local_hm(a, "/start", tz),
+        local_hm(a, "/end", tz),
+        s(a, "/status"),
+        s(a, "/summary"),
+        s(a, "/id")
+    );
+    let cur = a["current_part"].as_u64();
+    for (i, p) in a["parts"].as_array().into_iter().flatten().enumerate() {
+        let mark = if cur == Some(i as u64) { "▶" } else { " " };
+        let n = p["step"]
+            .as_u64()
+            .map(|n| format!("{:>2}.", n + 1))
+            .unwrap_or_else(|| "   ".into());
+        println!(
+            "      {mark} {n} {}–{}  {}",
+            local_hm(p, "/start", tz),
+            local_hm(p, "/end", tz),
+            s(p, "/label")
+        );
+    }
+}
+
+pub async fn activity(api: &Api, c: ActivityCmd) -> anyhow::Result<()> {
+    let tz: chrono_tz::Tz = {
+        let p: Value = api.get("/v1/character/profile").await?;
+        s(&p, "/timezone").parse().unwrap_or(chrono_tz::UTC)
+    };
+    let v: Value = match c {
+        ActivityCmd::Add {
+            title,
+            kind,
+            minutes,
+            at,
+            place,
+            steps,
+        } => {
+            let steps: Vec<Value> = steps
+                .iter()
+                .map(|st| {
+                    let (t, m) = st.rsplit_once('=').unwrap_or((st.as_str(), "15"));
+                    json!({ "title": t.trim(), "minutes": m.trim().parse::<u32>().unwrap_or(15) })
+                })
+                .collect();
+            api.post(
+                "/v1/activities",
+                &json!({ "title": title, "kind": kind, "minutes": minutes, "at": at, "place": place, "steps": steps }),
+            )
+            .await?
+        }
+        ActivityCmd::Change {
+            id,
+            at,
+            minutes,
+            title,
+            step,
+        } => {
+            api.patch(
+                &format!("/v1/activities/{}", urlencode(&id)),
+                &json!({ "at": at, "minutes": minutes, "title": title, "step": step.map(|n| n.saturating_sub(1)) }),
+            )
+            .await?
+        }
+        ActivityCmd::Cancel { id, step: None } => {
+            api.delete(&format!("/v1/activities/{}", urlencode(&id)))
+                .await?
+        }
+        ActivityCmd::Cancel { id, step: Some(n) } => {
+            api.patch(
+                &format!("/v1/activities/{}", urlencode(&id)),
+                &json!({ "step": n.saturating_sub(1), "cancel": true }),
+            )
+            .await?
+        }
+    };
+    print_activity(&v["activity"], tz);
+    for n in v["notes"].as_array().into_iter().flatten() {
+        println!("  {}", n.as_str().unwrap_or_default());
+    }
+    Ok(())
 }
 
 pub async fn life(api: &Api, c: LifeCmd) -> anyhow::Result<()> {
     match c {
+        LifeCmd::Activity(c) => return activity(api, c).await,
+        LifeCmd::Activities { date } => {
+            let p: Value = api.get("/v1/character/profile").await?;
+            let tz: chrono_tz::Tz = s(&p, "/timezone").parse().unwrap_or(chrono_tz::UTC);
+            match date {
+                Some(d) => {
+                    let v: Value = api
+                        .get(&format!("/v1/activities/history?date={}", urlencode(&d)))
+                        .await?;
+                    let entries = v["entries"].as_array().cloned().unwrap_or_default();
+                    if entries.is_empty() {
+                        println!("{}", oshi_i18n::t("cli-activities-none"));
+                    }
+                    for e in entries {
+                        match e.get("activity").filter(|a| a.is_object()) {
+                            Some(a) => print_activity(a, tz),
+                            None => println!(
+                                "            {}–{}  {:<9} {}",
+                                local_hm(&e, "/start", tz),
+                                local_hm(&e, "/end", tz),
+                                "",
+                                s(&e, "/label")
+                            ),
+                        }
+                    }
+                }
+                None => {
+                    let v: Value = api.get("/v1/activities").await?;
+                    let list = v["activities"].as_array().cloned().unwrap_or_default();
+                    let open: Vec<&Value> = list
+                        .iter()
+                        .filter(|a| matches!(s(a, "/status").as_str(), "planned" | "running"))
+                        .collect();
+                    if open.is_empty() {
+                        println!("{}", oshi_i18n::t("cli-activities-none"));
+                    }
+                    for a in open {
+                        print_activity(a, tz);
+                    }
+                }
+            }
+        }
         LifeCmd::Day { date } => {
             let path = match date {
                 Some(d) => format!("/v1/character/life?date={d}"),

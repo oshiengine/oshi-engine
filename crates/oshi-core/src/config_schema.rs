@@ -444,6 +444,7 @@ pub fn settings_schema() -> BTreeMap<String, Field> {
     );
     s.add("life.goodbye_grace_seconds", int().unit("seconds"));
     s.add("life.always_online", list(text()));
+    s.add("life.activity_history_days", int().min(0.0).unit("days"));
 
     s.add("stance", section());
     s.add("stance.enabled", boolean());

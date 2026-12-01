@@ -13,6 +13,7 @@ oshi-store.workspace = true
 oshi-auth.workspace = true
 oshi-runtime.workspace = true
 oshi-travel.workspace = true
+oshi-life.workspace = true
 oshi-modules.workspace = true
 oshi-update.workspace = true
 oshi-i18n.workspace = true

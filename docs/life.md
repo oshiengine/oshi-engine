@@ -18,6 +18,42 @@ From `[character]` in `oshi.toml` (`CharacterProfile`): time zone, age or birth 
 
 `oshi life day --date 2026-12-01` prints a plan.
 
+## Activities
+
+Activities are things she does on top of the plan: sushi at 8, a film tonight, a run now. Each has a title, a kind (the plan's kinds plus `errand` and `outing`), a start and an end, a status (`planned`, `running`, `done`, `cancelled`), an optional place, the people who join, who decided it (`her`, `caught`, `admin`) and its parts (steps). Steps have a title, a kind, a start and an end; time between them is free time. They are kept in the database (`activities`), and `LifeSim::with_activities` lays them over the plan, so the day stays deterministic for a seed, a date and the stored activities. The code is in `oshi-life/src/planned.rs` and `oshi-runtime/src/activities.rs`.
+
+Building one ("sushi at 8", 80 minutes, parts "choosing from the menu 5; eating 60", at Sushi Ko):
+
+- the place is looked up among her places and scenes (`travel.md`); her home means no trip;
+- the trip there starts from her workplace during work, else from home, and the trip back goes home. Their length and way come from the engine's travel estimate with her means: made-up places need no network, real ones use a kept route or a lookup that gives up after 6 seconds and falls back to the distance guess (no lookups with `travel.enabled` off). The lengths are stored on the activity, so the plan never waits for the network;
+- the parts follow each other from the start of the stay; what is left of the stay is free time before the trip back. Parts she names for the trips themselves are dropped when the engine adds a trip;
+- when she should have left already, she gets there late.
+
+While it runs, its parts are the blocks of her day: presence, reply delays, availability windows, the reason for a goodbye, "Right now", her scene in novel mode and her schedule feed all follow it. Availability is the kind's, at most 0.35 while she is out or on the way and 0.3 with company, so going out ends a phone chat: an open availability window is cut where the activity starts, and the life tick says goodbye with "time to leave for sushi" or "time for a run". When it ends, the plan takes over again.
+
+Rules:
+
+- One at a time. A new activity that overlaps a planned or running one is refused and the answer names the other one, so she moves or cancels it first. Starting something now (no time) ends the one running now instead.
+- At most 14 days ahead, 12 hours long and 8 parts.
+- A planned activity can be moved (the trips move with it), made longer or shorter (the trip back follows the end), renamed or cancelled. One part can be made longer or shorter (later parts move) or skipped. A running one cannot be moved; cancelling it stops it now. Nothing before now changes.
+- The life tick sets the stored status as time passes and sends `activity_changed` to admins when one starts, moves to its next part and ends.
+
+Her tools, in private chats with someone who has the `activities` feature (on by default):
+
+- `start_activity {title, kind, minutes, at?, place?, with?, steps?}`: `minutes` is the stay; the description lists typical lengths per kind and the places she knows. `at` takes `20:00`, `8pm`, `tonight at 9`, `tomorrow 18:30`, `saturday 15:00` or `in 30 minutes`; without it she starts now. `with: "you"` adds the person she is talking with. When the part she starts now leaves her no room for the phone (under 0.4), her reply is her goodbye: the availability window ends and she goes offline after the grace time.
+- `change_activity {activity, step?, at?, minutes?, title?, cancel?}`: `activity` is `current`, a word of the title or place, or its time.
+- `activity_history {date?}`: her day as she lived it, up to now, or her plans for a coming day. Offered wherever the feature is on, groups too.
+
+She plans with someone only for that person: an activity with other people cannot be changed from a chat with someone else.
+
+When she agrees to a plan in words and skips the tool, the appraisal after the reply (`emotion.appraisal`) also returns a `plan`. It is kept only when a word of its title was said in the exchange, its hour (if any) was said too, and she did not plan or change anything in that chat since; it is stored as `caught`.
+
+Her prompt has the activity in "Right now" (the activity, the part now with the minutes left, what comes next and when it ends), a line about one that ended in the last 45 minutes, and "Your plans" with what is coming in the next two days.
+
+The history is one day at a time: the plan blocks she lived and the activities in their place, with cancelled ones marked (`GET /v1/activities/history`, `activity_history`, the settings UI). Activities that ended more than `life.activity_history_days` ago (90 by default, 0 keeps all) are deleted every four hours of life ticks. Deleting a person deletes the activities they joined; the others only lose the link to them. Activities are engine state and never memory text; what she says about them follows the normal memory flow.
+
+`oshi life activities [--date]` lists them, `oshi life activity add|change|cancel` changes them.
+
 ## Presence
 
 Inside each block, online sessions are sampled as a Poisson process whose rate follows availability, sociability and platform preference. Her mood gates each session: loneliness and excitement make her more likely to pick up the phone, sadness, stress and exhaustion less. Platforms in `life.always_online` (the terminal by default) ignore presence.
@@ -29,7 +65,7 @@ The life tick compares the planned presence with the current one:
 
 She can also leave on her own with the `leave_conversation` tool, which also ends her availability window. What happens when she picks up the phone to answer is in "Availability windows" below.
 
-Novel mode has no phone. Each block puts her in a scene, or away, and on platform `novel` she is online while she is in a scene and awake (`novel.md`).
+Novel mode has no phone. Each block puts her in a scene, or away (an activity at a place with a scene puts her there, one somewhere else or a trip keeps her away), and on platform `novel` she is online while she is in a scene and awake (`novel.md`).
 
 ## Reply delay
 

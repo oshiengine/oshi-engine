@@ -807,6 +807,8 @@ pub struct LifeConfig {
     pub goodbye_grace_seconds: u64,
     /// Platforms that ignore presence (always reachable), e.g. the terminal.
     pub always_online: Vec<String>,
+    /// Days her past activities are kept; 0 keeps them all.
+    pub activity_history_days: u32,
 }
 
 impl Default for LifeConfig {
@@ -820,6 +822,7 @@ impl Default for LifeConfig {
             user_quiet_hours: (23, 8),
             goodbye_grace_seconds: 90,
             always_online: vec!["terminal".into()],
+            activity_history_days: 90,
         }
     }
 }

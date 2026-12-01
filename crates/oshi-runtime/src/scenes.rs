@@ -228,8 +228,22 @@ impl Scene {
     }
 }
 
-/// The scene a block of her day puts her in, if any.
+/// The scene a block of her day puts her in, if any. An activity that
+/// names a scene puts her there; one somewhere else, or on the way, keeps
+/// her away.
 pub fn place_for<'a>(scenes: &'a [Scene], block: &Block) -> Option<&'a Scene> {
+    if let Some(p) = &block.planned {
+        if let Some(s) = p
+            .scene
+            .as_deref()
+            .and_then(|id| scenes.iter().find(|s| s.id == id))
+        {
+            return Some(s);
+        }
+        if p.away {
+            return None;
+        }
+    }
     let best = scenes.iter().map(|s| s.matches(block)).max()?;
     if best == 0 {
         return None;

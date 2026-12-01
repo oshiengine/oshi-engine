@@ -1,4 +1,5 @@
 use chrono::{DateTime, NaiveDate, Utc};
+use oshi_core::ids::ActivityId;
 use serde::{Deserialize, Serialize};
 
 /// What she is doing during a block of the day.
@@ -17,10 +18,14 @@ pub enum Activity {
     Social,
     Free,
     WindDown,
+    /// Shopping, the post office, a doctor's appointment.
+    Errand,
+    /// Going out: cinema, a museum, a concert, a walk in town.
+    Outing,
 }
 
 impl Activity {
-    pub const ALL: [Activity; 12] = [
+    pub const ALL: [Activity; 14] = [
         Activity::Sleep,
         Activity::MorningRoutine,
         Activity::Commute,
@@ -33,6 +38,8 @@ impl Activity {
         Activity::Social,
         Activity::Free,
         Activity::WindDown,
+        Activity::Errand,
+        Activity::Outing,
     ];
 
     /// Name as written in config and scenes, e.g. `morning_routine`.
@@ -50,6 +57,8 @@ impl Activity {
             Activity::Social => "social",
             Activity::Free => "free",
             Activity::WindDown => "wind_down",
+            Activity::Errand => "errand",
+            Activity::Outing => "outing",
         }
     }
 
@@ -72,6 +81,8 @@ impl Activity {
             Activity::Social => "out with friends",
             Activity::Free => "free time",
             Activity::WindDown => "winding down",
+            Activity::Errand => "running errands",
+            Activity::Outing => "out",
         }
     }
 
@@ -91,6 +102,8 @@ impl Activity {
             Activity::Social => 0.3,
             Activity::Free => 0.9,
             Activity::WindDown => 0.8,
+            Activity::Errand => 0.5,
+            Activity::Outing => 0.3,
         }
     }
 }
@@ -105,6 +118,28 @@ pub struct Block {
     pub label: String,
     /// How reachable she is by phone, `0.0..=1.0`.
     pub availability: f32,
+    /// Part of one of her activities, which takes the place of the plan here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planned: Option<PlannedRef>,
+}
+
+/// Which activity a block belongs to, and which part of it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlannedRef {
+    pub id: ActivityId,
+    pub title: String,
+    /// Index in the activity's steps; `None` for free time between them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<usize>,
+    /// On the way there or back.
+    #[serde(default)]
+    pub travel: bool,
+    /// Novel mode scene she is in, when the activity names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene: Option<String>,
+    /// Out somewhere with no scene, or on the way: away in novel mode.
+    #[serde(default)]
+    pub away: bool,
 }
 
 impl Block {

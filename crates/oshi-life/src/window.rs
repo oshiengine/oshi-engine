@@ -154,6 +154,39 @@ impl LifeSim {
         t + Duration::hours(3)
     }
 
+    /// Where a window that is open at `t` until `until` has to end now that
+    /// her day changed (an activity was planned or moved): at the first
+    /// activity part from `t` on, or later block, where she is asleep or
+    /// less reachable than 0.4. `None` when it can stay as it is.
+    pub fn recut_window(
+        &self,
+        t: DateTime<Utc>,
+        until: DateTime<Utc>,
+    ) -> Option<(DateTime<Utc>, String)> {
+        let mut cur = self.block_at(t);
+        // An activity that just started and leaves no room ends it now.
+        if cur.planned.is_some()
+            && cur.start >= t - Duration::minutes(2)
+            && (cur.activity == Activity::Sleep || cur.availability < FREE_ENOUGH)
+        {
+            return Some((t, crate::presence::transition_reason(&cur)));
+        }
+        for _ in 0..48 {
+            if cur.end >= until {
+                return None;
+            }
+            let next = self.block_at(cur.end);
+            if next.start < cur.end {
+                return None;
+            }
+            if next.activity == Activity::Sleep || next.availability < FREE_ENOUGH {
+                return Some((cur.end, transition_reason(&next)));
+            }
+            cur = next;
+        }
+        None
+    }
+
     /// A window from `t` that would end at `want`, cut at the first later
     /// block where she is asleep or less reachable than [`FREE_ENOUGH`].
     fn window_until(&self, t: DateTime<Utc>, want: DateTime<Utc>) -> PickUp {

@@ -72,7 +72,7 @@ In novel chats (`novel.md`) step 1 also checks that she is in the same scene as 
 ## Loops inside the engine
 
 - Reply worker (`turn::worker`): one turn at a time, so she never writes to two people at once.
-- Life tick (`life::ticker`, every `life.tick_seconds`): emotion decay and loneliness, where she is in novel mode, online/offline per platform, goodbyes, spontaneous messages, session expiry, periodic state saves.
+- Life tick (`life::ticker`, every `life.tick_seconds`): emotion decay and loneliness, her activities starting, moving to their next part and ending (`activities.rs`), where she is in novel mode, online/offline per platform, goodbyes, spontaneous messages, session expiry, periodic state saves.
 - Background worker (`background::worker`): appraisal, compaction, consolidation, embedding backfill. It waits while a reply is running so a single local GPU is not shared.
 
 ## Crate dependencies

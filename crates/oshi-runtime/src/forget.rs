@@ -68,6 +68,17 @@ impl Engine {
             keys.push(crate::whereabouts::whereabouts_key(u));
         }
 
+        // Plans made with them go; the rest only lose the link.
+        if let Some(u) = user {
+            let n = self
+                .inner
+                .db
+                .call(move |c| oshi_store::activities::delete_joined_by(c, &u))
+                .await?;
+            if n > 0 {
+                tracing::info!(n, "activities with a deleted person removed");
+            }
+        }
         let gone = chats.clone();
         let f = self
             .inner
@@ -100,6 +111,9 @@ impl Engine {
                     l.save()?;
                 }
             }
+        }
+        if let Err(e) = self.load_activities().await {
+            tracing::warn!(error = %e, "could not reload activities");
         }
         let removed = Removed {
             chats: f.chats,
