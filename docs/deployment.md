@@ -64,7 +64,7 @@ To build the image from a checkout for this machine: `docker/build-local.sh` (ta
 3. In the Domains tab, add the main domain to the `oshi-engine` service on port 7420. To serve the chat, novel or settings UI on its own domain, add that domain to the same service and set the matching `OSHI_*_URL` variable (see [UI domains](#ui-domains)).
 4. Deploy. Data lives in the named volume `oshi-data`, which Dokploy's volume backups can include.
 
-Installs made before 0.9.0 named the service `engine`. Before the first deploy of a newer compose file, open the Domains tab and move every domain from `engine` to `oshi-engine`; Dokploy refuses to deploy a domain whose service is not in the file. The data volume keeps its name, and the old container is removed on that deploy (`--remove-orphans`).
+Compose files up to 0.9.0 named the service `engine`. Before the first deploy of a newer compose file, open the Domains tab and move every domain from `engine` to `oshi-engine`; Dokploy refuses to deploy a domain whose service is not in the file. The data volume keeps its name, and the old container is removed on that deploy (`--remove-orphans`). With plain `docker compose`, run `docker compose up -d --remove-orphans` once after the update, or the old `engine` container keeps running next to `oshi-engine` on the same volume.
 
 Do not bind-mount absolute host paths. Dokploy cleans them up on redeploy; use the named volume, or `../files/...` for files you want to edit on the host.
 

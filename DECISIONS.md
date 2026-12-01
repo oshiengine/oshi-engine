@@ -222,7 +222,7 @@ v0.8.2 only ships the browser module as 0.7.1. Its fix from after 0.8.0 (pages a
 
 ## For the owner to do by hand
 
-- Dokploy services made before 0.9.0: in the Domains tab, change each domain's service from `engine` to `oshi-engine`, then deploy.
+- Dokploy services made with 0.9.0 or earlier: in the Domains tab, change each domain's service from `engine` to `oshi-engine`, then deploy.
 
 - Make the Docker image public: github.com/orgs/oshiengine/packages, oshi-engine, Package settings, Change visibility, Public. GitHub has no API for package visibility, so the release workflow pushes it private. Until then `docker pull ghcr.io/oshiengine/oshi-engine` and the compose files only work for accounts with access.
 - Open the pull request that adds `dokploy/oshi-engine/` to `Dokploy/templates`, if you want the template in the Dokploy store.
