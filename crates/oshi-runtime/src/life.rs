@@ -31,7 +31,7 @@ pub(crate) fn initiative_key(user: &UserId) -> String {
 }
 
 /// The date in her time zone, as the initiative log counts days.
-fn her_day(engine: &Engine, now: DateTime<Utc>) -> String {
+pub(crate) fn her_day(engine: &Engine, now: DateTime<Utc>) -> String {
     now.with_timezone(&engine.config().character.tz())
         .format("%Y-%m-%d")
         .to_string()
@@ -73,7 +73,7 @@ fn may_write_first(engine: &Engine, u: &User, busy: &[UserId]) -> bool {
 
 /// What the initiative rules see for `u`. `today` is [`her_day`] of
 /// `now`. `None` when she has no private chat with them to write in.
-async fn initiative_context(
+pub(crate) async fn initiative_context(
     engine: &Engine,
     u: &User,
     now: DateTime<Utc>,
@@ -242,6 +242,8 @@ async fn tick(engine: &Engine, tick_secs: u64, n: u64) -> Result<TickReport> {
         engine.set_emotion_state(s);
     }
 
+    // Who is around: idle pages, closed pages, the minutes after a message.
+    engine.refresh_presence().await;
     // Novel mode: where she is follows her day even with life off.
     if let Err(e) = engine.novel_sync().await {
         tracing::warn!(error = %e, "novel sync failed");

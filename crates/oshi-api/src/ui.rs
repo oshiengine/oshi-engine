@@ -118,6 +118,8 @@ pub async fn info(State(s): State<ApiState>) -> Json<Value> {
         "serve_ui": cfg.serve_ui,
         "public_url": cfg.public_base(),
         "parts": parts,
+        // Chat and novel pages go idle after this long without input.
+        "client_idle_minutes": s.engine.config().users.client_idle_minutes.clamp(1, 1440),
     }))
 }
 

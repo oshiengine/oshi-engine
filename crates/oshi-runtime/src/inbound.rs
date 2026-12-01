@@ -294,6 +294,11 @@ impl Engine {
             .call(move |c| chats::insert_message(c, &row))
             .await?;
         self.claim_media(&attachments, user.id, chat.id).await;
+        self.note_activity(user.id, &msg.platform, stored.created_at)
+            .await;
+        if is_novel(&msg.platform) {
+            self.novel_spoke(user.id).await;
+        }
         let mut accepted = Receipt {
             status: ReceiptStatus::Accepted,
             chat_id: Some(chat.id),
@@ -389,8 +394,9 @@ impl Engine {
             });
             return Ok(());
         }
-        if self.window(platform).is_some() {
-            // She is at the phone: only the moment it takes to read it.
+        if self.window(platform).is_some() || self.in_front(uid).await {
+            // She is at the phone, or saw them type it standing in front
+            // of her: only the moment it takes to read it.
             let ms = 1000.0 + roll * 2000.0;
             self.inner.scheduler.push(Job {
                 chat_id: Some(chat_id),

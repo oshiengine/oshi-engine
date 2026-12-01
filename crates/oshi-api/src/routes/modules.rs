@@ -3,6 +3,7 @@ use axum::extract::{Path, Query, State};
 use oshi_core::Error;
 use oshi_core::event::{Audience, EngineEvent};
 use oshi_core::module::{ModuleHealth, ModuleHello};
+use oshi_core::presence::PresenceReport;
 use oshi_core::scope::{AccessLevel, Scope};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -55,6 +56,18 @@ pub async fn self_health(
 ) -> ApiResult<Json<Value>> {
     let id = own_module(&auth)?;
     to_json(json!({ "failing": s.engine.set_module_health(&id, h) }))
+}
+
+/// `POST /v1/modules/self/presence`: the calling module says whether an
+/// account on its platform is online, idle or offline.
+pub async fn self_presence(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Json(r): Json<PresenceReport>,
+) -> ApiResult<Json<Value>> {
+    let id = own_module(&auth)?;
+    let user = s.engine.report_presence(&id, r).await?;
+    to_json(json!({ "user_id": user }))
 }
 
 pub async fn list(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {

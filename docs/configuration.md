@@ -169,6 +169,7 @@ phone_at_work = 0.3
 unknown_users = "ignore"         # ignore | pending | guest
 default_features = { browser = false }
 guest_features = ["chat"]
+client_idle_minutes = 10         # an open web chat or novel page goes idle after this long without input (OSHI_USERS__CLIENT_IDLE_MINUTES)
 
 [auth]                           # username and password logins of the web UI
 session_days = 30                # how long a login stays signed in

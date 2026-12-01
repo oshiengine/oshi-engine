@@ -564,6 +564,9 @@ pub struct UsersConfig {
     pub default_features: BTreeMap<String, bool>,
     /// Guests get only these features.
     pub guest_features: Vec<String>,
+    /// Minutes without input after which an open web chat or novel page
+    /// goes idle and stops counting as online.
+    pub client_idle_minutes: u32,
 }
 
 impl Default for UsersConfig {
@@ -572,6 +575,7 @@ impl Default for UsersConfig {
             unknown_users: UnknownUserPolicy::Ignore,
             default_features: BTreeMap::new(),
             guest_features: vec!["chat".into()],
+            client_idle_minutes: 10,
         }
     }
 }

@@ -304,6 +304,28 @@ async fn chat_user(
     }
 }
 
+/// Who else is in her scene, and whether `user` is paying attention, for
+/// the novel section.
+async fn scene_people(engine: &Engine, user: &User) -> String {
+    let mut out = String::new();
+    let others = engine.others_here(user.id).await.unwrap_or_default();
+    match others.as_slice() {
+        [] => {}
+        [one] => out.push_str(&format!(" {one} is here too.")),
+        [rest @ .., last] => {
+            out.push_str(&format!(" {} and {last} are here too.", rest.join(", ")))
+        }
+    }
+    let novel = Platform::new(Platform::NOVEL);
+    if engine.user_state(user.id, &novel) == oshi_core::presence::UserState::Idle {
+        out.push_str(&format!(
+            " {} has gone quiet and seems lost in thought.",
+            oshi_core::text::clean_name(&user.display_name)
+        ));
+    }
+    out
+}
+
 /// Recent messages with the same person on other apps, last two hours.
 async fn elsewhere(engine: &Engine, user: &User, chat: &Chat, tz: chrono_tz::Tz) -> Result<String> {
     let now = engine.now();
@@ -409,6 +431,16 @@ fn situation_text(
             p.render("check_back", &[("ago", &ago)])
         }
         Situation::Initiative {
+            reason: InitiativeReason::WalkedIn,
+            ..
+        } if in_person => {
+            let name = user.map(|u| u.display_name.as_str()).unwrap_or("them");
+            let gap = gap
+                .map(|g| format!(" after {} apart", human_gap(g)))
+                .unwrap_or_default();
+            p.render("novel_greet", &[("user", name), ("gap", &gap)])
+        }
+        Situation::Initiative {
             reason,
             channels,
             preferred,
@@ -506,8 +538,18 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
         .presence(engine.now(), chat.platform.as_str(), &engine.emotion());
     let answering = matches!(situation, Situation::Reply | Situation::CheckBack { .. });
     let phone = !in_person && !engine.is_always_online(&chat.platform);
+    // They are standing right in front of her in novel mode and texted:
+    // she saw them do it, so the phone is in her hand anyway.
+    let in_front_at = match (&user, chat.kind) {
+        (Some(u), ChatKind::Private) if !in_person && engine.in_front(u.id).await => engine
+            .her_scene()
+            .and_then(|id| engine.scene(&id))
+            .map(|s| s.name),
+        _ => None,
+    };
     let mut pick = None;
     if phone
+        && in_front_at.is_none()
         && !matches!(situation, Situation::Goodbye { .. })
         && engine.window(&chat.platform).is_none()
     {
@@ -655,14 +697,18 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
                 ));
             }
             match (engine.her_scene().and_then(|id| engine.scene(&id)), &user) {
-                (Some(scene), Some(u)) => engine.inner.prompts.render(
-                    "novel",
-                    &[
-                        ("user", &u.display_name),
-                        ("scene", &scene.name),
-                        ("description", scene.description.trim()),
-                    ],
-                ),
+                (Some(scene), Some(u)) => {
+                    let others = scene_people(engine, u).await;
+                    engine.inner.prompts.render(
+                        "novel",
+                        &[
+                            ("user", &u.display_name),
+                            ("scene", &scene.name),
+                            ("description", scene.description.trim()),
+                            ("others", &others),
+                        ],
+                    )
+                }
                 _ => String::new(),
             }
         } else {
@@ -674,8 +720,30 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
                     at.with_timezone(&tz).format("%H:%M")
                 ));
             }
+            // What the app shows of them, unless they are right there.
+            if let (Some(u), ChatKind::Private, None) = (&user, chat.kind, &in_front_at) {
+                let seen = engine.presence_lines(u, &chat.platform, tz);
+                if !seen.is_empty() {
+                    now_block.push('\n');
+                    now_block.push_str(&seen);
+                }
+            }
             String::new()
         };
+        if let (Some(u), ChatKind::Private) = (&user, chat.kind)
+            && let Some(w) = engine.whereabouts(u.id).await
+        {
+            let line = crate::whereabouts::whereabouts_line(
+                &w,
+                &oshi_core::text::clean_name(&u.display_name),
+                now,
+                tz,
+            );
+            if !line.is_empty() {
+                now_block.push('\n');
+                now_block.push_str(&line);
+            }
+        }
         let emotion_block = engine
             .inner
             .emotion_engine
@@ -722,6 +790,19 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
                 &[("activity", &planned.activity_label), ("back", &back)],
             );
             situation_block = format!("{situation_block}\n\n{busy}").trim().to_string();
+        }
+        if let (Some(scene), Some(u)) = (&in_front_at, &user)
+            && answering
+        {
+            let text = engine.inner.prompts.render(
+                "texting_in_person",
+                &[
+                    ("user", &u.display_name),
+                    ("scene", scene),
+                    ("app", &chat.platform.label()),
+                ],
+            );
+            situation_block = format!("{situation_block}\n\n{text}").trim().to_string();
         }
         // A calendar follow-up says what she wants to ask about.
         if let (
@@ -1015,7 +1096,11 @@ async fn generate_and_deliver(
                         // call may come again later.
                         if matches!(
                             call.name.as_str(),
-                            tools::SEND_STICKER | tools::SEND_PHOTO | tools::ACT | tools::GO_TO
+                            tools::SEND_STICKER
+                                | tools::SEND_PHOTO
+                                | tools::ACT
+                                | tools::GO_TO
+                                | crate::whereabouts::NOTE_WHEREABOUTS
                         ) {
                             guard.forget(&call);
                         }
@@ -1425,6 +1510,14 @@ async fn execute_tool(
                 *leave = Some(arg("reason"));
                 "Okay. Say goodbye in your reply.".into()
             }
+            crate::whereabouts::NOTE_WHEREABOUTS => match &ctx.user {
+                Some(u) if spec.is_some() => {
+                    engine
+                        .note_said(u, &ctx.chat.platform, &arg("place"), &arg("until"))
+                        .await
+                }
+                _ => "You cannot do that here.".into(),
+            },
             tools::GO_TO => match &ctx.user {
                 Some(u) if spec.is_some() => {
                     engine
@@ -1792,10 +1885,34 @@ async fn run_initiative(engine: &Engine, user_id: UserId, reason: InitiativeReas
         .call(move |c| chats::private_chats_of(c, &uid))
         .await?;
     let mut active = engine.active_platforms();
-    // In novel mode she speaks first only to someone who is with her.
-    let with_her = engine.colocated(user_id).await? && !engine.her_asleep(engine.now());
+    // In novel mode she speaks first only to someone standing in front of her.
+    let with_her = engine.in_front(user_id).await;
     if !with_her {
         active.retain(|p| !crate::novel::is_novel(p));
+    }
+    if reason == InitiativeReason::WalkedIn {
+        // A greeting is said in person, or not at all.
+        active.retain(crate::novel::is_novel);
+        if let Some(c) = chats_of
+            .iter()
+            .find(|c| crate::novel::is_novel(&c.platform))
+        {
+            let id = c.id;
+            let last = engine
+                .inner
+                .db
+                .call(move |db| chats::recent(db, &id, 10))
+                .await?;
+            // They spoke first: the reply greets them.
+            let spoke = last
+                .iter()
+                .rev()
+                .find(|m| m.is_memorable())
+                .is_some_and(|m| m.role == Role::User);
+            if spoke || engine.inner.scheduler.has_job_for(&id) {
+                return Ok(());
+            }
+        }
     }
     let mut candidates: Vec<Chat> = chats_of
         .into_iter()

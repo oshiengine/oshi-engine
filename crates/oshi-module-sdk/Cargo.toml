@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 oshi-core.workspace = true
+chrono.workspace = true
 reqwest.workspace = true
 tokio-tungstenite.workspace = true
 serde.workspace = true

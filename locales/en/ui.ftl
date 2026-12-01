@@ -645,6 +645,7 @@ ui-set-users = Users
 ui-set-users-default-features = Default features
 ui-set-users-guest-features = Guest features
 ui-set-users-unknown-users = Strangers who write
+ui-set-users-client-idle-minutes = Open pages go idle after
 ui-set-watcher = Watcher
 ui-set-watcher-artifact-ratio = Garbled text limit
 ui-set-watcher-autocorrect-tools = Fix tool names

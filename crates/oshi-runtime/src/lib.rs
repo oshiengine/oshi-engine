@@ -28,6 +28,8 @@ pub mod signing;
 mod stance_pass;
 pub mod tools;
 mod turn;
+mod user_presence;
+pub mod whereabouts;
 mod window;
 
 use std::collections::HashMap;
@@ -203,6 +205,8 @@ pub(crate) struct Inner {
     pub calendar_busy: std::sync::atomic::AtomicBool,
     /// Where she and the users are in novel mode.
     pub novel: novel::NovelState,
+    /// Whether the people she talks with are online, per platform.
+    pub people: user_presence::PeopleState,
     /// Key for signed file URLs, read once.
     pub signing_key: Mutex<Option<Vec<u8>>>,
     pub shutdown: watch::Sender<bool>,
@@ -350,6 +354,7 @@ impl Engine {
             client_caps: RwLock::new(HashMap::new()),
             calendar_busy: Default::default(),
             novel: Default::default(),
+            people: Default::default(),
             signing_key: Mutex::new(None),
             shutdown,
             started_at: now,
@@ -362,6 +367,7 @@ impl Engine {
         }
         engine.load_her().await?;
         engine.restore_phone().await?;
+        engine.load_presence().await?;
         tokio::spawn(turn::worker(engine.clone()));
         tokio::spawn(life::ticker(engine.clone()));
         tokio::spawn(background::worker(engine.clone(), bg_rx));
@@ -558,6 +564,8 @@ impl Engine {
         if let Ok(ledger) = self.inner.stances.lock() {
             ledger.save()?;
         }
+        // Last seen times move without a change of state.
+        self.save_presence().await;
         Ok(())
     }
 
@@ -1005,8 +1013,15 @@ impl Engine {
 
     pub fn unregister_module(&self, module_id: &str) {
         self.inner.tools.remove_module(module_id);
-        if let Ok(mut m) = self.inner.modules.write() {
-            m.remove(module_id);
+        let gone = self
+            .inner
+            .modules
+            .write()
+            .ok()
+            .and_then(|mut m| m.remove(module_id));
+        // What it reported about people there is no longer known.
+        if let Some(link) = gone {
+            self.forget_reported(&link.hello.platforms);
         }
         // A new process reports again if the problem is still there.
         if let Ok(mut p) = self.inner.module_problems.write() {

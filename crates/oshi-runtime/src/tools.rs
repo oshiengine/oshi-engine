@@ -209,6 +209,13 @@ pub(crate) async fn for_chat(
     }
     tools.extend(media_tools(engine, &chat.platform, enabled).await);
     tools.extend(novel_tools(engine, chat, enabled).await);
+    // Where the person she talks with is going; one person per chat.
+    if chat.kind == oshi_core::platform::ChatKind::Private
+        && chat.user_id.is_some()
+        && enabled(feature::MEMORY)
+    {
+        tools.push(crate::whereabouts::whereabouts_tool());
+    }
     tools
 }
 

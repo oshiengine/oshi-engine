@@ -100,6 +100,30 @@ pub(crate) fn when(t: DateTime<Utc>, now: DateTime<Utc>, tz: chrono_tz::Tz) -> S
     }
 }
 
+/// When something happened, as she would say it: "a moment ago", "20
+/// minutes ago", "at 15:20", "yesterday at 21:10", "on Sun 20:14".
+pub(crate) fn seen_at(t: DateTime<Utc>, now: DateTime<Utc>, tz: chrono_tz::Tz) -> String {
+    let ago = now - t;
+    if ago < Duration::minutes(2) {
+        return "a moment ago".into();
+    }
+    if ago < Duration::minutes(60) {
+        return format!("{} minutes ago", ago.num_minutes());
+    }
+    let (day, today) = (
+        t.with_timezone(&tz).date_naive(),
+        now.with_timezone(&tz).date_naive(),
+    );
+    let clock = t.with_timezone(&tz).format("%H:%M");
+    if day == today {
+        format!("at {clock}")
+    } else if day.succ_opt() == Some(today) {
+        format!("yesterday at {clock}")
+    } else {
+        format!("on {}", when(t, now, tz))
+    }
+}
+
 pub(crate) fn tag_user_message(
     m: &StoredMessage,
     chat: &Chat,

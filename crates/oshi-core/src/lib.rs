@@ -20,6 +20,7 @@ pub mod module;
 pub mod net;
 pub mod paths;
 pub mod platform;
+pub mod presence;
 pub mod prompts;
 pub mod rng;
 pub mod scope;

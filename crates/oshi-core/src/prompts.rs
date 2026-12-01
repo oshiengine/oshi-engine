@@ -90,6 +90,14 @@ const EMBEDDED: &[(&str, &str)] = &[
         "novel_close",
         include_str!("../../../assets/prompts/engine/novel_close.md"),
     ),
+    (
+        "novel_greet",
+        include_str!("../../../assets/prompts/engine/novel_greet.md"),
+    ),
+    (
+        "texting_in_person",
+        include_str!("../../../assets/prompts/engine/texting_in_person.md"),
+    ),
 ];
 
 #[derive(Debug, Clone)]

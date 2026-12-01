@@ -36,6 +36,8 @@ pub enum InitiativeReason {
     Bored,
     /// Something in their calendar just ended; she asks how it went.
     CalendarFollowUp,
+    /// Novel mode: they walked in where she is without a word.
+    WalkedIn,
 }
 
 impl InitiativeReason {
@@ -48,6 +50,7 @@ impl InitiativeReason {
             InitiativeReason::FollowUp => "follow_up",
             InitiativeReason::Bored => "bored",
             InitiativeReason::CalendarFollowUp => "calendar_follow_up",
+            InitiativeReason::WalkedIn => "walked_in",
         }
     }
 
@@ -69,6 +72,7 @@ impl InitiativeReason {
             InitiativeReason::CalendarFollowUp => {
                 "Something they had planned just ended, and you want to ask how it went."
             }
+            InitiativeReason::WalkedIn => "They just walked in where you are.",
         }
     }
 }
@@ -181,6 +185,22 @@ impl LifeSim {
             return false;
         }
         self.block_at(ctx.now).availability > 0.25
+    }
+
+    /// Whether she may greet someone who walked in where she is, in novel
+    /// mode. Initiative must be on, the daily maximum not reached, the last
+    /// initiative for them at least `min_initiative_gap_minutes` ago, and
+    /// it must not be quiet hours for them. A recent message does not
+    /// count against it, and her phone does not matter: they are there.
+    pub fn may_greet(&self, ctx: &InitiativeContext) -> bool {
+        if !self.cfg.initiative || ctx.initiatives_today >= self.cfg.max_initiatives_per_day {
+            return false;
+        }
+        let gap = Duration::minutes(self.cfg.min_initiative_gap_minutes.min(10_000_000) as i64);
+        if ctx.last_initiative.is_some_and(|t| ctx.now - t < gap) {
+            return false;
+        }
+        !self.in_quiet_hours(ctx)
     }
 
     /// During her morning routine or up to an hour after it.

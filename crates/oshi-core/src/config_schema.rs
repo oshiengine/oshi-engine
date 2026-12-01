@@ -319,6 +319,10 @@ pub fn settings_schema() -> BTreeMap<String, Field> {
     s.add("users.default_features", map().keys(features));
     s.add("users.default_features.*", boolean());
     s.add("users.guest_features", list(text()));
+    s.add(
+        "users.client_idle_minutes",
+        int().range(1.0, 1440.0).unit("minutes"),
+    );
 
     s.add("auth", section());
     s.add("auth.session_days", int().range(1.0, 3650.0).unit("days"));

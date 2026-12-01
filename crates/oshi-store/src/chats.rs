@@ -298,6 +298,27 @@ pub fn last_interaction(c: &Connection, user: &UserId) -> Result<Option<DateTime
     Ok(opt_ts(s))
 }
 
+/// When each person last wrote, per platform.
+pub fn last_user_messages(c: &Connection) -> Result<Vec<(UserId, Platform, DateTime<Utc>)>> {
+    let mut st = c
+        .prepare(
+            "SELECT user_id, platform, MAX(created_at) FROM messages
+              WHERE role = 'user' AND user_id IS NOT NULL GROUP BY user_id, platform",
+        )
+        .db()?;
+    let rows = st
+        .query_map([], |r| {
+            let uid: String = r.get(0)?;
+            let platform: String = r.get(1)?;
+            let at: String = r.get(2)?;
+            Ok((parse_id(&uid)?, Platform::new(platform), parse_ts(&at)))
+        })
+        .db()?
+        .collect::<rusqlite::Result<_>>()
+        .db()?;
+    Ok(rows)
+}
+
 pub fn delete_chat(c: &Connection, id: &ChatId) -> Result<bool> {
     Ok(
         c.execute("DELETE FROM chats WHERE id = ?1", [id.to_string()])

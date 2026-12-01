@@ -65,6 +65,7 @@ impl Engine {
         }
         if let Some(u) = &user {
             keys.push(crate::life::initiative_key(u));
+            keys.push(crate::whereabouts::whereabouts_key(u));
         }
 
         let gone = chats.clone();
@@ -82,6 +83,7 @@ impl Engine {
             }
         }
         if let Some(u) = user {
+            self.forget_presence(u).await;
             self.inner.profiles.delete(&u)?;
             if let Ok(mut l) = self.inner.stances.lock() {
                 let theirs: Vec<_> = l

@@ -34,10 +34,11 @@ use oshi_core::feature;
 use oshi_core::ids::{ChatId, MediaId, UserId};
 use oshi_core::message::Role;
 use oshi_core::platform::{ChatKind, Platform};
+use oshi_core::presence::UserState;
 use oshi_core::tool::{ToolOwner, ToolSpec};
-use oshi_core::user::User;
+use oshi_core::user::{User, UserRole};
 use oshi_core::{Error, Result};
-use oshi_life::{Activity, Season};
+use oshi_life::{Activity, InitiativeReason, Season};
 use oshi_store::chats::{self, Chat};
 use oshi_store::{settings, users};
 use serde::{Deserialize, Serialize};
@@ -56,6 +57,8 @@ const AWAY_AFTER_LEAVING_MIN: i64 = 45;
 const MAX_GOODBYE_HOLD_MIN: i64 = 10;
 /// An exchange this recent means a conversation is going on.
 const TALKING_MIN: i64 = 5;
+/// She notices someone who walked in this long after they did.
+const GREET_DELAY_MS: i64 = 1500;
 /// Speech and animations start this long after they are sent, so every
 /// open client can start them together.
 pub(crate) const START_DELAY_MS: i64 = 600;
@@ -343,7 +346,7 @@ impl Engine {
         Ok(())
     }
 
-    async fn stored_place(&self, uid: UserId) -> Result<Option<String>> {
+    pub(crate) async fn stored_place(&self, uid: UserId) -> Result<Option<String>> {
         let p: Option<UserPlace> = self
             .inner
             .db
@@ -735,16 +738,25 @@ impl Engine {
                 v.insert(uid, view);
             }
             if arrived {
-                self.notice_unread(chat_id, uid).await?;
+                // With the page open she sees them; after a restart the
+                // first view is not an arrival.
+                let open =
+                    self.user_state(uid, &Platform::new(Platform::NOVEL)) == UserState::Online;
+                if old.is_some() && open {
+                    self.novel_noticed(uid, chat_id).await?;
+                } else {
+                    self.notice_unread(chat_id, uid).await?;
+                }
             }
         }
         Ok(())
     }
 
     /// She meets a user: what they said while she was away gets a reply.
-    async fn notice_unread(&self, chat_id: ChatId, uid: UserId) -> Result<()> {
+    /// Returns whether a reply was queued or already waits.
+    async fn notice_unread(&self, chat_id: ChatId, uid: UserId) -> Result<bool> {
         if self.inner.scheduler.has_job_for(&chat_id) {
-            return Ok(());
+            return Ok(true);
         }
         let recent = self
             .inner
@@ -756,7 +768,120 @@ impl Engine {
         {
             self.schedule_reply(chat_id, uid, &Platform::new(Platform::NOVEL), last.id)
                 .await?;
+            return Ok(true);
         }
+        Ok(false)
+    }
+
+    /// The user stands in front of her: in her scene with the novel page
+    /// open and active, while she is awake.
+    pub async fn in_front(&self, uid: UserId) -> bool {
+        self.her_scene().is_some()
+            && !self.her_asleep(self.now())
+            && self.user_state(uid, &Platform::new(Platform::NOVEL)) == UserState::Online
+            && self.colocated(uid).await.unwrap_or(false)
+    }
+
+    /// Names of the other users standing in front of her.
+    pub(crate) async fn others_here(&self, uid: UserId) -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        for (other, _) in self.novel_users().await? {
+            if other == uid || !self.in_front(other).await {
+                continue;
+            }
+            if let Some(u) = self.inner.db.call(move |c| users::get(c, &other)).await? {
+                out.push(oshi_core::text::clean_name(&u.display_name));
+            }
+        }
+        Ok(out)
+    }
+
+    /// The novel page of `uid` opened again after it was closed.
+    pub(crate) async fn novel_returned(&self, uid: UserId) -> Result<()> {
+        if !self.in_front(uid).await {
+            return Ok(());
+        }
+        let chat = self.novel_chat(uid).await?;
+        self.novel_noticed(uid, chat.id).await
+    }
+
+    /// She sees a user who just came to stand in front of her: what she
+    /// knew of where they went is over, what they said before gets an
+    /// answer, and otherwise she may greet them.
+    async fn novel_noticed(&self, uid: UserId, chat_id: ChatId) -> Result<()> {
+        self.clear_whereabouts(uid).await;
+        if self.notice_unread(chat_id, uid).await? {
+            return Ok(());
+        }
+        self.maybe_greet(uid).await
+    }
+
+    /// Queues a greeting for someone who walked in without a word, within
+    /// the limits of writing first (`LifeSim::may_greet`), while she is
+    /// awake and not talking with someone else here.
+    async fn maybe_greet(&self, uid: UserId) -> Result<()> {
+        let now = self.now();
+        if !self.config().life.initiative || self.her_asleep(now) {
+            return Ok(());
+        }
+        let Some(u) = self.inner.db.call(move |c| users::get(c, &uid)).await? else {
+            return Ok(());
+        };
+        if !u.enabled
+            || u.role == UserRole::Guest
+            || !self.feature_enabled(&u, feature::INITIATIVE)
+            || !self.feature_enabled(&u, feature::NOVEL)
+        {
+            return Ok(());
+        }
+        let queued = self
+            .inner
+            .scheduler
+            .pending()
+            .into_iter()
+            .any(|j| match j.kind {
+                JobKind::Initiative { user_id, .. } => user_id == uid,
+                JobKind::CheckBack { user_id, .. } => user_id == Some(uid),
+                _ => false,
+            });
+        let talking = self
+            .inner
+            .sessions
+            .lock()
+            .map(|s| {
+                s.values().any(|s| {
+                    is_novel(&s.chat.platform)
+                        && s.chat.user_id.is_some_and(|o| o != uid)
+                        && now - s.last_activity < Duration::minutes(TALKING_MIN)
+                })
+            })
+            .unwrap_or(false);
+        if queued || talking {
+            return Ok(());
+        }
+        let today = crate::life::her_day(self, now);
+        let Some(ctx) =
+            crate::life::initiative_context(self, &u, now, &today, Duration::zero(), 0.0).await?
+        else {
+            return Ok(());
+        };
+        if !self.life().may_greet(&ctx) {
+            tracing::debug!(user = %u.display_name, "she noticed them come in; no greeting now");
+            return Ok(());
+        }
+        tracing::info!(user = %u.display_name, "she noticed them come in");
+        self.inner.scheduler.push(Job {
+            chat_id: None,
+            platform: Some(Platform::new(Platform::NOVEL)),
+            kind: JobKind::Initiative {
+                user_id: uid,
+                reason: InitiativeReason::WalkedIn,
+            },
+            priority: ctx.relationship.preference() + 1.0,
+            created_at: now,
+            not_before: now + Duration::milliseconds(GREET_DELAY_MS),
+            on_presence: false,
+        });
         Ok(())
     }
 
@@ -863,6 +988,13 @@ impl Engine {
             ));
         }
         self.novel_chat(uid).await?;
+        // Walking away in front of her: she sees them go.
+        if let Some(from) = her.as_deref().and_then(|h| self.scene(h))
+            && from.id != target.id
+            && self.in_front(uid).await
+        {
+            self.note_seen(uid, &from, &target).await;
+        }
         self.set_place(uid, &target.id).await?;
         self.sync_with(Some((uid, "user_moved")), "sync").await?;
         self.view_for(uid).await

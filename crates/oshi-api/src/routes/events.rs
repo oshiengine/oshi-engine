@@ -8,12 +8,18 @@
 //! `?mine=true` limits a key bound to a user to what that user's own
 //! clients get, also for admin and owner keys. Novel and chat clients
 //! signed in as the owner use it.
+//!
+//! `?platform=<p>` says the socket is a browser client of that platform
+//! (`webchat`, `novel`). Its user counts as online there while it is open,
+//! and the page reports `{"type":"active"}` and `{"type":"idle"}`.
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, State};
 use axum::response::Response;
 use oshi_auth::Principal;
 use oshi_core::event::{Audience, EngineEvent, EventEnvelope};
+use oshi_core::ids::UserId;
+use oshi_core::platform::Platform;
 use oshi_core::scope::{AccessLevel, Scope};
 use serde_json::json;
 
@@ -23,6 +29,9 @@ use crate::{ApiResult, ApiState, Auth};
 pub struct StreamQuery {
     #[serde(default)]
     mine: bool,
+    /// The client platform the page belongs to, for presence.
+    #[serde(default)]
+    platform: Option<String>,
 }
 
 pub async fn stream(
@@ -36,7 +45,13 @@ pub async fn stream(
     if q.mine && principal.user_id.is_some() && principal.level != AccessLevel::Module {
         principal.level = AccessLevel::User;
     }
-    Ok(ws.on_upgrade(move |socket| run(s, principal, socket)))
+    // Only a key acting as a person reports that person's presence.
+    let client = q
+        .platform
+        .filter(|_| principal.level != AccessLevel::Module)
+        .zip(principal.user_id)
+        .map(|(p, u)| (u, Platform::new(p.trim())));
+    Ok(ws.on_upgrade(move |socket| run(s, principal, client, socket)))
 }
 
 fn visible(s: &ApiState, p: &Principal, env: &EventEnvelope) -> bool {
@@ -75,8 +90,17 @@ fn visible(s: &ApiState, p: &Principal, env: &EventEnvelope) -> bool {
     }
 }
 
-async fn run(s: ApiState, p: Principal, mut socket: WebSocket) {
+async fn run(s: ApiState, p: Principal, client: Option<(UserId, Platform)>, mut socket: WebSocket) {
     let mut rx = s.engine.events().subscribe();
+    // A browser client of a platform: its user is online there.
+    let conn = match &client {
+        Some((u, platform)) => s
+            .engine
+            .client_opened(*u, platform)
+            .await
+            .map(|id| (*u, platform.clone(), id)),
+        None => None,
+    };
     let module = p
         .module_id
         .clone()
@@ -108,23 +132,35 @@ async fn run(s: ApiState, p: Principal, mut socket: WebSocket) {
             },
             msg = socket.recv() => match msg {
                 Some(Ok(Message::Text(t))) => {
-                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(t.as_str())
-                        && v.get("type").and_then(|x| x.as_str()) == Some("ping")
-                    {
-                        let pong = json!({
-                            "type": "pong",
-                            "t": v.get("t").cloned().unwrap_or_default(),
-                            "server": s.engine.now().timestamp_millis(),
-                        });
-                        if socket.send(Message::Text(pong.to_string().into())).await.is_err() {
-                            break;
+                    let v = serde_json::from_str::<serde_json::Value>(t.as_str()).unwrap_or_default();
+                    match v.get("type").and_then(|x| x.as_str()) {
+                        Some("ping") => {
+                            let pong = json!({
+                                "type": "pong",
+                                "t": v.get("t").cloned().unwrap_or_default(),
+                                "server": s.engine.now().timestamp_millis(),
+                            });
+                            if socket.send(Message::Text(pong.to_string().into())).await.is_err() {
+                                break;
+                            }
                         }
+                        Some(kind @ ("active" | "idle")) => {
+                            if let Some((u, platform, id)) = &conn {
+                                s.engine
+                                    .client_activity(*u, platform, *id, kind == "active")
+                                    .await;
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                 Some(Ok(_)) => {}
             },
         }
+    }
+    if let Some((u, platform, id)) = conn {
+        s.engine.client_closed(u, &platform, id).await;
     }
     if let Some(m) = module {
         let last = s

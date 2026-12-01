@@ -34,6 +34,7 @@ async fn load_user(s: &ApiState, id: UserId) -> ApiResult<User> {
 pub async fn list_users(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
     auth.require(Scope::UsersRead)?;
     let list = s.engine.db().call(|c| users::list(c)).await?;
+    let mut presence = s.engine.people_presence(None);
     let mut out = Vec::new();
     for u in list {
         let id = u.id;
@@ -43,7 +44,8 @@ pub async fn list_users(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json
             .call(move |c| users::identities(c, &id))
             .await?;
         let features = s.engine.features_of(&u);
-        out.push(json!({ "user": u, "identities": identities, "features": features }));
+        let presence = presence.remove(&id).unwrap_or_default();
+        out.push(json!({ "user": u, "identities": identities, "features": features, "presence": presence }));
     }
     to_json(out)
 }
@@ -112,7 +114,13 @@ pub async fn get_user(
         .call(move |c| users::identities(c, &id))
         .await?;
     let features = s.engine.features_of(&u);
-    to_json(json!({ "user": u, "identities": identities, "features": features }))
+    // A user key reads only its own user, so it sees only its own presence.
+    let presence = s.engine.presence_of(id);
+    let whereabouts = s.engine.whereabouts(id).await;
+    to_json(json!({
+        "user": u, "identities": identities, "features": features,
+        "presence": presence, "whereabouts": whereabouts,
+    }))
 }
 
 #[derive(Deserialize)]

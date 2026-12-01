@@ -40,6 +40,10 @@ pub mod capability {
     pub const PHOTOS: &str = "photos";
     /// Browser clients: people can send voice messages and audio files.
     pub const AUDIO_IN: &str = "audio_in";
+    /// The module reports whether people are online on its platform
+    /// (`POST /v1/modules/self/presence`), so she sees online, idle and
+    /// last seen there.
+    pub const PRESENCE: &str = "presence";
 }
 
 /// Whether the service behind a running module works

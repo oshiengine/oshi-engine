@@ -6,6 +6,8 @@
 //!
 //! - forwards platform messages with [`ModuleClient::send`];
 //! - says when its service refuses it with [`ModuleClient::report_health`];
+//! - on platforms with presence, says who is online with
+//!   [`ModuleClient::report_user_presence`];
 //! - receives events (`message_outbound`, `typing`, `presence`,
 //!   `tool_invoke`, ...) through [`ModuleClient::run`].
 //!
@@ -34,7 +36,8 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 pub use oshi_core;
-pub use oshi_core::module::{ModuleHealth, ModuleHello, ModuleTool, reason};
+pub use oshi_core::module::{ModuleHealth, ModuleHello, ModuleTool, capability, reason};
+pub use oshi_core::presence::{PresenceReport, UserState};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SdkError {
@@ -146,6 +149,33 @@ impl ModuleClient {
         }
         self.post("/v1/modules/self/health", &health).await?;
         Ok(())
+    }
+
+    /// Tells the engine whether an account on the module's platform is
+    /// online, idle or offline, for platforms that show presence (declare
+    /// `capability::PRESENCE` in hello). Answers the user the account
+    /// belongs to, or `None` for an account nobody owns. Platforms without
+    /// a presence API need nothing: people count as online for a few
+    /// minutes after they write.
+    pub async fn report_user_presence(
+        &self,
+        platform: &str,
+        external_id: &str,
+        state: UserState,
+        last_active_at: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> Result<Option<oshi_core::ids::UserId>> {
+        let report = PresenceReport {
+            platform: platform.into(),
+            external_id: external_id.into(),
+            state,
+            last_active_at,
+        };
+        let v: serde_json::Value = self
+            .post("/v1/modules/self/presence", &report)
+            .await?
+            .json()
+            .await?;
+        Ok(serde_json::from_value(v["user_id"].clone()).unwrap_or(None))
     }
 
     /// This module's settings as configured by the owner.

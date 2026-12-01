@@ -7,6 +7,7 @@ use crate::emotion::EmotionState;
 use crate::ids::{ChatId, UserId};
 use crate::message::OutboundMessage;
 use crate::platform::Platform;
+use crate::presence::PlatformState;
 
 /// Who is allowed to receive an event. The API filters by key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,6 +138,12 @@ pub enum EngineEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
     },
+    /// A person went online, idle or offline on a platform. Admins only.
+    UserPresence {
+        user_id: UserId,
+        #[serde(flatten)]
+        presence: PlatformState,
+    },
 }
 
 impl EngineEvent {
@@ -154,6 +161,7 @@ impl EngineEvent {
             EngineEvent::UpdateStatus { .. } => "update_status",
             EngineEvent::ModuleSettingsChanged { .. } => "module_settings_changed",
             EngineEvent::Live2dChanged { .. } => "live2d_changed",
+            EngineEvent::UserPresence { .. } => "user_presence",
         }
     }
 }

@@ -1901,6 +1901,7 @@ name = "oshi-module-sdk"
 version = "0.9.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "futures",
  "oshi-core",
  "reqwest",
