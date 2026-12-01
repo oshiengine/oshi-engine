@@ -82,6 +82,8 @@ OSHI_LIVE_MODEL=meta-llama/llama-3.1-8b-instruct cargo test -p harness-engine --
 OSHI_LIVE_MODEL=google/gemma-3-12b-it cargo test -p harness-engine --test live_week -- --nocapture
 ```
 
+`OSHI_LIVE_WEEK=custom` runs `live_week` with a week of blocks (a bakery job in the morning, commissions two evenings, a pottery class, a sleep block) instead of the occupation.
+
 `RUST_LOG=warn,oshi_runtime=debug,oshi_llm=trace` also logs every request body and response, which is how the prompts below were checked. One `live_engine` run costs well under a cent on these models, a `live_week` run about one cent (two to three on a 70B model).
 
 ### Tuning notes (0.1)

@@ -222,11 +222,13 @@ export async function character(ctx: ViewCtx): Promise<ViewResult> {
     },
   );
 
-  // the week editor
+  // the week editor; its own saves need no second reload of the grid
+  let weekSaving = false;
   const week = await weekEditor({
     writable,
-    onSaved: () => {
-      doc.load();
+    onSaved: async () => {
+      weekSaving = true;
+      await doc.load().finally(() => (weekSaving = false));
       paintSummary();
     },
     onPath: (p) => {
@@ -236,7 +238,7 @@ export async function character(ctx: ViewCtx): Promise<ViewResult> {
   await paintSummary();
   doc.onChange(() => {
     day.reload();
-    week.reload();
+    if (!weekSaving) week.reload();
   });
 
   // album
@@ -317,6 +319,8 @@ export async function character(ctx: ViewCtx): Promise<ViewResult> {
       if (p[0] === "week") {
         setMode("week");
         week.show(p.slice(1));
+      } else if (!p[0]) {
+        setMode("her");
       } else if (p[0] === "day" || p[0] === "album" || p[0] === "profile" || p[0] === "personality") {
         setMode("her");
         tabs.querySelector<HTMLElement>(`[data-id="${p[0] === "album" ? "day" : p[0]}"]`)?.click();
