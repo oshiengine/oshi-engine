@@ -146,6 +146,8 @@ POST     /v1/avatars/runtimes/spine/fetch      owner: {"accept_license"?, "versi
 PUT      /v1/avatars/runtimes/spine/{version}  owner: raw spine-webgl.js body, ?accept_license=true
 DELETE   /v1/avatars/runtimes/spine/{version}  admin
 GET      /v1/avatars/runtimes/spine-{v}.js     public: a Spine build for the browser
+GET/PUT/DELETE /v1/avatars/runtimes/cubism2    the Cubism 2 runtime: status, owner upload (raw live2d.min.js), admin delete
+GET      /v1/avatars/runtimes/cubism2.js       public: the Cubism 2 runtime for the browser
 PUT      /v1/avatars/{id}/rig                  admin: names the browser read from binary Spine skeletons
 GET      /v1/avatars/{id}/view                 admin: any avatar with signed URLs and its runtimes, for the preview
 GET/POST /v1/live2d/models, GET/PATCH/DELETE /v1/live2d/models/{id}, GET /v1/live2d/active,

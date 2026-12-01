@@ -159,8 +159,8 @@ pub async fn scene(api: &Api, c: SceneCmd) -> anyhow::Result<()> {
 pub enum AvatarCmd {
     /// Uploaded avatars
     List,
-    /// Upload an avatar zip: a Live2D model (.model3.json, .moc3, textures)
-    /// or Spine skeletons (.skel or .json, .atlas, textures)
+    /// Upload an avatar zip: a Live2D model (.model3.json or .model.json,
+    /// .moc3 or .moc, textures) or Spine skeletons (.skel or .json, .atlas, textures)
     Add {
         file: PathBuf,
         #[arg(long)]
@@ -187,6 +187,11 @@ pub enum AvatarCmd {
         #[arg(long)]
         version: Option<String>,
         /// Upload spine-webgl.js from disk
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
+    /// The Cubism 2 runtime (live2d.min.js) for older Live2D models: show status, or --file to upload your copy
+    Cubism2 {
         #[arg(long)]
         file: Option<PathBuf>,
     },
@@ -221,6 +226,14 @@ fn print_runtimes(v: &Value) {
             oshi_i18n::t("cli-avatar-missing")
         };
         println!("  {:<12} {state}", "cubism-core");
+    }
+    if let Some(c2) = v.get("cubism2") {
+        let state = if c2["installed"].as_bool() == Some(true) {
+            oshi_i18n::t("cli-avatar-installed")
+        } else {
+            oshi_i18n::t("cli-avatar-missing")
+        };
+        println!("  {:<12} {state}", "cubism2");
     }
     for b in v["spine"]["builds"].as_array().into_iter().flatten() {
         let state = if b["installed"].is_null() {
@@ -350,6 +363,28 @@ pub async fn avatar(api: &Api, c: AvatarCmd) -> anyhow::Result<()> {
                 api.get::<Value>("/v1/avatars/runtimes").await?["spine"].clone()
             };
             print_runtimes(&json!({ "spine": v }));
+        }
+        AvatarCmd::Cubism2 { file } => {
+            let base = "/v1/avatars/runtimes/cubism2";
+            let v: Value = match file {
+                Some(f) => {
+                    let bytes =
+                        std::fs::read(&f).with_context(|| format!("read {}", f.display()))?;
+                    api.put_bytes(base, bytes, "text/javascript").await?
+                }
+                None => api.get(base).await?,
+            };
+            if v["installed"].as_bool() == Some(true) {
+                println!(
+                    "{}",
+                    oshi_i18n::ta(
+                        "cli-avatar-cubism2-installed",
+                        &[("size", &s(&v, "/size")), ("sha256", &s(&v, "/sha256"))]
+                    )
+                );
+            } else {
+                println!("{}", oshi_i18n::t("cli-avatar-cubism2-missing"));
+            }
         }
         AvatarCmd::Core {
             fetch,

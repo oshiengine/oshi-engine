@@ -187,7 +187,7 @@ Her model in novel mode can be a Live2D or a Spine rig taken from a gacha game, 
 - [x] Touch: tap and head-pat areas from the rig (Live2D hit areas, Spine bounding boxes and touch or pat animations). The rig reacts, and she is told what the user did
 - [x] Head and eyes follow the pointer on both kinds. Parameters or bones the owner marks follow a drag, for rigs like Azur Lane's skins with full parameter control
 - [x] Preview in the settings UI: the avatar plays right after the import, with its animations, expressions and touch areas to try and to describe for her
-- [ ] Cubism 2 models (`.moc`, `.model.json`) through the legacy Live2D runtime, with the runtime file uploaded by the owner. None of the games above needs it
+- [x] Cubism 2 models (`.moc`, `.model.json`) through the legacy Live2D runtime, with the runtime file uploaded by the owner. None of the games above needs it
 
 The engine does not decrypt game files. NIKKE (part of its bundles), Path to Nowhere and Reverse: 1999 encrypt or pack their assets, so their rigs have to be extracted with community tools first.
 

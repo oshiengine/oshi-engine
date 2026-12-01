@@ -77,8 +77,13 @@ export function live2dHint(onFetched: () => void): { el: HTMLElement; update: (m
   el.addEventListener("click", () => {
     if (!state?.info) return;
     const { ui, info } = state;
-    const settings = settingsUrl(ui, "#settings/avatar");
+    const settings = settingsUrl(ui, info?.model ? `#avatars/${encodeURIComponent(info.model.id)}` : "#avatars");
     const settingsLink = settings ? h("a.btn.ghost", { href: settings }, icon("settings"), h("span", t("novel-live2d-settings")), icon("external", "ext")) : null;
+    if (runtimeMissing(info) && kindOf(info.model) === "cubism2") {
+      // only an upload helps; that is in the settings part
+      popover(el, h("div.l2d-pop", h("div.l2d-pop-h", icon("spark"), h("b", t("novel-cubism2-runtime"))), settingsLink), "l2d-pop-w");
+      return;
+    }
     if (runtimeMissing(info)) {
       const spine = kindOf(info.model) === "spine";
       const errs = h("div.errs");
@@ -127,7 +132,8 @@ export function live2dHint(onFetched: () => void): { el: HTMLElement; update: (m
       el.hidden = !(admin && missing);
       if (el.hidden || !info) return;
       const need = runtimeMissing(info);
-      el.title = need ? t(kindOf(info.model) === "spine" ? "novel-spine-runtime" : "novel-live2d-core") : t("novel-live2d-no-model");
+      const kind = kindOf(info.model);
+      el.title = need ? t(kind === "spine" ? "novel-spine-runtime" : kind === "cubism2" ? "novel-cubism2-runtime" : "novel-live2d-core") : t("novel-live2d-no-model");
       el.replaceChildren(icon("spark"), icon(need ? "download" : "settings", "sub"));
     },
   };

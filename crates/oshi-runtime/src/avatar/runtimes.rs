@@ -578,6 +578,18 @@ impl Engine {
                     }],
                 )
             }
+            super::AvatarKind::Cubism2 => {
+                let st = self.cubism2_status();
+                (
+                    CUBISM2_LICENSE_URL,
+                    vec![RuntimeScript {
+                        id: "cubism2".into(),
+                        version: None,
+                        url: st.url.into(),
+                        installed: st.installed,
+                    }],
+                )
+            }
             super::AvatarKind::Spine => {
                 let mut versions: Vec<&str> = a.shown().map(|s| s.runtime.as_str()).collect();
                 versions.sort();
@@ -601,5 +613,92 @@ impl Engine {
             license_url,
             scripts,
         }
+    }
+}
+
+// ---- Cubism 2 -------------------------------------------------------------------
+
+/// Live2D's SDK licenses; the Cubism 2 runtime is no longer offered for
+/// download, so the owner uploads a copy they have.
+pub const CUBISM2_LICENSE_URL: &str = "https://www.live2d.com/en/sdk/license/";
+const CUBISM2_DIR: &str = "cubism2";
+const CUBISM2_FILE: &str = "live2d.min.js";
+pub const CUBISM2_MAX_BYTES: usize = 4 << 20;
+
+/// `live2d.min.js` defines the `Live2D` global and `Live2DModelWebGL`.
+fn looks_like_cubism2(bytes: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    text.contains("Live2DModelWebGL") && text.contains("Live2D")
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Cubism2Status {
+    pub installed: bool,
+    #[serde(flatten)]
+    pub info: Option<CoreInfo>,
+    pub url: &'static str,
+    pub license_url: &'static str,
+}
+
+impl Engine {
+    fn cubism2_dir(&self) -> std::path::PathBuf {
+        self.inner.paths.runtimes_dir().join(CUBISM2_DIR)
+    }
+
+    pub fn cubism2_status(&self) -> Cubism2Status {
+        let dir = self.cubism2_dir();
+        let info: Option<CoreInfo> = std::fs::read_to_string(dir.join(INFO))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .filter(|_| dir.join(CUBISM2_FILE).is_file());
+        Cubism2Status {
+            installed: info.is_some(),
+            info,
+            url: "/v1/avatars/runtimes/cubism2.js",
+            license_url: CUBISM2_LICENSE_URL,
+        }
+    }
+
+    /// Stores the Cubism 2 runtime the owner uploaded.
+    pub async fn cubism2_install(&self, bytes: Vec<u8>) -> Result<Cubism2Status> {
+        if bytes.is_empty() || bytes.len() > CUBISM2_MAX_BYTES {
+            return Err(Error::invalid(
+                "the Cubism 2 runtime must be between 1 byte and 4 MB",
+            ));
+        }
+        if !looks_like_cubism2(&bytes) {
+            return Err(Error::invalid("this does not look like live2d.min.js"));
+        }
+        let info = CoreInfo {
+            size: bytes.len() as u64,
+            sha256: sha256_hex(&bytes),
+            installed_at: self.now(),
+            source_url: None,
+        };
+        let dir = self.cubism2_dir();
+        write_atomic(&dir.join(CUBISM2_FILE), &bytes)?;
+        write_atomic(
+            &dir.join(INFO),
+            serde_json::to_string_pretty(&info)?.as_bytes(),
+        )?;
+        tracing::info!(size = info.size, "cubism 2 runtime installed");
+        self.avatar_changed();
+        Ok(self.cubism2_status())
+    }
+
+    pub async fn cubism2_bytes(&self) -> Result<Vec<u8>> {
+        tokio::fs::read(self.cubism2_dir().join(CUBISM2_FILE))
+            .await
+            .map_err(|_| Error::not_found("the Cubism 2 runtime is not installed"))
+    }
+
+    pub async fn cubism2_remove(&self) -> Result<bool> {
+        let existed = remove_files(&self.cubism2_dir(), &[CUBISM2_FILE, INFO])?;
+        if existed {
+            self.avatar_changed();
+        }
+        Ok(existed)
     }
 }

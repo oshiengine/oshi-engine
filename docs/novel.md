@@ -160,7 +160,7 @@ Her model in novel mode is an avatar: a Live2D model, or Spine skeletons taken f
 
 ### Uploading
 
-The owner uploads an avatar as one zip, as the extractor wrote it: `POST /v1/avatars?name=Mika` (admin, raw body, `Content-Type: application/zip`), or `oshi avatar add avatar.zip`. A Live2D upload needs a `*.model3.json` (a single folder is fine) with the `.moc3`, textures, and the physics, pose, expression and motion files it names. A Cubism 2 model (`.model.json`, `.moc`) gets a clear 400.
+The owner uploads an avatar as one zip, as the extractor wrote it: `POST /v1/avatars?name=Mika` (admin, raw body, `Content-Type: application/zip`), or `oshi avatar add avatar.zip`. A Live2D upload needs a `*.model3.json` (a single folder is fine) with the `.moc3`, textures, and the physics, pose, expression and motion files it names. A Cubism 2 model works the same way with its `*.model.json`, `.moc`, textures and the `.mtn` motions, expressions, physics and pose it names; it becomes an avatar of kind `cubism2`. Its motion lengths come from the `.mtn` files (frames over `$fps`), its idle group is `idle`, and `act`, touch and following treat it like a Live2D model. A `.model3.json` or `.model.json` that is not a valid model file stops the upload with its name.
 
 Files are recognised by their content, not their names: Unity extractors write `x.skel.bytes`, `x.atlas.txt`, `x.moc3.bytes`, `x.asset` and `x.prefab`. Those suffixes are stripped. Exports from AssetStudioMod import as they are: motions in a group with no name, or present only as `motion3.json` files the `model3.json` does not list, become groups named after their files, and expression files nobody listed become expressions. A lone `.moc3` with no `model3.json` gets one written from the textures next to it.
 
@@ -218,7 +218,9 @@ Spine plays each version on its own official `spine-webgl` build, since Spine da
 - Each version is pinned to one build with its sha256 in the engine (`SPINE_BUILDS` in `crates/oshi-runtime/src/avatar/runtimes.rs`): 3.6, 3.7 and 3.8 from a commit of their branch on GitHub (`spine-ts/build/spine-webgl.js`), 4.0, 4.1 and 4.2 from the npm package `@esotericsoftware/spine-webgl` (`dist/iife/spine-webgl.js` inside the tarball). A download whose sha256 differs is refused and nothing is stored. Newer versions are added there as games move to them.
 - Offline: `PUT /v1/avatars/runtimes/spine/{version}?accept_license=true` with the script as the raw body (`oshi avatar spine --file spine-webgl.js --version 4.2 --accept-license`). An upload only has to look like a spine-webgl build; its status says whether it is the pinned one (`pinned`).
 
-They are kept in `<data>/runtimes/spine-<version>/` and served at `GET /v1/avatars/runtimes/spine-<version>.js` without a key. `GET /v1/avatars/runtimes` lists every build with `installed` (size, sha256, source, `pinned`), `needed` (an imported avatar uses it) and the license acceptance. None of the builds uses `eval` or `new Function` (the live test checks), so the page CSP stays as it is.
+Cubism 2 models need the legacy runtime `live2d.min.js`, which Live2D no longer offers for download, so there is no fetch: the owner uploads their copy with `PUT /v1/avatars/runtimes/cubism2` (raw body; `oshi avatar cubism2 --file live2d.min.js`, or the button in the Avatars view). It must name `Live2DModelWebGL` and be at most 4 MB. It is kept in `<data>/runtimes/cubism2/` and served at `GET /v1/avatars/runtimes/cubism2.js`; `GET /v1/avatars/runtimes/cubism2` reports it, `DELETE` removes it. The link shown next to the upload is Live2D's SDK license page.
+
+The Spine builds are kept in `<data>/runtimes/spine-<version>/` and served at `GET /v1/avatars/runtimes/spine-<version>.js` without a key. `GET /v1/avatars/runtimes` lists every build with `installed` (size, sha256, source, `pinned`), `needed` (an imported avatar uses it) and the license acceptance. None of the builds uses `eval` or `new Function` (the live test checks), so the page CSP stays as it is.
 
 ## Events
 
@@ -333,7 +335,7 @@ GET    /v1/avatars/{id}/view           admin   ActiveAvatar of any avatar, with 
 DELETE /v1/avatars/{id}                admin   {"deleted": true}
 GET    /v1/avatars/active              character:read   ActiveAvatar
 GET    /v1/avatars/files/{token}/{*path}   public, signed
-GET    /v1/avatars/runtimes            character:read   {"cubism_core": CoreStatus, "spine": SpineStatus}
+GET    /v1/avatars/runtimes            character:read   {"cubism_core": CoreStatus, "spine": SpineStatus, "cubism2": Cubism2Status}
 GET    /v1/avatars/runtimes/cubism-core          character:read   CoreStatus
 POST   /v1/avatars/runtimes/cubism-core/fetch    owner   {"accept_license": true} → CoreStatus
 PUT    /v1/avatars/runtimes/cubism-core          owner   raw file → CoreStatus
@@ -343,6 +345,10 @@ POST   /v1/avatars/runtimes/spine/fetch          owner   {"accept_license"?, "ve
 PUT    /v1/avatars/runtimes/spine/{version}      owner   raw file, ?accept_license=true → SpineStatus
 DELETE /v1/avatars/runtimes/spine/{version}      admin   {"deleted": bool}
 GET    /v1/avatars/runtimes/spine-{version}.js   public
+GET    /v1/avatars/runtimes/cubism2              character:read   {"installed", "size"?, "sha256"?, "installed_at"?, "url", "license_url"}
+PUT    /v1/avatars/runtimes/cubism2              owner   raw live2d.min.js
+DELETE /v1/avatars/runtimes/cubism2              admin   {"deleted": bool}
+GET    /v1/avatars/runtimes/cubism2.js           public
 ```
 
 ```json
@@ -395,7 +401,7 @@ SpineStatus:
                            "source_url": "https://registry.npmjs.org/…", "pinned": true} | null}]}
 ```
 
-`runtime.scripts` lists what the page loads before it draws the avatar, in order: Cubism Core for Live2D, one `spine-<version>` per Spine version of the skeletons that are shown. `binary` says whether a build reads `.skel` files.
+`runtime.scripts` lists what the page loads before it draws the avatar, in order: Cubism Core for Live2D, `cubism2` for Cubism 2, one `spine-<version>` per Spine version of the skeletons that are shown. `binary` says whether a build reads `.skel` files.
 
 Without an active avatar `/v1/avatars/active` answers `{"model": null, "runtime": null, "enabled", "core"}`. `enabled` is the `avatar` feature of the key's user (true for admin keys without a user). `idle_motion_group` is the avatar's own idle when it has one.
 
@@ -427,7 +433,7 @@ The routes of before 0.16 stay for older clients: `GET`/`POST /v1/live2d/models`
 | `mood.ts` | her mood face on the placeholder |
 | `avatar.ts` | asks `/v1/avatars/active`, loads the runtimes and the renderer when she is on screen, plays `animation` events |
 
-The renderers are shared with the settings preview and live in `web-shared/src/avatar/` (`frontend.md`, Shared code): `live2d-render.ts` (PixiJS 8 and `untitled-pixi-live2d-engine`), `spine-render.ts` (the official spine-webgl build of each version), `runtime.ts` (script tags), `view.ts` (picks the renderer by kind).
+The renderers are shared with the settings preview and live in `web-shared/src/avatar/` (`frontend.md`, Shared code): `live2d-render.ts` (PixiJS 8 and `untitled-pixi-live2d-engine`, with its Cubism 3+ build or its Cubism 2 build; both register a render pipe called `live2d`, so the renderer swaps the registered one before it makes a new canvas), `spine-render.ts` (the official spine-webgl build of each version), `runtime.ts` (script tags), `view.ts` (picks the renderer by kind).
 
 What the user sees:
 
@@ -437,7 +443,7 @@ What the user sees:
 - Her lines are typed out over `typing_ms`, with `*actions*` in italic and dimmed. A tap on the line shows the rest; lines that arrive while one is typing wait behind it (an arrow shows there is more). While she types, a "Mika …" chip sits next to the name plate. A `notice` from the receipt (she is not here, she is asleep) shows above the input.
 - Places: thumbnails of every scene in the picker with "you are here" and "she is here" marks and a lock on private ones; tapping one moves there. The backlog pages back through `GET /v1/chats/{chat_id}/messages` with an "Earlier" button. On 16:9 both open as a side panel and the stage and dialogue box make room; on 1:2 they are bottom sheets (closed after a move). The place pill at the top left also opens the places.
 - Corner menu: who is signed in, links to the other parts from `GET /v1/ui`, the three themes, sign out. A dot on it shows whether the event stream is connected.
-- Owners and admins see a small sparkle button while a runtime or an avatar is missing. For a runtime it opens the license link and an "Accept and download" button; for an avatar, a link to `#settings/avatar` in the settings part.
+- Owners and admins see a small sparkle button while a runtime or an avatar is missing. For a runtime it opens the license link and an "Accept and download" button; for an avatar, a link to the Avatars view of the settings part (`#avatars/<id>`), where a Cubism 2 runtime is also uploaded.
 
 Avatar details:
 

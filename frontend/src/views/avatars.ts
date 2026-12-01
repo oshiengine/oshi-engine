@@ -15,6 +15,7 @@ import { type ViewCtx, type ViewResult, panelTabs, viewHead } from "../view";
 
 interface Runtimes {
   cubism_core: { installed: boolean; license_url: string };
+  cubism2: { installed: boolean; license_url: string };
   spine: { license_url: string; accepted: unknown; builds: { version: string; installed: unknown; needed: boolean }[] };
 }
 
@@ -355,6 +356,31 @@ export async function avatars(ctx: ViewCtx): Promise<ViewResult> {
     if (!m || view?.runtime?.installed) return;
     const st = await api.get<Runtimes>("/v1/avatars/runtimes").catch(() => null);
     const spine = kindOf(m) === "spine";
+    if (kindOf(m) === "cubism2") {
+      // no official download any more: the owner uploads their copy
+      const file = input({ type: "file", accept: ".js,text/javascript", hidden: true }) as HTMLInputElement;
+      const up = btn(t("ui-avatar-upload-runtime"), "upload", () => file.click(), { kind: "primary", attrs: { disabled: !owner } });
+      file.addEventListener("change", () => {
+        const f = file.files?.[0];
+        if (!f) return;
+        void act(up, async () => {
+          await api.putFile("/v1/avatars/runtimes/cubism2", f, "text/javascript");
+          await refreshView(true);
+        }, runtimeBox);
+      });
+      fill(
+        runtimeBox,
+        h(
+          "div.av-rt",
+          icon("upload"),
+          h("div.grow", h("b", t("ui-avatar-runtime-cubism2")), h("small.muted", t("ui-avatar-runtime-cubism2-note"))),
+          h("a.btn.quiet", { href: st?.cubism2.license_url ?? "https://www.live2d.com/en/sdk/license/", target: "_blank", rel: "noopener noreferrer" }, icon("external"), h("span", t("ui-avatar-license"))),
+          owner ? up : h("small.muted", t("ui-avatar-runtime-owner")),
+          file,
+        ),
+      );
+      return;
+    }
     const license = spine ? st?.spine.license_url : st?.cubism_core.license_url;
     const fetchBtn = btn(t("ui-avatar-accept-fetch"), "download", () => act(fetchBtn, async () => {
       if (spine) await api.post("/v1/avatars/runtimes/spine/fetch", { accept_license: true });

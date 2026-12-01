@@ -50,6 +50,12 @@ export function loadCubismCore(url: string): Promise<void> {
   return once("cubism-core", () => script(url));
 }
 
+/** The Cubism 2 runtime (`live2d.min.js`), which defines `window.Live2D`. */
+export function loadCubism2(url: string): Promise<void> {
+  if ((window as unknown as { Live2D?: unknown }).Live2D) return Promise.resolve();
+  return once("cubism2", () => script(url));
+}
+
 /** The `spine` namespace of one version. */
 export function loadSpine(version: string, url: string): Promise<SpineNS> {
   return once(`spine-${version}`, () => {
@@ -71,6 +77,7 @@ export async function loadRuntimes(scripts: RuntimeScript[]): Promise<Map<string
   const spines = new Map<string, SpineNS>();
   for (const s of scripts) {
     if (s.id === "cubism-core") await loadCubismCore(s.url);
+    else if (s.id === "cubism2") await loadCubism2(s.url);
     else if (s.id.startsWith("spine-") && s.version) spines.set(s.version, await loadSpine(s.version, s.url));
   }
   return spines;

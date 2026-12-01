@@ -265,6 +265,12 @@ pub fn all() -> Router<ApiState> {
             delete(avatars::spine_delete)
                 .merge(put(avatars::spine_put).layer(DefaultBodyLimit::disable())),
         )
+        .route(
+            "/v1/avatars/runtimes/cubism2",
+            get(avatars::cubism2_status)
+                .delete(avatars::cubism2_delete)
+                .merge(put(avatars::cubism2_put).layer(DefaultBodyLimit::disable())),
+        )
         .route("/v1/avatars/runtimes/{file}", get(avatars::runtime_js))
         .route("/v1/avatars/files/{token}/{*path}", get(avatars::file))
         .route(

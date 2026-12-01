@@ -12,6 +12,7 @@
 
 mod act;
 pub(crate) mod archive;
+mod cubism2;
 mod live2d;
 pub mod runtimes;
 pub mod spine;
@@ -39,6 +40,9 @@ pub enum AvatarKind {
     Live2d,
     /// Spine skeletons (`.skel` or `.json`, `.atlas`, pages).
     Spine,
+    /// Live2D Cubism 2 (`.model.json`, `.moc`), drawn with the legacy
+    /// runtime the owner uploads.
+    Cubism2,
 }
 
 impl AvatarKind {
@@ -46,6 +50,7 @@ impl AvatarKind {
         match self {
             AvatarKind::Live2d => "live2d",
             AvatarKind::Spine => "spine",
+            AvatarKind::Cubism2 => "cubism2",
         }
     }
 }
@@ -821,15 +826,28 @@ fn unpack(bytes: &[u8], max: u64, partial: &Path, now: DateTime<Utc>) -> Result<
             (avatar.files, avatar.size, avatar.skipped) = (files, size, skipped);
         }
         (None, true) => {
-            let cubism2 = staged.files.iter().any(|(p, k)| {
-                matches!(k, archive::Sniffed::Model2 | archive::Sniffed::Moc2)
-                    || p.to_ascii_lowercase().ends_with(".model.json")
-            });
-            return Err(oshi_core::Error::invalid(if cubism2 {
-                "this is a Cubism 2 model (.model.json, .moc); only Cubism 3 and later (.model3.json, .moc3) are supported"
-            } else {
-                "no avatar in the archive: a Live2D model needs a .model3.json or .moc3, Spine a .skel or .json skeleton with its .atlas"
-            }));
+            let Some(c2) = cubism2::find(&staged, &stage)? else {
+                return Err(oshi_core::Error::invalid(
+                    "no avatar in the archive: a Live2D model needs a .model3.json, .moc3 or .model.json, Spine a .skel or .json skeleton with its .atlas",
+                ));
+            };
+            let ((files, size), skipped) =
+                keep_root(&stage, &partial.join("files"), &c2.root, &staged)?;
+            avatar.kind = AvatarKind::Cubism2;
+            avatar.name = c2
+                .model_file
+                .rsplit('/')
+                .next()
+                .unwrap_or("model")
+                .trim_end_matches(".model.json")
+                .trim_end_matches(".json")
+                .to_string();
+            avatar.model_file = c2.model_file;
+            avatar.motions = c2.motions;
+            avatar.expressions = c2.expressions;
+            avatar.hit_areas = c2.hit_areas;
+            avatar.idle = c2.idle;
+            (avatar.files, avatar.size, avatar.skipped) = (files, size, skipped);
         }
     }
     Ok(avatar)

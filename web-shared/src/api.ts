@@ -81,6 +81,8 @@ export const api = {
   del: <T>(p: string, o?: CallOpts) => call<T>("DELETE", p, undefined, o),
   /** Raw file body, e.g. to `POST /v1/media`. */
   upload: <T>(p: string, file: Blob) => call<T>("POST", p, undefined, { raw: file }),
+  /** Raw file body with PUT, e.g. a runtime script. */
+  putFile: <T>(p: string, file: Blob, contentType?: string) => call<T>("PUT", p, undefined, { raw: file, contentType }),
   publicGet: <T>(p: string) => call<T>("GET", p, undefined, { public: true }),
   publicPost: <T>(p: string, b: unknown) => call<T>("POST", p, b, { public: true }),
   getWith: <T>(p: string, tk: string) => call<T>("GET", p, undefined, { token: tk }),

@@ -340,14 +340,23 @@ pub(crate) fn stage(bytes: &[u8], max: u64, dest: &Path) -> Result<Staged> {
             return Err(too_big(max));
         }
         let stripped = strip_unity(path);
-        let Some(kind) = sniff(&stripped, &data) else {
-            let lower = stripped.to_ascii_lowercase();
-            if lower.ends_with(".model3.json") || lower.ends_with(".model.json") {
-                return Err(Error::invalid(format!(
-                    "{}: not a valid model file",
-                    truncate_chars(path, 120)
-                )));
-            }
+        let kind = sniff(&stripped, &data);
+        // A model file that is not one stops the upload with its name.
+        let lower = stripped.to_ascii_lowercase();
+        let bad_model = (lower.ends_with(".model3.json") && kind != Some(Sniffed::Model3))
+            || (lower.ends_with(".model.json") && kind != Some(Sniffed::Model2));
+        if bad_model {
+            let what = if lower.ends_with(".model3.json") {
+                "Live2D"
+            } else {
+                "Cubism 2"
+            };
+            return Err(Error::invalid(format!(
+                "{}: not a valid {what} model file",
+                truncate_chars(path, 120)
+            )));
+        }
+        let Some(kind) = kind else {
             skipped.push(path.clone());
             continue;
         };

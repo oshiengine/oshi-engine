@@ -791,11 +791,12 @@ novel-idle-text = While you are away, { $name } will not notice you here. Press 
 novel-idle-back = I'm back
 novel-live2d-core = Cubism Core is missing
 novel-spine-runtime = The Spine runtime is missing
+novel-cubism2-runtime = The Cubism 2 runtime is missing
 novel-spine-note = Licensed by Esoteric Software for people who own a Spine Editor license.
 novel-live2d-fetch = Accept and download
 novel-live2d-license = License
 novel-live2d-no-model = No avatar chosen
-novel-live2d-settings = Avatar settings
+novel-live2d-settings = Avatars
 
 ## Web chat part (modules/webchat/web)
 
@@ -975,6 +976,9 @@ ui-avatar-runtime-core-note = Proprietary Live2D software, downloaded from Live2
 ui-avatar-runtime-spine = Missing: { $list }
 ui-avatar-runtime-spine-note = Licensed by Esoteric Software for people who own a Spine Editor license.
 ui-avatar-runtime-owner = The owner installs it.
+ui-avatar-runtime-cubism2 = The Cubism 2 runtime is missing
+ui-avatar-runtime-cubism2-note = Live2D no longer offers it for download. Upload your copy of live2d.min.js.
+ui-avatar-upload-runtime = Upload live2d.min.js
 ui-avatar-license = License
 ui-avatar-accept-fetch = Accept and download
 ui-places-list = Places

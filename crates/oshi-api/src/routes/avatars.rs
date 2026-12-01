@@ -265,6 +265,7 @@ pub async fn runtimes(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<V
     to_json(json!({
         "cubism_core": s.engine.cubism_core_status(),
         "spine": s.engine.spine_status().await,
+        "cubism2": s.engine.cubism2_status(),
     }))
 }
 
@@ -323,6 +324,31 @@ pub async fn spine_put(
     Ok(to_json(st)?.into_response())
 }
 
+/// Raw `live2d.min.js`: the Cubism 2 runtime, which only the owner has.
+pub async fn cubism2_put(
+    State(s): State<ApiState>,
+    auth: Auth,
+    headers: HeaderMap,
+    body: Body,
+) -> ApiResult<Response> {
+    require_owner(&auth)?;
+    let max = oshi_runtime::avatar::runtimes::CUBISM2_MAX_BYTES as u64;
+    let Some(bytes) = read_body(&headers, body, max).await else {
+        return Ok(too_large("the Cubism 2 runtime", max));
+    };
+    Ok(to_json(s.engine.cubism2_install(bytes).await?)?.into_response())
+}
+
+pub async fn cubism2_status(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
+    auth.require(Scope::CharacterRead)?;
+    to_json(s.engine.cubism2_status())
+}
+
+pub async fn cubism2_delete(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
+    require_admin(&auth)?;
+    to_json(json!({ "deleted": s.engine.cubism2_remove().await? }))
+}
+
 pub async fn spine_delete(
     State(s): State<ApiState>,
     auth: Auth,
@@ -341,6 +367,9 @@ pub async fn runtime_js(
     let name = file.strip_suffix(".js").ok_or_else(nf)?;
     if name == "cubism-core" {
         return Ok(script(s.engine.cubism_core_bytes().await?));
+    }
+    if name == "cubism2" {
+        return Ok(script(s.engine.cubism2_bytes().await?));
     }
     let version = name.strip_prefix("spine-").ok_or_else(nf)?;
     Ok(script(s.engine.spine_script(version).await?))

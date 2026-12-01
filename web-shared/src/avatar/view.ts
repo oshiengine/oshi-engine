@@ -136,7 +136,9 @@ export async function mount(host: HTMLElement, info: MountInfo, prev: Mounted | 
     return { kind, r, spine: r };
   }
   const mod = await import("./live2d-render");
-  const r = prev?.live2d ?? (await mod.Renderer.create(host));
-  await r.load(info.url, info.idle || "Idle", info.model.drag ?? []);
+  // each build checks for its runtime when it is imported
+  const lib = (kind === "cubism2" ? await import("untitled-pixi-live2d-engine/cubism-legacy") : await import("untitled-pixi-live2d-engine/cubism")) as import("./live2d-render").Lib;
+  const r = prev?.live2d ?? (await mod.Renderer.create(host, lib, kind === "cubism2"));
+  await r.load(info.url, info.idle || (kind === "cubism2" ? "idle" : "Idle"), info.model.drag ?? []);
   return { kind, r, live2d: r };
 }
