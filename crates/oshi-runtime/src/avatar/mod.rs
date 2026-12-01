@@ -1,4 +1,4 @@
-//! Her avatar in novel mode: a Live2D model, now one kind of avatar.
+//! Her avatar in novel mode: a Live2D model or Spine skeletons.
 //!
 //! An avatar is uploaded as one zip, as the extractor wrote it. It is
 //! unpacked to `<data>/avatars/<id>/files/` with `info.json` next to it.
@@ -14,6 +14,7 @@ mod act;
 pub(crate) mod archive;
 mod live2d;
 pub mod runtimes;
+pub mod spine;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -35,12 +36,15 @@ pub enum AvatarKind {
     /// Live2D Cubism 3 and later (`.model3.json`, `.moc3`).
     #[default]
     Live2d,
+    /// Spine skeletons (`.skel` or `.json`, `.atlas`, pages).
+    Spine,
 }
 
 impl AvatarKind {
     pub fn as_str(self) -> &'static str {
         match self {
             AvatarKind::Live2d => "live2d",
+            AvatarKind::Spine => "spine",
         }
     }
 }
@@ -71,6 +75,9 @@ pub struct Avatar {
     /// Live2D hit areas from the model file.
     #[serde(default)]
     pub hit_areas: Vec<String>,
+    /// Spine skeletons, in draw order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skeletons: Vec<spine::Skeleton>,
     /// What a motion or expression looks like, for her: keys are an
     /// expression name, a motion group or `<group>:<index>`.
     #[serde(default)]
@@ -90,6 +97,48 @@ pub struct Avatar {
 impl Avatar {
     fn group(&self, name: &str) -> Option<&MotionGroup> {
         self.motions.iter().find(|g| g.group == name)
+    }
+
+    /// Spine: the skeletons that are drawn.
+    pub fn shown(&self) -> impl Iterator<Item = &spine::Skeleton> {
+        self.skeletons.iter().filter(|s| !s.hidden)
+    }
+
+    /// Spine: every animation of the skeletons that are drawn, with the
+    /// longest length when several have it.
+    pub fn spine_animations(&self) -> Vec<spine::SpineAnimation> {
+        let mut out: Vec<spine::SpineAnimation> = Vec::new();
+        for a in self
+            .shown()
+            .filter_map(|s| s.rig.as_ref())
+            .flat_map(|r| &r.animations)
+        {
+            match out.iter_mut().find(|x| x.name == a.name) {
+                Some(x) => x.duration_ms = x.duration_ms.max(a.duration_ms),
+                None => out.push(a.clone()),
+            }
+        }
+        out
+    }
+
+    /// Spine: skins of the skeletons that are drawn.
+    pub fn spine_skins(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for n in self
+            .shown()
+            .filter_map(|s| s.rig.as_ref())
+            .flat_map(|r| &r.skins)
+        {
+            if !out.contains(n) {
+                out.push(n.clone());
+            }
+        }
+        out
+    }
+
+    /// Spine: the names of every skeleton are known.
+    pub fn rig_read(&self) -> bool {
+        self.skeletons.iter().all(|s| s.rig.is_some())
     }
 
     /// `<group>:<index>` for a motion name from the tool, with its length.
@@ -136,6 +185,20 @@ pub struct AvatarPatch {
     pub notes: Option<BTreeMap<String, String>>,
     /// Empty string: back to the default.
     pub idle: Option<String>,
+    /// Spine: order, offset, scale, visibility and alpha per skeleton id.
+    pub skeletons: Option<BTreeMap<String, SkeletonPatch>>,
+}
+
+/// The owner's choices for one skeleton in the preview.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct SkeletonPatch {
+    pub order: Option<u32>,
+    pub x: Option<f32>,
+    pub y: Option<f32>,
+    pub scale: Option<f32>,
+    pub hidden: Option<bool>,
+    /// Premultiplied alpha, for 3.x atlases that do not say.
+    pub pma: Option<bool>,
 }
 
 /// Moves a directory, or copies it when a rename is not possible.
@@ -338,9 +401,9 @@ impl Engine {
                 if v.is_empty() {
                     continue;
                 }
-                if !m.expressions.contains(&k) && m.resolve_motion(&k, 0).is_none() {
+                if !m.knows(&k) {
                     return Err(oshi_core::Error::invalid(format!(
-                        "`{k}` is neither an expression nor a motion of this avatar"
+                        "`{k}` is not a motion, animation, expression or skin of this avatar"
                     )));
                 }
                 clean.insert(k, truncate_chars(v, 120));
@@ -349,15 +412,104 @@ impl Engine {
         }
         if let Some(idle) = p.idle {
             let idle = idle.trim();
+            let known = match m.kind {
+                AvatarKind::Spine => m.spine_animations().iter().any(|a| a.name == idle),
+                _ => m.group(idle).is_some(),
+            };
             if idle.is_empty() {
                 m.idle = None;
-            } else if m.group(idle).is_some() {
+            } else if known {
                 m.idle = Some(idle.to_string());
             } else {
                 return Err(oshi_core::Error::invalid(format!(
-                    "`{idle}` is not a motion group of this avatar"
+                    "`{idle}` is not a motion or animation of this avatar"
                 )));
             }
+        }
+        if let Some(list) = p.skeletons {
+            let mut moved = std::collections::BTreeSet::new();
+            for (sid, sp) in list {
+                let sk = m
+                    .skeletons
+                    .iter_mut()
+                    .find(|s| s.id == sid)
+                    .ok_or_else(|| {
+                        oshi_core::Error::invalid(format!(
+                            "`{sid}` is not a skeleton of this avatar"
+                        ))
+                    })?;
+                let finite = |v: f32, lo: f32, hi: f32, what: &str| {
+                    if v.is_finite() && (lo..=hi).contains(&v) {
+                        Ok(v)
+                    } else {
+                        Err(oshi_core::Error::invalid(format!(
+                            "{what} must be between {lo} and {hi}"
+                        )))
+                    }
+                };
+                if let Some(v) = sp.x {
+                    sk.x = finite(v, -2.0, 2.0, "x")?;
+                }
+                if let Some(v) = sp.y {
+                    sk.y = finite(v, -2.0, 2.0, "y")?;
+                }
+                if let Some(v) = sp.scale {
+                    sk.scale = finite(v, 0.05, 10.0, "scale")?;
+                }
+                if let Some(v) = sp.hidden {
+                    sk.hidden = v;
+                }
+                if let Some(v) = sp.pma {
+                    sk.pma = v;
+                    sk.pma_from = spine::PmaFrom::Owner;
+                }
+                if let Some(o) = sp.order {
+                    sk.order = o;
+                    moved.insert(sid.clone());
+                }
+            }
+            // Orders stay 0..n; a moved skeleton goes before the one it took the place of.
+            let before: Vec<String> = m.skeletons.iter().map(|s| s.id.clone()).collect();
+            m.skeletons.sort_by_key(|s| {
+                (
+                    s.order,
+                    !moved.contains(&s.id),
+                    before.iter().position(|x| *x == s.id),
+                )
+            });
+            for (i, s) in m.skeletons.iter_mut().enumerate() {
+                s.order = i as u32;
+            }
+        }
+        self.write_avatar(&m)?;
+        if self.config().avatar.active_model() == Some(id) {
+            self.avatar_changed();
+        }
+        Ok(m)
+    }
+
+    /// Names a browser runtime read from the skeletons (binary ones cannot
+    /// be read here). Replaces what was known for those skeletons.
+    pub async fn avatar_set_rig(
+        &self,
+        id: &str,
+        rigs: BTreeMap<String, spine::Rig>,
+    ) -> Result<Avatar> {
+        let mut m = self
+            .read_avatar(id)
+            .ok_or_else(|| oshi_core::Error::not_found(format!("avatar {id}")))?;
+        for (sid, rig) in rigs {
+            let sk = m
+                .skeletons
+                .iter_mut()
+                .find(|s| s.id == sid)
+                .ok_or_else(|| {
+                    oshi_core::Error::invalid(format!("`{sid}` is not a skeleton of this avatar"))
+                })?;
+            sk.rig = Some(rig.cleaned());
+        }
+        if m.idle.is_none() && m.kind == AvatarKind::Spine {
+            m.idle = spine_idle(&m.spine_animations());
         }
         self.write_avatar(&m)?;
         if self.config().avatar.active_model() == Some(id) {
@@ -395,7 +547,10 @@ impl Engine {
         let base_url = format!("{prefix}{token}/");
         let cfg = self.config().avatar;
         Ok(Some(ActiveAvatar {
-            url: format!("{base_url}{}", model.model_file),
+            url: match model.kind {
+                AvatarKind::Spine => base_url.clone(),
+                _ => format!("{base_url}{}", model.model_file),
+            },
             base_url,
             expires_at,
             idle_motion_group: self.avatar_idle(&model),
@@ -425,6 +580,28 @@ impl Engine {
     }
 }
 
+/// What the importer takes a file for, in a word: `image`, `atlas`,
+/// `spine_binary 4.2.43`, `none` and so on. For tests and tools.
+pub fn archive_sniff(name: &str, bytes: &[u8]) -> String {
+    use archive::Sniffed as S;
+    match archive::sniff(&archive::strip_unity(name), bytes) {
+        None => "none".into(),
+        Some(S::Image) => "image".into(),
+        Some(S::Audio) => "audio".into(),
+        Some(S::Model3) => "model3".into(),
+        Some(S::Motion3) => "motion3".into(),
+        Some(S::Expression3) => "expression3".into(),
+        Some(S::Model2) => "model2".into(),
+        Some(S::Moc3) => "moc3".into(),
+        Some(S::Moc2) => "moc2".into(),
+        Some(S::Mtn) => "mtn".into(),
+        Some(S::SpineJson(v)) => format!("spine_json {v}"),
+        Some(S::SpineBinary(v)) => format!("spine_binary {v}"),
+        Some(S::Atlas) => "atlas".into(),
+        Some(S::Json) => "json".into(),
+    }
+}
+
 /// Content type of an avatar file.
 pub fn mime_of(path: &str) -> &'static str {
     match archive::ext_of(path).as_str() {
@@ -445,40 +622,105 @@ pub fn mime_of(path: &str) -> &'static str {
 fn unpack(bytes: &[u8], max: u64, partial: &Path, now: DateTime<Utc>) -> Result<Avatar> {
     let stage = partial.join("stage");
     let mut staged = archive::stage(bytes, max, &stage)?;
-    let Some(l2d) = live2d::find(&mut staged, &stage)? else {
-        let cubism2 = staged.files.iter().any(|(p, k)| {
-            matches!(k, archive::Sniffed::Model2 | archive::Sniffed::Moc2)
-                || p.to_ascii_lowercase().ends_with(".model.json")
-        });
-        return Err(oshi_core::Error::invalid(if cubism2 {
-            "this is a Cubism 2 model (.model.json, .moc); only Cubism 3 and later (.model3.json, .moc3) are supported"
-        } else {
-            "no .model3.json in the archive"
-        }));
-    };
-    let (files, skipped) = keep_root(&stage, &partial.join("files"), &l2d.root, &staged)?;
-    let stem = l2d
-        .model_file
-        .rsplit('/')
-        .next()
-        .unwrap_or("model")
-        .trim_end_matches(".model3.json")
-        .to_string();
-    Ok(Avatar {
+    let mut skeletons = spine::find(&staged, &stage)?;
+    let has_live2d = staged
+        .files
+        .values()
+        .any(|k| matches!(k, archive::Sniffed::Model3 | archive::Sniffed::Moc3));
+    if has_live2d && !skeletons.is_empty() {
+        return Err(oshi_core::Error::invalid(
+            "the archive holds both a Live2D model and Spine skeletons; upload one avatar per zip",
+        ));
+    }
+    let l2d = live2d::find(&mut staged, &stage)?;
+    let mut avatar = Avatar {
         id: String::new(),
-        name: stem,
+        name: String::new(),
         kind: AvatarKind::Live2d,
-        model_file: l2d.model_file,
-        motions: l2d.motions,
-        expressions: l2d.expressions,
-        hit_areas: l2d.hit_areas,
+        model_file: String::new(),
+        motions: Vec::new(),
+        expressions: Vec::new(),
+        hit_areas: Vec::new(),
+        skeletons: Vec::new(),
         notes: BTreeMap::new(),
-        idle: l2d.idle,
-        size: files.1,
-        files: files.0,
-        skipped,
+        idle: None,
+        size: 0,
+        files: 0,
+        skipped: Vec::new(),
         created_at: now,
-    })
+    };
+    match (l2d, skeletons.is_empty()) {
+        (Some(l2d), _) => {
+            let ((files, size), skipped) =
+                keep_root(&stage, &partial.join("files"), &l2d.root, &staged)?;
+            avatar.name = l2d
+                .model_file
+                .rsplit('/')
+                .next()
+                .unwrap_or("model")
+                .trim_end_matches(".model3.json")
+                .to_string();
+            avatar.model_file = l2d.model_file;
+            avatar.motions = l2d.motions;
+            avatar.expressions = l2d.expressions;
+            avatar.hit_areas = l2d.hit_areas;
+            avatar.idle = l2d.idle;
+            (avatar.files, avatar.size, avatar.skipped) = (files, size, skipped);
+        }
+        (None, false) => {
+            for s in &skeletons {
+                let build = runtimes::spine_runtime(&s.runtime);
+                if s.binary && build.is_some_and(|b| !b.binary) {
+                    return Err(oshi_core::Error::invalid(format!(
+                        "{} is a binary Spine {} skeleton; the official Spine {} runtime for the web reads JSON skeletons only",
+                        s.file, s.version, s.runtime
+                    )));
+                }
+            }
+            let root = spine::common_root(&skeletons);
+            spine::strip_root(&mut skeletons, &root);
+            let ((files, size), skipped) =
+                keep_root(&stage, &partial.join("files"), &root, &staged)?;
+            avatar.kind = AvatarKind::Spine;
+            avatar.name = skeletons
+                .iter()
+                .find(|s| s.order as usize == skeletons.len() / 2)
+                .or(skeletons.first())
+                .map(|s| s.id.clone())
+                .unwrap_or_default();
+            avatar.skeletons = skeletons;
+            avatar.idle = spine_idle(&avatar.spine_animations());
+            (avatar.files, avatar.size, avatar.skipped) = (files, size, skipped);
+        }
+        (None, true) => {
+            let cubism2 = staged.files.iter().any(|(p, k)| {
+                matches!(k, archive::Sniffed::Model2 | archive::Sniffed::Moc2)
+                    || p.to_ascii_lowercase().ends_with(".model.json")
+            });
+            return Err(oshi_core::Error::invalid(if cubism2 {
+                "this is a Cubism 2 model (.model.json, .moc); only Cubism 3 and later (.model3.json, .moc3) are supported"
+            } else {
+                "no avatar in the archive: a Live2D model needs a .model3.json or .moc3, Spine a .skel or .json skeleton with its .atlas"
+            }));
+        }
+    }
+    Ok(avatar)
+}
+
+/// The idle animation of a Spine rig, found by name.
+fn spine_idle(anims: &[spine::SpineAnimation]) -> Option<String> {
+    let lower = |a: &spine::SpineAnimation| a.name.to_ascii_lowercase();
+    anims
+        .iter()
+        .find(|a| lower(a) == "idle")
+        .or_else(|| anims.iter().find(|a| lower(a).starts_with("idle")))
+        .or_else(|| {
+            anims
+                .iter()
+                .find(|a| lower(a) == "normal" || lower(a) == "stand")
+        })
+        .or_else(|| anims.iter().find(|a| lower(a).contains("idle")))
+        .map(|a| a.name.clone())
 }
 
 /// Moves `stage/<root>` to `files` and lists what was outside it.

@@ -20,7 +20,69 @@ pub(crate) struct Act {
     pub duration_ms: Option<u64>,
 }
 
+/// A Spine animation `act` can play: one animation, or a Blue Archive
+/// pair (`Talk_01_A` with `Talk_01_M`) under the name they share.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpineAct {
+    pub name: String,
+    /// Animations and the track each plays on.
+    pub parts: Vec<(u32, String)>,
+    pub duration_ms: Option<u64>,
+}
+
+/// Track of an animation `act` plays; the idle stays on track 0. A pair
+/// plays its action on 1 and its mouth on 2.
+pub const ACT_TRACK: u32 = 1;
+pub const MOUTH_TRACK: u32 = 2;
+
 impl Avatar {
+    /// Spine animations as `act` offers them, pairs joined.
+    pub fn spine_acts(&self) -> Vec<SpineAct> {
+        let anims = self.spine_animations();
+        let has = |n: &str| anims.iter().find(|a| a.name == n);
+        let mut out = Vec::new();
+        let mut used = std::collections::BTreeSet::new();
+        for a in &anims {
+            let base = a
+                .name
+                .strip_suffix("_A")
+                .or_else(|| a.name.strip_suffix("_a"));
+            if let Some(base) = base {
+                let mouth = has(&format!("{base}_M")).or_else(|| has(&format!("{base}_m")));
+                if let Some(m) = mouth {
+                    used.insert(a.name.clone());
+                    used.insert(m.name.clone());
+                    out.push(SpineAct {
+                        name: base.to_string(),
+                        parts: vec![(ACT_TRACK, a.name.clone()), (MOUTH_TRACK, m.name.clone())],
+                        duration_ms: a.duration_ms.max(m.duration_ms),
+                    });
+                }
+            }
+        }
+        for a in &anims {
+            if !used.contains(&a.name) && !out.iter().any(|x| x.name == a.name) {
+                out.push(SpineAct {
+                    name: a.name.clone(),
+                    parts: vec![(ACT_TRACK, a.name.clone())],
+                    duration_ms: a.duration_ms,
+                });
+            }
+        }
+        out
+    }
+
+    /// Whether `k` names a motion, animation, expression or skin.
+    pub fn knows(&self, k: &str) -> bool {
+        match self.kind {
+            super::AvatarKind::Spine => {
+                self.spine_acts().iter().any(|a| a.name == k)
+                    || self.spine_skins().iter().any(|s| s == k)
+            }
+            _ => self.expressions.iter().any(|e| e == k) || self.resolve_motion(k, 0).is_some(),
+        }
+    }
+
     /// What `act` offers as motions, with the idle left out.
     fn act_motions(&self, idle: &str) -> Vec<String> {
         let mut motions: Vec<String> = Vec::new();

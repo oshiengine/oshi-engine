@@ -131,6 +131,24 @@ pub async fn patch(
     to_json(s.engine.avatar_update(&id, b).await?)
 }
 
+#[derive(Deserialize)]
+pub struct RigBody {
+    /// Names per skeleton id, as the browser runtime read them.
+    skeletons: std::collections::BTreeMap<String, oshi_runtime::avatar::spine::Rig>,
+}
+
+/// Names of Spine skeletons the engine cannot read itself (binary ones),
+/// posted by the preview once its runtime has loaded them.
+pub async fn rig(
+    State(s): State<ApiState>,
+    auth: Auth,
+    Path(id): Path<String>,
+    Json(b): Json<RigBody>,
+) -> ApiResult<Json<Value>> {
+    require_admin(&auth)?;
+    to_json(s.engine.avatar_set_rig(&id, b.skeletons).await?)
+}
+
 pub async fn remove(
     State(s): State<ApiState>,
     auth: Auth,

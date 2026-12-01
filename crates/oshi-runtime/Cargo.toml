@@ -36,6 +36,10 @@ zip.workspace = true
 flate2.workspace = true
 reqwest.workspace = true
 toml.workspace = true
+# Reads texture pixels to guess premultiplied alpha of Spine 3.x atlases.
+png.workspace = true
+# Spine 4.x builds come as npm tarballs.
+tar.workspace = true
 url.workspace = true
 
 [lints]

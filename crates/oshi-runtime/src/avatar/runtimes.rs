@@ -41,6 +41,90 @@ pub struct CoreStatus {
     pub license_url: &'static str,
 }
 
+/// The Spine Runtimes License, which the owner accepts before a download.
+pub const SPINE_LICENSE_URL: &str = "https://esotericsoftware.com/spine-runtimes-license";
+
+/// One official `spine-webgl` build. Spine data loads only in a runtime of
+/// the same major and minor version, so each version has its own.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct SpineBuild {
+    /// `major.minor`, as in the skeleton.
+    pub version: &'static str,
+    /// The exact build: an npm version or a commit of the branch.
+    pub build: &'static str,
+    pub url: &'static str,
+    /// For an npm tarball, the file inside it.
+    #[serde(skip)]
+    pub inner: Option<&'static str>,
+    /// Of the script itself. A download that differs is refused.
+    pub sha256: &'static str,
+    /// Whether it reads binary `.skel` files (3.6 and 3.7 read JSON only).
+    pub binary: bool,
+}
+
+/// Every Spine version avatars can use. Add a row when games move to a
+/// newer one; nothing else needs to change.
+pub const SPINE_BUILDS: &[SpineBuild] = &[
+    SpineBuild {
+        version: "3.6",
+        build: "3.6@654c20e",
+        url: "https://raw.githubusercontent.com/EsotericSoftware/spine-runtimes/654c20e5b0e523040b6366bbd1042510d2645134/spine-ts/build/spine-webgl.js",
+        inner: None,
+        sha256: "2883daee81ae60b25f6205b83feb82b76812bf63cfdf0886f04f390b12891794",
+        binary: false,
+    },
+    SpineBuild {
+        version: "3.7",
+        build: "3.7@9639bcc",
+        url: "https://raw.githubusercontent.com/EsotericSoftware/spine-runtimes/9639bcc81722d7178fd9d1cdc1a3d55a4c91f989/spine-ts/build/spine-webgl.js",
+        inner: None,
+        sha256: "4af855a371895649bd153d28ae428012ccfac3eaf7a8416b183a68b650604891",
+        binary: false,
+    },
+    SpineBuild {
+        version: "3.8",
+        build: "3.8@8b4844b",
+        url: "https://raw.githubusercontent.com/EsotericSoftware/spine-runtimes/8b4844bd4b193ba9e54487ed397a777993cbad56/spine-ts/build/spine-webgl.js",
+        inner: None,
+        sha256: "4b108bad314c152bf0ff7a7f56fce5c98073f05a2bfa53e880d6c24b6f7c3aa5",
+        binary: true,
+    },
+    SpineBuild {
+        version: "4.0",
+        build: "4.0.31",
+        url: "https://registry.npmjs.org/@esotericsoftware/spine-webgl/-/spine-webgl-4.0.31.tgz",
+        inner: Some("package/dist/iife/spine-webgl.js"),
+        sha256: "d82e2c32d2fbe2d47d461da5b8dd3b9daac1fbfeda74e6476114d5d70619185a",
+        binary: true,
+    },
+    SpineBuild {
+        version: "4.1",
+        build: "4.1.56",
+        url: "https://registry.npmjs.org/@esotericsoftware/spine-webgl/-/spine-webgl-4.1.56.tgz",
+        inner: Some("package/dist/iife/spine-webgl.js"),
+        sha256: "bee9d7dbc36cb5c37f1f999e4b68e7f735ffd09c4b4ca667ae50fc7d4429aeff",
+        binary: true,
+    },
+    SpineBuild {
+        version: "4.2",
+        build: "4.2.120",
+        url: "https://registry.npmjs.org/@esotericsoftware/spine-webgl/-/spine-webgl-4.2.120.tgz",
+        inner: Some("package/dist/iife/spine-webgl.js"),
+        sha256: "98e11bb97abf3dd8df842b6409978d0cfdc6d4ab6d7095ba90ca7810bcf0ebec",
+        binary: true,
+    },
+];
+
+/// The build for a `major.minor` version.
+pub fn spine_runtime(version: &str) -> Option<&'static SpineBuild> {
+    SPINE_BUILDS.iter().find(|b| b.version == version)
+}
+
+/// Supported Spine versions, oldest first.
+pub fn spine_versions() -> Vec<&'static str> {
+    SPINE_BUILDS.iter().map(|b| b.version).collect()
+}
+
 fn looks_like_core(bytes: &[u8]) -> bool {
     let head = &bytes[..bytes.len().min(64 << 10)];
     std::str::from_utf8(bytes).is_ok()

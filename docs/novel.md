@@ -143,9 +143,19 @@ The upload is unpacked to `<data>/avatars/<id>/files/`, rooted at the folder of 
 - the body and the unpacked size are limited by `avatar.max_model_mb` (100); at most 4000 entries; encrypted archives are refused;
 - every file the `model3.json` names must be present.
 
+A Spine upload needs one or more skeletons (`.skel` binary or `.json`), the `.atlas` of each and the texture pages the atlas names:
+
+- The version comes from the skeleton: in a binary 3.x file a length-prefixed hash string and then the version string, in 4.x an 8 byte hash and then the version string, in JSON `skeleton.spine`. Spine 3.6, 3.7, 3.8, 4.0, 4.1 and 4.2 are supported; other versions are refused with that list. The official 3.6 and 3.7 runtimes for the web read JSON skeletons only, so binary 3.6 and 3.7 skeletons are refused with a message that says so.
+- Each skeleton is paired with the atlas of the same name, else the one whose name it starts with, else the only one. Every page the atlas names must be in the upload.
+- Premultiplied alpha comes from the atlas (`pma: true`, written by Spine 4). Spine 3 atlases do not say; the engine guesses from the first PNG page (straight alpha shows bright half-transparent pixels) and the owner can flip it in the preview.
+- Several skeletons make one avatar, drawn in order: names ending in `_bg`, `_back`, `_b` first, then `_m`, plain names, `_t`, then `_fg` and `_front`. A Blue Archive lobby with its `_bg` and Azur Lane's `_B`, `_M` and `_T` parts come out in the right order; the owner can change the order, move and scale each skeleton, or hide one.
+- The files are kept from the folder all skeletons, atlases and pages share; what lies outside it is skipped.
+
+Animations, skins, slots, bones, bounding boxes and IK constraints are read from JSON skeletons at once. Binary skeletons are read by the browser runtime when the preview first plays them; it posts the names with `PUT /v1/avatars/{id}/rig`, and `act` offers them from then on. The idle animation is found by name (`idle`, `Idle_01`, `normal`, `stand`) and can be changed.
+
 The engine does not decrypt game files and has no extractor. Rigs from games that pack or encrypt their assets have to be extracted with community tools first.
 
-The engine reads motion groups (with counts and durations), expression names and hit areas from the model. `PATCH /v1/avatars/{id}` sets `name`, `notes` (a short text per expression, group or `group:index`, "a small bow", that she sees in the `act` description) and `idle` (the idle motion group, when it is not `avatar.idle_motion_group`; an empty string clears it).
+The engine reads motion groups (with counts and durations), expression names and hit areas from a Live2D model. `PATCH /v1/avatars/{id}` sets `name`, `notes` (a short text per expression, group, `group:index`, Spine animation or skin, "a small bow", that she sees in the `act` description), `idle` (the idle motion group or animation, when it is not the default; an empty string clears it) and, for Spine, `skeletons`: per skeleton id `order`, `x` and `y` (in stage heights, -2 to 2), `scale` (0.05 to 10), `hidden` and `pma`.
 
 `avatar.model` selects the active avatar (`oshi avatar use <id>`, or the settings UI). Deleting the active avatar clears it. Other settings: `avatar.scale`, `avatar.idle_motion_group` (default `Idle`, played by the client when nothing else plays; a model with no `Idle` group but one starting with `idle` uses that), `avatar.emotion_expressions` (emotion → expression name). All apply live; clients hear `avatar_changed`.
 
@@ -275,7 +285,8 @@ Receipt: `{"status": "accepted", "chat_id", "message_id", "user_id", "notice"}`.
 GET    /v1/avatars                     character:read   [Avatar + {"active"}]
 GET    /v1/avatars/{id}                character:read   Avatar
 POST   /v1/avatars?name=               admin   raw zip → 201 Avatar   (413 over the size limit)
-PATCH  /v1/avatars/{id}                admin   {"name"?, "notes"?, "idle"?} → Avatar
+PATCH  /v1/avatars/{id}                admin   {"name"?, "notes"?, "idle"?, "skeletons"?} → Avatar
+PUT    /v1/avatars/{id}/rig            admin   {"skeletons": {id: Rig}} → Avatar
 DELETE /v1/avatars/{id}                admin   {"deleted": true}
 GET    /v1/avatars/active              character:read   ActiveAvatar
 GET    /v1/avatars/files/{token}/{*path}   public, signed
@@ -296,7 +307,21 @@ Avatar:
  "notes": {"Tap": "a small bow"},
  "size": 1834201, "files": 9, "skipped": ["Hiyori/readme.txt"],
  "created_at": "2026-11-30T10:00:00Z"}
+```
 
+A Spine avatar has `"kind": "spine"`, no `model_file`, `motions` or `expressions`, and `skeletons`:
+
+```json
+{"id": "CH0184_home", "file": "CH0184_home.skel", "atlas": "CH0184_home.atlas",
+ "pages": ["CH0184_home.png"], "version": "4.2.43", "runtime": "4.2", "binary": true,
+ "pma": true, "pma_from": "atlas", "order": 1, "x": 0.0, "y": 0.0, "scale": 1.0, "hidden": false,
+ "rig": {"animations": [{"name": "Idle_01", "duration_ms": 3000}], "skins": ["default"],
+         "slots": ["mouth"], "bones": ["head"], "bounding_boxes": ["Touch_Head"], "ik": []}}
+```
+
+`pma_from` is `atlas`, `guess` or `owner`. `rig` is missing until the names are known. Its `url` is the base URL; each skeleton's files resolve against it.
+
+```json
 ActiveAvatar:
 {"model": Avatar | null,
  "url": "/v1/avatars/files/hiyori.1796061600.9efb…/Hiyori.model3.json",

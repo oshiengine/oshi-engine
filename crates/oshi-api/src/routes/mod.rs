@@ -263,6 +263,7 @@ pub fn all() -> Router<ApiState> {
                 .patch(avatars::patch)
                 .delete(avatars::remove),
         )
+        .route("/v1/avatars/{id}/rig", put(avatars::rig))
         // The Live2D routes of before 0.16, kept for older clients.
         .route(
             "/v1/live2d/models",

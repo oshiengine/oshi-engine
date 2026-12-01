@@ -62,7 +62,7 @@ export class Avatar {
   /** Model, Core and the `live2d` feature can all show her. */
   get available(): boolean {
     const i = this.info;
-    return Boolean(i && i.enabled && i.core.installed && i.model && i.url);
+    return Boolean(i && i.enabled && i.core.installed && i.model && i.url && (i.model.kind ?? "live2d") === "live2d");
   }
 
   async refresh(): Promise<void> {

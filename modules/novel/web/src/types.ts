@@ -81,6 +81,7 @@ export interface MotionGroup {
 export interface Live2dModel {
   id: string;
   name: string;
+  kind?: "live2d" | "spine" | "cubism2";
   model_file: string;
   motions: MotionGroup[];
   expressions: string[];
