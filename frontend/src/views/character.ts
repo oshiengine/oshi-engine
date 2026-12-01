@@ -184,6 +184,7 @@ export async function character(ctx: ViewCtx): Promise<ViewResult> {
         "div.profile",
         h("div.fields", ...order.filter((k) => schema[`character.${k}`]).map((k) => field(fctx, `character.${k}`))),
         section(fctx, "character.occupation"),
+        section(fctx, "character.travel"),
       )
     : empty(t("ui-error-forbidden"), "lock");
 

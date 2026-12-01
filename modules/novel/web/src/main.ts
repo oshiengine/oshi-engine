@@ -51,7 +51,10 @@ class Session {
     private state: NovelView,
     private herName: string,
   ) {
-    this.stage = new Stage((id) => void this.move(id));
+    this.stage = new Stage(
+      (id) => void this.move(id),
+      () => void this.refresh("arrived"),
+    );
     this.dock = new Dock(
       (on) => this.live2d.setSpeaking(on),
       (text) => this.send(text),

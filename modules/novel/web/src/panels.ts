@@ -90,6 +90,8 @@ function placeCard(s: PickerScene, night: boolean, herName: string, onMove: (id:
     },
     h("span.thumb-wrap", thumb, marks),
     h("span.place-l", kindIcon(s.kind), h("span.place-n", s.name), s.public ? null : icon("lock", "priv")),
+    // How far it is, so a long trip is no surprise.
+    s.minutes && s.mode ? h("span.place-far", { title: t(`ui-travel-mode-${s.mode}`) }, icon(s.mode), t("novel-trip-min", { n: s.minutes })) : null,
   );
   card.addEventListener("click", () => {
     if (s.here || card.dataset.state === "busy") return;

@@ -7,6 +7,7 @@ import { memory } from "./memory";
 import { models } from "./models";
 import { modules } from "./modules";
 import { overview } from "./overview";
+import { places } from "./places";
 import { settings } from "./settings";
 import { updates } from "./updates";
 import { users } from "./users";
@@ -29,6 +30,7 @@ export const PAGES: Page[] = [
   { id: "character", icon: "character", label: "ui-nav-character", scope: "character:read", primary: true, view: character },
   { id: "users", icon: "users", label: "ui-nav-users", scope: "users:read", primary: true, view: users },
   { id: "memory", icon: "memory", label: "ui-nav-memory", scope: "memory:read", primary: true, view: memory },
+  { id: "places", icon: "pin", label: "ui-nav-places", scope: "character:read", view: places },
   { id: "models", icon: "models", label: "ui-nav-models", scope: "settings:read", view: models },
   { id: "modules", icon: "modules", label: "ui-nav-modules", scope: "modules:read", view: modules },
   { id: "keys", icon: "keys", label: "ui-nav-access", scope: "keys:manage", view: keys },

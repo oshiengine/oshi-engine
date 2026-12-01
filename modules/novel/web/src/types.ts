@@ -19,6 +19,23 @@ export interface SceneOut {
 export interface PickerScene extends SceneOut {
   here: boolean;
   her_here: boolean;
+  /** About how long it takes to get there, when the places are apart. */
+  minutes?: number;
+  mode?: TravelMode;
+}
+
+export type TravelMode = "walk" | "bike" | "motorbike" | "car" | "transit" | "taxi";
+
+/** On the way between two scenes whose places are apart. */
+export interface TripView {
+  from: string;
+  from_name: string;
+  to: string;
+  to_name: string;
+  mode: TravelMode;
+  depart_at: string;
+  arrive_at: string;
+  together: boolean;
 }
 
 export interface Mood {
@@ -37,6 +54,8 @@ export interface Her {
   activity_kind: string;
   asleep: boolean;
   until: string;
+  /** Her walk with someone, while it lasts. */
+  trip?: TripView | null;
   mood: Mood;
 }
 
@@ -49,6 +68,8 @@ export interface NovelView {
   background_url: string | null;
   her: Her;
   scenes: PickerScene[];
+  /** The user is on the way to `scene` and not there yet. */
+  trip: TripView | null;
 }
 
 export interface MotionGroup {

@@ -60,6 +60,7 @@ button {
 .menu-btn,
 .l2d-hint,
 .away,
+.trip,
 .her-tag,
 .sleep-badge {
   background: var(--glass);
@@ -258,6 +259,105 @@ button {
 }
 .stage[data-asleep="true"] .sleep-badge {
   display: grid;
+}
+
+/* on the way: the place ahead is blurred until arrival */
+.scene {
+  transition:
+    filter 700ms ease,
+    transform 700ms ease;
+}
+.stage[data-travel="true"] .scene {
+  filter: blur(6px) saturate(0.7) brightness(0.85);
+  transform: scale(1.04);
+}
+.trip {
+  position: absolute;
+  left: var(--cx);
+  top: 14px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(92vw, 420px);
+  padding: 9px 14px 9px 10px;
+  border-radius: 18px;
+  z-index: 3;
+  animation: trip-in 300ms ease-out;
+}
+.trip[hidden] {
+  display: none;
+}
+.trip-ic {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  flex: none;
+  animation: trip-step 1.2s ease-in-out infinite;
+}
+.trip-t {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.trip-t small {
+  color: var(--muted);
+}
+.trip-bar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--raised);
+  overflow: hidden;
+  margin-top: 3px;
+}
+.trip-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width 1s linear;
+}
+@keyframes trip-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -12px);
+  }
+}
+@keyframes trip-step {
+  50% {
+    transform: translateY(-2px);
+  }
+}
+.place-far {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px 3px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.place-far .icon {
+  width: 14px;
+  height: 14px;
+}
+@media (max-aspect-ratio: 1/1) {
+  .trip {
+    top: 64px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .scene,
+  .trip,
+  .trip-ic,
+  .trip-fill {
+    animation: none;
+    transition: none;
+  }
 }
 
 /* where she is while she is not here */

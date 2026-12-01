@@ -2,11 +2,12 @@
 // crossfades on a change, and her: the Live2D canvas, a placeholder card,
 // or a small marker of where she is when she is elsewhere.
 
-import { h, reducedMotion } from "@shared/dom";
+import { fill, h, reducedMotion } from "@shared/dom";
+import { serverNow } from "@shared/clock";
 import { t } from "@shared/i18n";
 import { icon, kindIcon } from "./icons";
 import { moodFace } from "./mood";
-import type { Her, NovelView, PickerScene, SceneKind } from "./types";
+import type { Her, NovelView, PickerScene, SceneKind, TripView } from "./types";
 
 const FADE = 250;
 
@@ -45,15 +46,21 @@ export class Stage {
   private present = false;
   private ready = false;
   private seq = 0;
+  private trip = h("div.trip", { hidden: true });
+  private tripKey = "";
+  private tripTimer = 0;
 
-  constructor(private onWalk: (scene: string) => void) {
+  constructor(
+    private onWalk: (scene: string) => void,
+    private onArrive: () => void,
+  ) {
     // The canvas host keeps its size while hidden, so the renderer can
     // load before she fades in.
     this.l2dHost = h("div.l2d");
     this.card = h("div.her-card", h("div.silhouette", silhouette()), h("div.her-tag", this.cardName, this.cardMood));
     this.away = h("div.away");
     this.her.append(this.l2dHost, this.card, h("span.sleep-badge", icon("sleep")), this.away);
-    this.el = h("div.stage", h("div.scene", this.veil), this.her);
+    this.el = h("div.stage", h("div.scene", this.veil), this.her, this.trip);
   }
 
   /** Draws `v`. `animate` crossfades what changed. */
@@ -65,6 +72,47 @@ export class Stage {
     // a day image at night gets a dark veil
     this.el.dataset.veil = String(v.night && Boolean(v.background_url) && !nightImage);
     this.renderHer(v.her, v.scenes, name, live2dReady);
+    this.renderTrip(v.trip, name);
+  }
+
+  /** On the way: the place ahead is blurred, and a card counts down. */
+  private renderTrip(trip: TripView | null, name: string) {
+    this.el.dataset.travel = String(Boolean(trip));
+    const key = trip ? `${trip.to}|${trip.arrive_at}` : "";
+    if (key === this.tripKey) return;
+    this.tripKey = key;
+    clearInterval(this.tripTimer);
+    if (!trip) {
+      this.trip.hidden = true;
+      return;
+    }
+    const start = Date.parse(trip.depart_at);
+    const end = Date.parse(trip.arrive_at);
+    const left = h("span.trip-left");
+    const bar = h("span.trip-fill");
+    const tick = () => {
+      const now = serverNow();
+      const done = Math.min(1, Math.max(0, (now - start) / Math.max(1, end - start)));
+      bar.style.width = `${done * 100}%`;
+      left.textContent = t("novel-trip-left", { n: Math.max(1, Math.ceil((end - now) / 60000)) });
+      if (now >= end) {
+        clearInterval(this.tripTimer);
+        this.onArrive();
+      }
+    };
+    fill(
+      this.trip,
+      h("span.trip-ic", icon(trip.mode)),
+      h(
+        "span.trip-t",
+        h("b", t("novel-trip-to", { place: trip.to_name })),
+        h("small", t(`ui-travel-mode-${trip.mode}`), trip.together ? ` · ${t("novel-trip-with", { name })}` : "", " · ", left),
+        h("span.trip-bar", bar),
+      ),
+    );
+    this.trip.hidden = false;
+    tick();
+    this.tripTimer = window.setInterval(tick, 1000);
   }
 
   private async setBackground(url: string | null, kind: SceneKind, night: boolean, animate: boolean) {
