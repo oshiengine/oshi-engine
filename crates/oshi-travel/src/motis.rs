@@ -293,17 +293,41 @@ const STOP_WORDS: &[&str] = &[
     "flughafen",
 ];
 
+/// Sort key of a geocoder match, lower first: not the name asked for, not
+/// in the town asked for, far from home, a stop, 10 km steps from home.
+type Rank = (bool, bool, bool, bool, u32);
+
 fn wants_stop(query: &str) -> bool {
     fold_words(query)
         .iter()
         .any(|w| STOP_WORDS.contains(&w.as_str()))
 }
 
+/// Matches further than this from `near` go after the ones close by.
+const NEAR_M: f64 = 150_000.0;
+
+/// What to send as the geocoder's text: without a leading English "the",
+/// which the server matches literally ("The Colosseum" is in Japan).
+pub fn geocode_text(query: &str) -> String {
+    let q = query.trim();
+    match q.get(..4) {
+        Some(p) if p.eq_ignore_ascii_case("the ") => q[4..].trim().to_string(),
+        _ => q.to_string(),
+    }
+}
+
 /// Reads a `/geocode` answer for `query`, best match first. The server
-/// often puts bus stops before addresses; addresses and places go first
-/// unless the query asks for a stop, and a town named after a comma
-/// ("Via Roma 1, Torino") goes before the same street elsewhere.
-pub fn parse_geocode(body: &str, query: &str) -> Result<Vec<GeoMatch>, String> {
+/// often puts bus stops before addresses, the same name far away before
+/// the one in town, and another street with the same house number, so:
+/// matches with every word of the name asked for ("Via Nomentana" in
+/// "Via Nomentana 20, Roma"), then in a town named after a comma, then
+/// within 150 km of `near`, then addresses and places before stops unless
+/// the query asks for a stop, then nearer first.
+pub fn parse_geocode(
+    body: &str,
+    query: &str,
+    near: Option<(f64, f64)>,
+) -> Result<Vec<GeoMatch>, String> {
     let v: Value =
         serde_json::from_str(body).map_err(|_| "the router did not answer JSON".to_string())?;
     if let Some(e) = v["error"].as_str() {
@@ -316,7 +340,11 @@ pub fn parse_geocode(body: &str, query: &str) -> Result<Vec<GeoMatch>, String> {
         .map(fold_words)
         .filter(|p| !p.is_empty())
         .collect();
-    let mut ranked: Vec<(bool, bool, usize, GeoMatch)> = Vec::new();
+    let wanted: Vec<String> = fold_words(query.split(',').next().unwrap_or_default())
+        .into_iter()
+        .filter(|w| !w.chars().any(|c| c.is_ascii_digit()))
+        .collect();
+    let mut ranked: Vec<(Rank, usize, GeoMatch)> = Vec::new();
     for (i, m) in v.as_array().into_iter().flatten().enumerate() {
         let (Some(lat), Some(lon)) = (m["lat"].as_f64(), m["lon"].as_f64()) else {
             continue;
@@ -333,6 +361,13 @@ pub fn parse_geocode(body: &str, query: &str) -> Result<Vec<GeoMatch>, String> {
             .iter()
             .any(|a| towns.contains(&fold_words(a["name"].as_str().unwrap_or_default())));
         let stop = m["type"].as_str() == Some("STOP") && !wants_stop;
+        let dist = near.map(|(a, o)| crate::geo::haversine_m(a, o, lat, lon));
+        let far = dist.is_some_and(|d| d > NEAR_M);
+        // 10 km steps, so the server's order still counts within a town.
+        let step = dist.map(|d| (d / 10_000.0) as u32).unwrap_or(0);
+        let mut said = fold_words(m["name"].as_str().unwrap_or_default());
+        said.extend(fold_words(m["street"].as_str().unwrap_or_default()));
+        let named = wanted.iter().all(|w| said.contains(w));
         let street = [text(&m["street"]), text(&m["houseNumber"])]
             .into_iter()
             .filter(|s| !s.is_empty())
@@ -360,8 +395,8 @@ pub fn parse_geocode(body: &str, query: &str) -> Result<Vec<GeoMatch>, String> {
             lon,
             kind: text(&m["type"]),
         };
-        ranked.push((!in_town, stop, i, found));
+        ranked.push(((!named, !in_town, far, stop, step), i, found));
     }
-    ranked.sort_by_key(|r| (r.0, r.1, r.2));
-    Ok(ranked.into_iter().map(|r| r.3).collect())
+    ranked.sort_by_key(|r| (r.0, r.1));
+    Ok(ranked.into_iter().map(|r| r.2).collect())
 }

@@ -72,7 +72,7 @@ pub const NOTE_WHEREABOUTS: &str = "note_whereabouts";
 /// Added to the appraisal instructions in private chats: the same call
 /// catches where the person said they were going when she did not note
 /// it in her reply.
-pub(crate) const GOING_RULE: &str = "\n- Also add \"going\": when the user says in this exchange where they are going or where they will be now or in the next hours, {\"place\": \"the place in their words\", \"until\": \"HH:MM if they said when they leave there, else empty\"}; otherwise null.";
+pub(crate) const GOING_RULE: &str = "\n- Also add \"going\": when the user says in this exchange where they themselves are going or will be now or in the next hours, {\"place\": \"the place in their words\", \"until\": \"HH:MM if they said when they leave there, else empty\"}; otherwise null. A question about a place, or about where she goes, is not where they are going.";
 
 /// Words of `s`, lowercased, at least three letters long.
 fn long_words(s: &str) -> Vec<String> {

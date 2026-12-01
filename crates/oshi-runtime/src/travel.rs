@@ -498,7 +498,7 @@ impl Engine {
     /// Addresses and places matching `text`, nearest to her home first.
     /// Counts against the daily limit.
     pub async fn geocode(&self, text: &str) -> Result<Vec<GeoMatch>> {
-        let text = truncate_chars(text.trim(), 200);
+        let text = truncate_chars(&motis::geocode_text(text), 200);
         if text.is_empty() {
             return Ok(Vec::new());
         }
@@ -508,11 +508,11 @@ impl Engine {
             .router()
             .ok_or_else(|| Error::unavailable("lookups are off"))?;
         let near = self.role_place(PlaceRole::Home).as_ref().and_then(point_of);
-        let lang = self.config().locale.default;
-        let url = motis::geocode_url(&base, &text, near, Some(&lang)).map_err(Error::config)?;
+        // Local names: towns in addresses are written the local way.
+        let url = motis::geocode_url(&base, &text, near, None).map_err(Error::config)?;
         let _one = self.inner.travel.lookup.lock().await;
         let body = self.router_get(url).await?;
-        motis::parse_geocode(&body, &text).map_err(Error::unavailable)
+        motis::parse_geocode(&body, &text, near).map_err(Error::unavailable)
     }
 
     /// A plan between two real points: kept, or looked up.
@@ -892,7 +892,7 @@ impl Engine {
         ToolSpec {
             name: TRAVEL_TIME.into(),
             description: format!(
-                "Work out how long it takes to get somewhere and which ways you can go. Call it before you say how long a trip takes or how you will get there.{known}"
+                "Look up how long it takes to get somewhere and the ways you can go. Use it whenever someone asks how far a place is, how long it takes or how you would get there, and answer from its result instead of guessing.{known}"
             ),
             parameters: json!({
                 "type": "object",
