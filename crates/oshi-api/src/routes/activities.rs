@@ -6,13 +6,24 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use oshi_core::Error;
 use oshi_core::ids::{ActivityId, ContactId};
 use oshi_core::scope::Scope;
-use oshi_life::{ActivityStatus, DecidedBy, Decider};
+use oshi_life::{ActivityStatus, DecidedBy, Decider, PlannedActivity};
 use oshi_runtime::activities::{self, ActivityChange, ActivityInput};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::to_json;
 use crate::{ApiError, ApiResult, ApiState, Auth};
+
+/// An activity for a key; who she invited to her events needs users:read.
+fn view_for(s: &ApiState, auth: &Auth, a: &PlannedActivity) -> Value {
+    let mut v = s.engine.activity_view(a);
+    if auth.require(Scope::UsersRead).is_err()
+        && let Some(e) = v.event.as_mut()
+    {
+        e.guests.clear();
+    }
+    serde_json::to_value(v).unwrap_or(Value::Null)
+}
 
 /// Activities name who comes along, so reading them needs `users:read`
 /// too, and user keys are refused.
@@ -184,7 +195,7 @@ pub async fn create(
         .plan_activity(input)
         .await
         .map_err(|e| e.into_error(tz))?;
-    to_json(json!({ "activity": s.engine.activity_view(&a), "notes": notes }))
+    to_json(json!({ "activity": view_for(&s, &auth, &a), "notes": notes }))
 }
 
 fn default_minutes(kind: oshi_life::Activity) -> u32 {
@@ -237,7 +248,7 @@ pub async fn change(
         )
         .await
         .map_err(|e| e.into_error(tz))?;
-    to_json(json!({ "activity": s.engine.activity_view(&a), "notes": [what] }))
+    to_json(json!({ "activity": view_for(&s, &auth, &a), "notes": [what] }))
 }
 
 /// `DELETE /v1/activities/{id}`: cancels a planned one, stops a running one.
@@ -259,5 +270,5 @@ pub async fn cancel(
         )
         .await
         .map_err(|e| e.into_error(tz))?;
-    to_json(json!({ "activity": s.engine.activity_view(&a), "notes": [what] }))
+    to_json(json!({ "activity": view_for(&s, &auth, &a), "notes": [what] }))
 }

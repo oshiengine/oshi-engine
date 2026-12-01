@@ -55,7 +55,7 @@ interface PBlock {
   activity: string;
   label: string;
   availability: number;
-  planned?: { id: string; title: string } | null;
+  planned?: { id: string; title: string; event?: boolean } | null;
   fixed?: { id: string; title: string; travel?: boolean } | null;
   source: Source;
 }
@@ -283,7 +283,7 @@ export function weekGrid(p: Preview, o: GridOpts = {}): HTMLElement {
           title: `${fmtTime(r.start, tz)}–${fmtTime(r.end, tz)}  ${r.title}`,
           "data-id": isFixed ? r.src.id : undefined,
         },
-        o.mini ? null : h("span.wk-rl", icon(isFixed ? r.kind : "flag"), h("span", r.title)),
+        o.mini ? null : h("span.wk-rl", icon(isFixed ? r.kind : r.first.planned?.event ? "star" : "flag"), h("span", r.title)),
       );
       if (!o.mini) {
         el.addEventListener("click", () => {
@@ -644,12 +644,13 @@ export async function weekEditor(opts: {
 
   const paintActivity = (b: PBlock, d: string) => {
     const tz = preview?.timezone ?? "UTC";
-    headFor(t("ui-week-activity-title"), "flag", true);
+    const ev = !!b.planned?.event;
+    headFor(t(ev ? "ui-ev-one" : "ui-week-activity-title"), ev ? "star" : "flag", true);
     fill(
       sideBody,
       h(
         "div.wk-gen.act-social",
-        h("span.wk-ic", icon("flag")),
+        h("span.wk-ic", icon(ev ? "star" : "flag")),
         h("div.wk-rmain", h("b", b.planned?.title ?? b.label), h("span.muted", `${fmtDay(noon(d))} · ${fmtTime(b.start, tz)}`)),
       ),
       h("div.row-end", h("a.btn.primary", { href: `#activities/day/${d}` }, icon("flag"), h("span", t("ui-week-open-activity")), icon("right"))),
