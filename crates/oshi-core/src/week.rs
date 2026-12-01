@@ -102,8 +102,9 @@ pub struct WeekBlock {
     /// `place` when the week is saved.
     pub commute_from_place: bool,
     /// How often she checks her phone, `0.0..=1.0`. It is her
-    /// availability while she is in the block.
-    pub phone: f32,
+    /// availability while she is in the block. f64 so a saved value
+    /// reads 0.3 in `oshi.toml`, not 0.30000001192092896.
+    pub phone: f64,
     pub window: WindowLength,
     /// Label of the break in the middle of a long block, e.g. "lunch
     /// break". Empty: no break.
@@ -115,7 +116,7 @@ pub struct WeekBlock {
     /// Start and end move by up to this many minutes from day to day.
     pub jitter_minutes: u32,
     /// Chance that she skips it on a day, `0.0..=1.0`.
-    pub skip_chance: f32,
+    pub skip_chance: f64,
     /// It happens on the fixed holidays too (24 to 26 Dec, 31 Dec, 1 Jan).
     pub on_holidays: bool,
     pub enabled: bool,
@@ -242,8 +243,9 @@ impl WeekBlock {
 
     /// Phone availability limited to `0.0..=1.0`.
     pub fn phone(&self) -> f32 {
-        if self.phone.is_finite() {
-            self.phone.clamp(0.0, 1.0)
+        let p = self.phone as f32;
+        if p.is_finite() {
+            p.clamp(0.0, 1.0)
         } else {
             0.3
         }
@@ -251,7 +253,7 @@ impl WeekBlock {
 
     pub fn skip_chance(&self) -> f64 {
         if self.skip_chance.is_finite() {
-            self.skip_chance.clamp(0.0, 1.0) as f64
+            self.skip_chance.clamp(0.0, 1.0)
         } else {
             0.0
         }
@@ -362,12 +364,14 @@ pub fn free_id(blocks: &[WeekBlock], wanted: &str) -> String {
         .unwrap_or(base)
 }
 
-fn unit(v: f32, default: f32) -> f32 {
-    if v.is_finite() {
-        v.clamp(0.0, 1.0)
-    } else {
-        default
+/// The occupation's f32 as the f64 a block keeps: the shortest decimal
+/// that reads back as the same f32, so 0.3 stays 0.3.
+fn unit(v: f32, default: f64) -> f64 {
+    if !v.is_finite() {
+        return default;
     }
+    let v = v.clamp(0.0, 1.0);
+    format!("{v}").parse().unwrap_or(v as f64)
 }
 
 /// The blocks the occupation settings stand for, so a profile without a
@@ -408,7 +412,7 @@ pub fn from_occupation(occ: &Occupation, seed: u64, today: NaiveDate) -> Vec<Wee
             title: "in class".into(),
             kind: Activity::Study,
             shape: Shape::Classes,
-            phone: Activity::Study.base_availability(),
+            phone: Activity::Study.base_availability() as f64,
             ..base
         }],
         OccupationKind::Freelance | OccupationKind::Creative => vec![WeekBlock {

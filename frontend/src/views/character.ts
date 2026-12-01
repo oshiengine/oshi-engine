@@ -4,14 +4,15 @@ import { api, qs } from "@shared/api";
 import { fill, flash, h, input } from "@shared/dom";
 import { fmtBytes, t } from "@shared/i18n";
 import { mediaUrl } from "@shared/media";
-import { act, btn, card, chip, empty, errorLine } from "../components/controls";
+import { act, btn, card, chip, empty, errorLine, segmented } from "../components/controls";
 import { textEditor } from "../components/editor";
 import { ConfigDoc, type FormCtx, type Schema, field, section } from "../components/schemaForm";
-import { type Plan, agenda, timeline } from "../components/timeline";
+import { type Block, type Plan, agenda, planLegend, timeline } from "../components/timeline";
 import { undoable } from "../components/undo";
 import { icon } from "../icons";
 import { can } from "../session";
 import { type ViewCtx, type ViewResult, panelTabs, viewHead } from "../view";
+import { weekEditor, weekSummary } from "./week";
 
 type Json = any;
 
@@ -25,7 +26,12 @@ function shiftDay(day: string, n: number): string {
   return isoDay(d);
 }
 
-async function dayPlan(onDateChange: (day: string, today: boolean) => void, initial?: string) {
+/** "HH:MM" of an instant in `tz`. */
+function hhmm(iso: string, tz: string): string {
+  return new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: tz }).format(new Date(iso));
+}
+
+async function dayPlan(onDateChange: (day: string, today: boolean) => void, initial?: string, onPick?: (b: Block, plan: Plan) => void) {
   const host = h("div.day-body");
   const date = input({ type: "date" });
   const today = h("button.btn.quiet", { type: "button", title: t("ui-today") }, icon("calendar"), h("span", t("ui-today")));
@@ -38,7 +44,8 @@ async function dayPlan(onDateChange: (day: string, today: boolean) => void, init
       date.value = res.plan.date;
       today.hidden = res.plan.date === todayIso;
       const actHref = can("users:read") ? `#activities/day/${res.plan.date}` : undefined;
-      fill(host, timeline(res.plan, { compact: false, actHref }), agenda(res.plan, { actHref }));
+      const pick = onPick ? (b: Block) => onPick(b, res.plan) : undefined;
+      fill(host, timeline(res.plan, { compact: false, actHref, onPick: pick }), planLegend(), agenda(res.plan, { actHref, onPick: pick }));
       onDateChange(res.plan.date, res.plan.date === todayIso);
     } catch (e) {
       fill(host, errorLine(e));
@@ -180,23 +187,57 @@ export async function character(ctx: ViewCtx): Promise<ViewResult> {
   const doc = await new ConfigDoc("/v1/character/profile", "character").load();
   const fctx: FormCtx = { schema, doc, locked, canWrite: writable };
   const order = ["name", "timezone", "age", "birth_date", "gender", "chronotype", "sociability", "stubbornness", "volatility", "hobbies", "preferred_platforms", "seed"];
+  // her week: the occupation stands for her first block until a week is saved
+  const summaryHost = h("div.wk-sumhost");
+  const occupation = Object.keys(schema).length ? section(fctx, "character.occupation") : null;
+  const paintSummary = async () => {
+    const w = await api.get<{ blocks: Json[]; custom: boolean; locked: string | null }>("/v1/character/week").catch(() => null);
+    if (!w) return fill(summaryHost);
+    fill(summaryHost, weekSummary(w, () => ctx.go("character/week")));
+    if (occupation) occupation.hidden = w.custom;
+  };
   const profile = Object.keys(schema).length
     ? h(
         "div.profile",
         h("div.fields", ...order.filter((k) => schema[`character.${k}`]).map((k) => field(fctx, `character.${k}`))),
-        section(fctx, "character.occupation"),
+        summaryHost,
+        occupation,
         section(fctx, "character.travel"),
       )
     : empty(t("ui-error-forbidden"), "lock");
 
   // day plan; a saved profile changes her schedule
   // another date goes into the hash so a reload keeps it
-  const day = await dayPlan((d, today) => {
-    if (!location.hash.startsWith("#character")) return;
-    if (!today) history.replaceState(null, "", `#character/day/${d}`);
-    else if (location.hash.startsWith("#character/day/")) history.replaceState(null, "", "#character/day");
-  }, ctx.params[0] === "day" ? ctx.params[1] : undefined);
-  doc.onChange(() => day.reload());
+  const day = await dayPlan(
+    (d, today) => {
+      if (!location.hash.startsWith("#character") || location.hash.startsWith("#character/week")) return;
+      if (!today) history.replaceState(null, "", `#character/day/${d}`);
+      else if (location.hash.startsWith("#character/day/")) history.replaceState(null, "", "#character/day");
+    },
+    ctx.params[0] === "day" ? ctx.params[1] : undefined,
+    // a block of her day opens what made it in the week editor
+    (b, plan) => {
+      if (b.planned) return ctx.go(`activities/day/${plan.date}`);
+      ctx.go(b.fixed ? `character/week/${b.fixed.id}` : `character/week/at/${plan.date}/${hhmm(b.start, plan.timezone)}`);
+    },
+  );
+
+  // the week editor
+  const week = await weekEditor({
+    writable,
+    onSaved: () => {
+      doc.load();
+      paintSummary();
+    },
+    onPath: (p) => {
+      if (location.hash.startsWith("#character/week")) history.replaceState(null, "", `#character/week${p.length ? `/${p.join("/")}` : ""}`);
+    },
+  });
+  await paintSummary();
+  doc.onChange(() => {
+    day.reload();
+    week.reload();
+  });
 
   // album
   const grid = h("div.album");
@@ -215,6 +256,7 @@ export async function character(ctx: ViewCtx): Promise<ViewResult> {
     "div.panels.char-grid",
     h("div.panel", { "data-id": "personality" }, card(t("ui-character-personality"), { icon: "edit", cls: "fill" }, ed.el)),
     h("div.panel", { "data-id": "profile" }, card(t("ui-character-profile"), { icon: "character", cls: "fill scroll" }, profile)),
+    h("div.panel.wk-panel", { "data-id": "week" }, week.el),
     h(
       "div.panel.stack",
       { "data-id": "day" },
@@ -222,15 +264,63 @@ export async function character(ctx: ViewCtx): Promise<ViewResult> {
       card(t("ui-character-album"), { icon: "image", cls: "scroll album-card", actions: [count] }, grid),
     ),
   );
+  const first = ctx.params[0] === "day" || ctx.params[0] === "album" ? "day" : (ctx.params[0] ?? "personality");
   const tabs = panelTabs(
     panels,
     [
       { id: "personality", label: t("ui-character-personality"), icon: "edit" },
       { id: "profile", label: t("ui-character-profile"), icon: "character" },
+      { id: "week", label: t("ui-character-week"), icon: "loop" },
       { id: "day", label: t("ui-character-day-album"), icon: "calendar" },
     ],
-    ctx.params[0] === "day" || ctx.params[0] === "album" ? "day" : (ctx.params[0] ?? "personality"),
+    first,
   );
-  const root = h("div.view.character", viewHead(t("ui-nav-character"), "character", chip(String(doc.get("character.name") ?? ""), { icon: "heart" })), tabs, panels);
-  return { el: root, update: () => undefined };
+  // 16:9: her panels or the week editor, picked in the header
+  const setMode = (m: "her" | "week") => {
+    panels.dataset.mode = m;
+    modeSeg.set(m);
+    const tab = tabs.querySelector<HTMLElement>(`[data-id="${m === "week" ? "week" : panels.dataset.panel === "week" ? "profile" : panels.dataset.panel}"]`);
+    if (tab && tab.getAttribute("aria-selected") !== "true") tab.click();
+  };
+  const modeSeg = segmented(
+    [
+      { value: "her" as const, icon: "character", label: t("ui-character-her") },
+      { value: "week" as const, icon: "loop", label: t("ui-character-week") },
+    ],
+    first === "week" ? "week" : "her",
+    (m) => {
+      setMode(m);
+      history.replaceState(null, "", m === "week" ? "#character/week" : "#character");
+    },
+    { cls: "char-mode" },
+  );
+  // portrait tabs pick the mode too
+  tabs.addEventListener("click", () => {
+    const m = panels.dataset.panel === "week" ? "week" : "her";
+    if (panels.dataset.mode !== m) {
+      panels.dataset.mode = m;
+      modeSeg.set(m);
+      history.replaceState(null, "", m === "week" ? "#character/week" : `#character/${panels.dataset.panel}`);
+    }
+  });
+  panels.dataset.mode = first === "week" ? "week" : "her";
+  if (first === "week") week.show(ctx.params.slice(1));
+  const root = h(
+    "div.view.character",
+    viewHead(t("ui-nav-character"), "character", modeSeg, chip(String(doc.get("character.name") ?? ""), { icon: "heart" })),
+    tabs,
+    panels,
+  );
+  return {
+    el: root,
+    update: (p) => {
+      if (p[0] === "week") {
+        setMode("week");
+        week.show(p.slice(1));
+      } else if (p[0] === "day" || p[0] === "album" || p[0] === "profile" || p[0] === "personality") {
+        setMode("her");
+        tabs.querySelector<HTMLElement>(`[data-id="${p[0] === "album" ? "day" : p[0]}"]`)?.click();
+      }
+    },
+  };
 }

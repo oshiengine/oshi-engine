@@ -140,19 +140,19 @@ She keeps a coherent picture of where the user is and whether they are around.
 - [x] Activities and sub-activities can be changed or cancelled on the fly
 - [x] A history of activities, so she can look back at what she did during the day
 
-## Custom day plan
+## 0.13 Custom day plan
 
 The owner shapes her week instead of picking one occupation. What is left open is still generated, the same way for a given seed and date.
 
-- [ ] Her week is a list of blocks edited in the settings UI. Each block has a title, the days it repeats on, a start and end time, a commute before and after it when there is one, her availability (how often she checks the phone and how long her availability windows last), and a prompt she reads while she is in it
-- [ ] Presets to start from: full-time job, part-time job, side hustle, school or university, shift work, gym, classes, family time, free time, sleep. A preset fills in every field and the owner changes what they want
-- [ ] Several at once: a part-time job in the morning and a side hustle in the evening, classes twice a week
-- [ ] Repeats beyond every week: every other week, the first Monday of the month, a date range such as an exam period or a holiday, and one-off changes for a single day
-- [ ] A little randomness per block, so the times move by a few minutes from day to day and a block can be skipped now and then
-- [ ] Each block can name the novel mode scene she is in, instead of matching scenes by activity
-- [ ] The generator fills the rest around the fixed blocks: sleep, meals, chores, evenings out
-- [ ] The week preview in the Character view shows fixed and generated blocks apart, and a click on a block opens it for editing
-- [ ] The current `character.occupation` settings become her first block, so existing installs keep the same week
+- [x] Her week is a list of blocks edited in the settings UI. Each block has a title, the days it repeats on, a start and end time, a commute before and after it when there is one, her availability (how often she checks the phone and how long her availability windows last), and a prompt she reads while she is in it
+- [x] Presets to start from: full-time job, part-time job, side hustle, school or university, shift work, gym, classes, family time, free time, sleep. A preset fills in every field and the owner changes what they want
+- [x] Several at once: a part-time job in the morning and a side hustle in the evening, classes twice a week
+- [x] Repeats beyond every week: every other week, the first Monday of the month, a date range such as an exam period or a holiday, and one-off changes for a single day
+- [x] A little randomness per block, so the times move by a few minutes from day to day and a block can be skipped now and then
+- [x] Each block can name the novel mode scene she is in, instead of matching scenes by activity
+- [x] The generator fills the rest around the fixed blocks: sleep, meals, chores, evenings out
+- [x] The week preview in the Character view shows fixed and generated blocks apart, and a click on a block opens it for editing
+- [x] The current `character.occupation` settings become her first block, so existing installs keep the same week
 
 ## Contact list
 

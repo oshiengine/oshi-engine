@@ -14,6 +14,23 @@ export interface Block {
   label: string;
   /** Part of one of her activities, which takes the plan's place here. */
   planned?: { id: string; title: string; step: number | null; travel: boolean; scene?: string; away: boolean } | null;
+  /** Part of a block of her week; blocks with neither were filled in. */
+  fixed?: { id: string; title: string; travel?: boolean } | null;
+}
+
+/** Where a block comes from, as a class: her week, filled in, or an activity. */
+function srcClass(b: Block): string {
+  return b.planned ? ".pl" : b.fixed ? ".fx" : ".gen";
+}
+
+/** Swatches for the three kinds of blocks. */
+export function planLegend(): HTMLElement {
+  return h(
+    "div.wk-legend",
+    h("span.wk-sw.fx", h("i"), t("ui-week-legend-fixed")),
+    h("span.wk-sw.gen", h("i"), t("ui-week-legend-generated")),
+    h("span.wk-sw.pl", h("i"), t("ui-week-legend-activity")),
+  );
 }
 
 /** Runs of blocks that belong to the same activity: id, title, start, end. */
@@ -55,10 +72,10 @@ export function timeline(plan: Plan, opts: { compact?: boolean; onPick?: (b: Blo
     const s = frac(b.start);
     const d = frac(b.end) - s;
     const el = h(
-      `div.tl-b.act-${b.activity}${b.planned ? ".pl" : ""}`,
+      `div.tl-b.act-${b.activity}${srcClass(b)}`,
       {
         style: { "--s": String(s), "--d": String(d), "--av": String(b.availability) },
-        title: `${fmtTime(b.start, plan.timezone)}–${fmtTime(b.end, plan.timezone)}  ${b.label}  · ${t("ui-availability")} ${Math.round(b.availability * 100)}%`,
+        title: `${fmtTime(b.start, plan.timezone)}–${fmtTime(b.end, plan.timezone)}  ${b.label}${b.fixed ? ` (${b.fixed.title})` : ""}  · ${t("ui-availability")} ${Math.round(b.availability * 100)}%`,
         tabindex: opts.onPick ? "0" : undefined,
       },
       icon(b.activity),
@@ -111,7 +128,7 @@ export function timeline(plan: Plan, opts: { compact?: boolean; onPick?: (b: Blo
  * One row per block: time, icon, label, availability. The current one is
  * marked. Blocks of an activity sit under a heading row with its title.
  */
-export function agenda(plan: Plan, opts: { actHref?: string } = {}): HTMLElement {
+export function agenda(plan: Plan, opts: { actHref?: string; onPick?: (b: Block) => void } = {}): HTMLElement {
   const runs = activityRuns(plan);
   const items: HTMLElement[] = [];
   const rows = plan.blocks.map((b) => {
@@ -127,13 +144,17 @@ export function agenda(plan: Plan, opts: { actHref?: string } = {}): HTMLElement
         ),
       );
     const el = h(
-      `div.ag-row.act-${b.activity}${b.planned ? ".pl" : ""}`,
-      { style: { "--av": String(b.availability) } },
+      `div.ag-row.act-${b.activity}${srcClass(b)}${opts.onPick && !b.planned ? ".pick" : ""}`,
+      { style: { "--av": String(b.availability) }, tabindex: opts.onPick && !b.planned ? "0" : undefined },
       h("span.ag-time", fmtTime(b.start, plan.timezone)),
       h("span.ag-ic", icon(b.activity)),
-      h("span.ag-l", h("b", t(`ui-activity-${b.activity}`)), h("span", b.label)),
+      h("span.ag-l", h("b", b.fixed && !b.fixed.travel ? b.fixed.title : t(`ui-activity-${b.activity}`)), h("span", b.label)),
       meterRow("", b.availability, "ag-av"),
     );
+    if (opts.onPick && !b.planned) {
+      el.addEventListener("click", () => opts.onPick?.(b));
+      el.addEventListener("keydown", (e) => (e as KeyboardEvent).key === "Enter" && opts.onPick?.(b));
+    }
     items.push(el);
     return { el, s: new Date(b.start).getTime(), e: new Date(b.end).getTime() };
   });
