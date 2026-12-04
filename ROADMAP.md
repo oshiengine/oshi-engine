@@ -191,10 +191,10 @@ Her model in novel mode can be a Live2D or a Spine rig taken from a gacha game, 
 
 The engine does not decrypt game files. NIKKE (part of its bundles), Path to Nowhere and Reverse: 1999 encrypt or pack their assets, so their rigs have to be extracted with community tools first.
 
-## Logs and debugging
+## 0.17 Logs and debugging
 
-- [ ] Message log: every message in and out, on every platform and for every user, in one list in the settings UI, filtered by user, platform and chat
-- [ ] Debug mode, off by default: logs everything the engine does (prompts, model answers, tool calls, life and scheduler decisions, the delays it rolls), readable in the settings UI and in the log file. Keys and passwords stay masked
+- [x] Message log: every message in and out, on every platform and for every user, in one list in the settings UI, filtered by user, platform and chat
+- [x] Debug mode, off by default: logs everything the engine does (prompts, model answers, tool calls, life and scheduler decisions, the delays it rolls), readable in the settings UI and in the log file. Keys and passwords stay masked
 
 ## Reliability
 

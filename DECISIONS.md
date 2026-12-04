@@ -364,6 +364,27 @@ v0.8.2 only ships the browser module as 0.7.1. Its fix from after 0.8.0 (pages a
 - Cubism 2 has no call that lists parameter ids, so the preview offers no suggestions for drag there, and drag ranges are taken as ±30 for parameters named like ANGLE and ±1 for the rest.
 - Avatar ids `active`, `runtimes` and `files` are skipped (`-2` is added), since they are routes under `/v1/avatars/`.
 
+## Logs and debugging (0.17)
+
+- The message log is a query over the `messages` table, not a second copy: every message is already there with its chat, sender, role and origin. One index on `(created_at, id)` makes it fast across chats.
+- Engine rows (notes, notices, system text) are listed with `direction: engine` and a dashed mark, and can be hidden. The log is for the owner to see everything, and touch notes or link notices are part of what happened in a chat.
+- Admins see the owner's chats in the log. Admins could already read every chat with `GET /v1/chats/{id}/messages`; only deleting the owner's chats is owner only (0.8.1 fixes). A stricter rule for the log alone would protect nothing.
+- `after` pages list the messages right after a cursor, newest first, so a viewer that polls never skips a burst bigger than the page.
+- No event for incoming messages was added. The views poll with `after` (5 seconds for messages, 2.5 for debug) only while open. A `debug_entry` event would push prompts over the event stream to every admin socket; polling keeps debug data behind owner-only routes.
+- Debug entries go in their own database, `logs/debug.db`, not in `oshi.db`. A large debug log would otherwise grow every backup and share the write lock with replies, and `auto_vacuum = INCREMENTAL` gives deleted space back, which the main database does not do.
+- Size cap: the table and the files each keep at most `logging.debug_max_mb`, oldest first, down to nine tenths of it so pruning does not run on every write. Each entry stores its own size, so the cap counts entries, not pages. Day files are split into parts of an eighth of the cap, so the size cap removes old parts without losing a whole day.
+- Debug mode is owner only to turn on, like `updates.*`: it records everyone's messages and prompts. Admins can still set the age and size caps, which only remove data. Every debug route, reading included, is owner only for the same reason.
+- `PUT /v1/debug` is a shortcut that saves `logging.debug` through the normal settings path, so the switch stays after a restart and the env lock applies (409 when the env file sets it).
+- Every entry about a person or a chat carries their user id and chat id, set from a task-local scope for the work that runs (a turn, a background job, the attachment pass). Model requests made deep inside a turn get the ids without passing them through every function. A reply job carries no user, so the worker looks the person up from the chat, only while debug mode is on.
+- Deleting a chat or a user removes their debug entries from the table and rewrites the day files without them, ahead of the Privacy milestone's per-person delete.
+- Nothing is collected while debug mode is off: every call site asks `when_on()` before building a body, and the model wrapper passes calls through. Writing is a bounded channel (4096) to one writer thread; a full channel drops the entry and counts it in `dropped`. A reply never waits on the debug log.
+- Model requests are recorded by wrapping each route's provider, so every caller (turn, notes, appraisal, planning, vision) is covered without touching it. The prompt is the request the engine built, before the HTTP layer adds headers, so the provider key is never in it. Images are named with their size instead of copied.
+- A streamed request that the watcher cuts off is still recorded, with the text so far and `stopped`, from the recorder's `Drop`.
+- One masking function runs in the writer before the table and the file get the same entry. Known values come from the config (provider keys and headers), the calendars (passwords and iCalendar links, which are secret addresses) and the modules (secret settings such as bot tokens), refreshed when any of them is saved. Shapes catch the rest. Masking known values first means a key in an odd place is still caught.
+- Prose stays readable: "basic" and "token" followed by a word are not masked, only header lines, `Bearer` with a long value and the other key shapes. Bodies keep numbers such as `max_tokens` and `prompt_tokens`; only keys named like secrets are blanked.
+- What she decides is logged where it is decided, but only at points the code already passes: queued jobs (with the roll and inputs behind the delay), the pick-up, presence, initiative, her day and week once a day, activity changes, the event roll and planning, route lookups and the cache, touches and the contacts read from a conversation. Functions that are called many times a tick (block lookups, window checks) are left out; the daily plan entry holds what they would show.
+- Kinds are `<group>.<what>` so filters work on a whole group (`llm`) or one kind (`llm.request`), and the UI lists groups with counts.
+
 ## For the owner to do by hand
 
 - Dokploy services made with 0.9.0 or earlier: in the Domains tab, change each domain's service from `engine` to `oshi-engine`, then deploy.

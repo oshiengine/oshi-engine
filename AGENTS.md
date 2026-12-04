@@ -83,6 +83,7 @@ cargo run -p oshi-cli -- serve --home /tmp/oshi
 | Novel mode: scenes, positions | `docs/novel.md`, `crates/oshi-runtime/src/novel.rs`, `scenes.rs`, `crates/oshi-api/src/routes/novel.rs`, `modules/novel` |
 | Avatars: Live2D and Spine import, runtimes, `act`, touch, the preview | `docs/novel.md` (Avatars), `crates/oshi-runtime/src/avatar/`, `crates/oshi-api/src/routes/avatars.rs`, `modules/novel/web/src/avatar.ts` |
 | Guardrails | `docs/watcher.md`, `crates/oshi-watcher` |
+| Message log, debug mode, masking, debug caps | `docs/logs.md`, `crates/oshi-core/src/debug.rs`, `crates/oshi-runtime/src/debug.rs`, `crates/oshi-llm/src/traced.rs`, `crates/oshi-store/src/debug_log.rs`, `crates/oshi-api/src/routes/logs.rs`, `frontend/src/views/messages.ts`, `debug.ts` |
 | Web search and page reading | `docs/browser.md`, `modules/browser` |
 | Calendars, follow-ups, her schedule feed | `docs/calendar.md`, `crates/oshi-calendar`, `crates/oshi-runtime/src/calendar.rs` |
 | Places, travel times, trips between scenes | `docs/travel.md`, `crates/oshi-travel`, `crates/oshi-runtime/src/travel.rs`, `frontend/src/views/places.ts` |

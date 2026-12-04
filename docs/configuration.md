@@ -29,7 +29,7 @@ What a save does to work that is already running:
 - `character`: her plan, presence, availability windows and novel scene follow at once. `character.week` is saved whole: the list in a save replaces the one before, and the routes in `api.md` (Her week) change one block by sending the whole list.
 - `life.activity_history_days`: the next cleanup, every four hours of life ticks, uses the new value.
 - `life.events`, `life.events_per_week`, `life.max_events_per_week`: the next roll uses them. A roll already made today stays; events already planned stay too.
-- `logging`: the level and the log file switch at once. `RUST_LOG`, when set, wins over `logging.level`.
+- `logging`: the level and the log file switch at once. `RUST_LOG`, when set, wins over `logging.level`. `logging.debug` turns debug mode on or off at once (owner only, `logs.md`); `debug_days` and `debug_max_mb` apply at the writer's next check and at the hourly pass of the life tick.
 - `server`: CORS, `serve_ui` and the UI domains read the config on every request.
 - `auth`: the next login gets the new session length; the failed-login limits apply to the next attempt. Sessions already handed out keep their expiry.
 - `modules`, `updates`: handed to the module manager and the updater.
@@ -327,6 +327,9 @@ health_timeout_secs = 60
 [logging]
 level = "info"
 file = true
+debug = false                    # debug mode: prompts, answers, tool calls, her decisions (owner only)
+debug_days = 7                   # debug entries older than this go
+debug_max_mb = 100               # the debug table and the debug files each keep at most this much
 ```
 
 ## Per-user features

@@ -51,7 +51,7 @@ prompts/engine/*.md       overrides for assets/prompts/engine
 prompts/models/*.toml     overrides and additions for model profiles
 modules/<id>/             installed versions (UI parts included), state.json, settings.json, data/
 backups/                  pre-update backups
-logs/                     engine and module logs
+logs/                     engine and module logs; debug.db and debug-<date>.jsonl in debug mode (logs.md)
 run/                      update marker, staged binaries, setup-code until the first login
 bin/oshi                  Docker only: core binary written by the updater
 ```
