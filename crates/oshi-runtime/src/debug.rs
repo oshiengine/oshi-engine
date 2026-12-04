@@ -96,11 +96,13 @@ static PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
         ),
         // Engine API keys and login sessions: oshi_<prefix>_<secret>
         p(r"\boshi_([0-9a-f]{12})_[0-9A-Za-z_-]{8,}", "oshi_${1}_••••"),
-        // Authorization header values
+        // Authorization header values. Plain words after "basic" or
+        // "token" in prose stay; a header line or a bearer value goes.
         p(
-            r"(?i)\b(bearer|basic|token)\s+[A-Za-z0-9._~+/=-]{8,}",
-            "${1} ••••",
+            r#"(?i)\b(authorization|proxy-authorization)(["']?\s*[:=]\s*["']?)[^"'\r\n,}]+"#,
+            "${1}${2}••••",
         ),
+        p(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{16,}", "${1} ••••"),
         // OpenAI, OpenRouter, Anthropic style keys
         p(r"\bsk-[A-Za-z0-9_-]{12,}", "sk-••••"),
         // Google API keys
@@ -203,9 +205,20 @@ pub fn known_secrets(cfg: &EngineConfig, env: &EnvVars) -> Vec<String> {
         out.extend(p.api_key.clone().filter(|k| !k.is_empty()));
         out.extend(p.headers.values().filter(|v| !v.is_empty()).cloned());
     }
+    out
+}
+
+/// Every known secret once, longer first, so a key that contains another
+/// is masked whole.
+fn merge_secrets(lists: &BTreeMap<String, Vec<String>>) -> Vec<String> {
+    let mut out: Vec<String> = lists
+        .values()
+        .flatten()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
     out.sort();
     out.dedup();
-    // Longer first, so a key that contains another is masked whole.
     out.sort_by_key(|s| std::cmp::Reverse(s.len()));
     out
 }
@@ -250,7 +263,9 @@ pub fn debug_files(dir: &Path) -> Vec<(PathBuf, NaiveDate, u32, u64)> {
 
 /// What the writer and the routes share.
 pub(crate) struct Shared {
-    pub secrets: RwLock<Vec<String>>,
+    /// Known secret values by where they come from: `config`, `calendars`,
+    /// `modules`.
+    pub secrets: RwLock<BTreeMap<String, Vec<String>>>,
     pub days: std::sync::atomic::AtomicU32,
     pub max_bytes: std::sync::atomic::AtomicU64,
     /// The writer and a purge or clear take turns on the files.
@@ -422,7 +437,7 @@ impl DebugState {
     pub fn start(paths: &DataPaths, clock: SharedClock, cfg: &LoggingConfig) -> Self {
         let log = DebugLog::new(clock.clone());
         let shared = Arc::new(Shared {
-            secrets: RwLock::new(Vec::new()),
+            secrets: RwLock::new(BTreeMap::new()),
             days: std::sync::atomic::AtomicU32::new(cfg.debug_days),
             max_bytes: std::sync::atomic::AtomicU64::new(cfg.debug_max_mb.saturating_mul(1 << 20)),
             files: Mutex::new(()),
@@ -456,7 +471,7 @@ impl DebugState {
     pub fn apply(&self, cfg: &EngineConfig, env: &EnvVars) {
         let was = self.log.is_on();
         if let Ok(mut s) = self.shared.secrets.write() {
-            *s = known_secrets(cfg, env);
+            s.insert("config".into(), known_secrets(cfg, env));
         }
         self.shared
             .days
@@ -492,7 +507,11 @@ fn writer(db: DebugDb, shared: Arc<Shared>, rx: Receiver<DebugEntry>) {
                 Err(_) => break,
             }
         }
-        let known = shared.secrets.read().map(|s| s.clone()).unwrap_or_default();
+        let known = shared
+            .secrets
+            .read()
+            .map(|s| merge_secrets(&s))
+            .unwrap_or_default();
         for e in &mut batch {
             mask_entry(e, &known);
         }
@@ -583,6 +602,17 @@ impl Engine {
         why: &str,
         detail: impl FnOnce() -> Value,
     ) {
+        self.queue_for(None, job, why, detail)
+    }
+
+    /// [`Self::queue`] for a job about `user`, which a reply job does not name.
+    pub(crate) fn queue_for(
+        &self,
+        user: Option<UserId>,
+        job: crate::scheduler::Job,
+        why: &str,
+        detail: impl FnOnce() -> Value,
+    ) {
         use crate::scheduler::Pushed;
         let now = self.now();
         let Some(d) = self.inner.debug.log.when_on().cloned() else {
@@ -590,7 +620,10 @@ impl Engine {
             return;
         };
         let mut body = job.debug_json(now);
-        let (chat, user, name) = (job.chat_id, job.user(), job.kind_name());
+        let (chat, name) = (job.chat_id, job.kind_name());
+        let user = user
+            .or(job.user())
+            .or_else(|| chat.and_then(|c| self.session_user(c)));
         let wait = (job.not_before - now).num_milliseconds().max(0) as f64 / 1000.0;
         body["why"] = json!(why);
         body["detail"] = detail();
@@ -622,6 +655,61 @@ impl Engine {
             }
         };
         d.record(k, user, chat, summary, body);
+    }
+
+    /// Secret values the engine does not hold in its config, such as the
+    /// settings modules keep. Replaces what `source` gave before.
+    pub fn set_debug_secrets(&self, source: &str, values: Vec<String>) {
+        if let Ok(mut s) = self.inner.debug.shared.secrets.write() {
+            s.insert(source.to_string(), values);
+        }
+    }
+
+    /// Calendar passwords and calendar links (a Google secret address is
+    /// a password in a URL), read again after a calendar is saved.
+    pub(crate) async fn refresh_calendar_secrets(&self) {
+        let list = self
+            .inner
+            .db
+            .call(|c| oshi_store::calendar::list_sources(c, None))
+            .await
+            .unwrap_or_default();
+        let mut values = Vec::new();
+        for c in list {
+            values.push(c.secret);
+            if c.kind == "ics" {
+                values.push(c.url);
+            }
+        }
+        self.set_debug_secrets("calendars", values);
+    }
+
+    /// The person of a chat with an open session.
+    fn session_user(&self, chat: ChatId) -> Option<UserId> {
+        self.inner
+            .sessions
+            .lock()
+            .ok()
+            .and_then(|s| s.get(&chat).and_then(|s| s.chat.user_id))
+    }
+
+    /// Who a job is about, for its debug entries: the person it names, or
+    /// the person of its chat.
+    pub(crate) async fn job_user(&self, job: &crate::scheduler::Job) -> Option<UserId> {
+        if let Some(u) = job.user() {
+            return Some(u);
+        }
+        let chat = job.chat_id?;
+        if let Some(u) = self.session_user(chat) {
+            return Some(u);
+        }
+        self.inner
+            .db
+            .call(move |c| oshi_store::chats::get(c, &chat))
+            .await
+            .ok()
+            .flatten()
+            .and_then(|c| c.user_id)
     }
 
     fn debug_db(&self) -> Result<DebugDb> {
@@ -715,17 +803,21 @@ impl Engine {
         rows.max(lines)
     }
 
-    /// Applies the age and size caps now. The writer does it as it goes;
-    /// the life tick calls this so old entries go while debug mode is off.
-    pub(crate) async fn debug_prune(&self) {
+    /// Applies the age and size caps now and returns the entries and
+    /// files removed. The writer does it as it goes; the life tick calls
+    /// this so old entries go while debug mode is off.
+    pub async fn debug_prune(&self) -> usize {
         let Ok(db) = self.debug_db() else {
-            return;
+            return 0;
         };
         let shared = self.inner.debug.shared.clone();
-        match tokio::task::spawn_blocking(move || prune(&db, &shared)).await {
-            Ok(0) | Err(_) => {}
-            Ok(n) => tracing::debug!(n, "old debug entries removed"),
+        let n = tokio::task::spawn_blocking(move || prune(&db, &shared))
+            .await
+            .unwrap_or(0);
+        if n > 0 {
+            tracing::debug!(n, "old debug entries removed");
         }
+        n
     }
 
     /// On the life tick, once a day in debug mode: her plan for today and

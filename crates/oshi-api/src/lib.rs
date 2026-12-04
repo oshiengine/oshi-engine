@@ -58,6 +58,7 @@ impl ApiState {
 /// and after every module change. Their browser clients post as users.
 fn follow_ui_platforms(engine: &Engine, modules: &Arc<ModuleManager>) {
     sync_ui_platforms(engine, modules);
+    sync_module_secrets(engine, modules);
     let Ok(rt) = tokio::runtime::Handle::try_current() else {
         return;
     };
@@ -67,8 +68,15 @@ fn follow_ui_platforms(engine: &Engine, modules: &Arc<ModuleManager>) {
         while rx.changed().await.is_ok() {
             let Some(m) = modules.upgrade() else { break };
             sync_ui_platforms(&engine, &m);
+            sync_module_secrets(&engine, &m);
         }
     });
+}
+
+/// Module secrets (bot tokens, API keys) the debug log masks wherever
+/// they show up.
+pub(crate) fn sync_module_secrets(engine: &Engine, modules: &ModuleManager) {
+    engine.set_debug_secrets("modules", modules.secret_values());
 }
 
 /// Platforms of UI-only modules, and what their extensions let clients

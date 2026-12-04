@@ -1105,6 +1105,32 @@ impl ModuleManager {
         Ok(prev)
     }
 
+    /// The values of every secret setting of every installed module, env
+    /// values included. For masking, never to show.
+    pub fn secret_values(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for st in installed_ids(&self.paths)
+            .into_iter()
+            .filter_map(|id| load_state(&self.paths, &id).ok().flatten())
+        {
+            let Ok(man) = Manifest::load(&st.dir(&self.paths)) else {
+                continue;
+            };
+            let Ok(eff) = self.settings(&st.id, false) else {
+                continue;
+            };
+            for (k, spec) in &man.settings {
+                if spec.secret
+                    && let Some(v) = eff.get(k).and_then(|v| v.as_str())
+                    && !v.trim().is_empty()
+                {
+                    out.push(v.to_string());
+                }
+            }
+        }
+        out
+    }
+
     /// Settings with defaults filled. With `mask_secrets`, set secrets
     /// read as [`SECRET_MASK`].
     pub fn settings(&self, id: &str, mask_secrets: bool) -> Result<Value> {

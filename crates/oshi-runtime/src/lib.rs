@@ -406,6 +406,7 @@ impl Engine {
         engine.load_her().await?;
         engine.restore_phone().await?;
         engine.load_presence().await?;
+        engine.refresh_calendar_secrets().await;
         tokio::spawn(turn::worker(engine.clone()));
         tokio::spawn(life::ticker(engine.clone()));
         tokio::spawn(background::worker(engine.clone(), bg_rx));

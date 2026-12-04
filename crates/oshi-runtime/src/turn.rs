@@ -52,8 +52,12 @@ pub(crate) async fn worker(engine: Engine) {
             Some(job) => {
                 engine.inner.scheduler.set_busy(true);
                 let label = format!("{:?}", job.kind);
-                let (chat, user, name) = (job.chat_id, job.user(), job.kind_name());
+                let (chat, name) = (job.chat_id, job.kind_name());
                 let debug = engine.debug_log();
+                let user = match debug.is_on() {
+                    true => engine.job_user(&job).await,
+                    false => job.user(),
+                };
                 let started = std::time::Instant::now();
                 if let Some(d) = debug.when_on() {
                     let waited = (now - job.created_at).num_milliseconds().max(0) as f64 / 1000.0;

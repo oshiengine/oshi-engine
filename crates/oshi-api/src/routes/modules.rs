@@ -229,6 +229,7 @@ pub async fn put_settings(
 ) -> ApiResult<Json<Value>> {
     auth.require(Scope::ModulesManage)?;
     let v = s.modules.set_settings(&id, patch).await?;
+    crate::sync_module_secrets(&s.engine, &s.modules);
     s.engine.events().publish(
         Audience::Module(id.clone()),
         EngineEvent::ModuleSettingsChanged { module_id: id },

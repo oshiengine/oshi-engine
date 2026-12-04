@@ -178,6 +178,7 @@ impl Engine {
                 store::insert_source(c, &row)
             })
             .await?;
+        self.refresh_calendar_secrets().await;
         // An iCalendar link that cannot be read is still saved, with the
         // error, so the person sees what is wrong in place.
         let _ = self.sync_calendar(&src.id).await;
@@ -224,6 +225,7 @@ impl Engine {
             .db
             .call(move |c| store::update_source(c, &row))
             .await?;
+        self.refresh_calendar_secrets().await;
         if s.enabled {
             let _ = self.sync_calendar(&s.id).await;
         }

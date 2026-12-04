@@ -432,7 +432,8 @@ impl Engine {
         if is_novel(platform) {
             // Face to face: a moment to take it in, then she answers.
             let ms = 800.0 + roll * 2200.0;
-            self.queue(
+            self.queue_for(
+                Some(uid),
                 Job {
                     chat_id: Some(chat_id),
                     platform: Some(platform.clone()),
@@ -452,7 +453,8 @@ impl Engine {
             // of her: only the moment it takes to read it.
             let ms = 1000.0 + roll * 2000.0;
             let window = self.window(platform);
-            self.queue(
+            self.queue_for(
+                Some(uid),
                 Job {
                     chat_id: Some(chat_id),
                     platform: Some(platform.clone()),
@@ -496,7 +498,8 @@ impl Engine {
             not_before: now + delay,
             on_presence: !online,
         };
-        self.queue(
+        self.queue_for(
+            Some(uid),
             job,
             if online {
                 "she is online"

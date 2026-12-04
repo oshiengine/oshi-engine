@@ -134,12 +134,13 @@ pub async fn switch(
     Json(b): Json<Switch>,
 ) -> ApiResult<Json<Value>> {
     owner(&auth)?;
-    let applied = s.engine.set_debug(b.enabled).await?;
-    if applied.locked_ignored.iter().any(|k| k == "logging.debug") {
+    let locked = s.engine.locked_settings();
+    if locked.contains_key("logging.debug") || locked.contains_key("logging") {
         return Err(ApiError(Error::conflict(
             "debug mode is set in the env file; change OSHI_LOGGING__DEBUG there",
         )));
     }
+    s.engine.set_debug(b.enabled).await?;
     to_json(s.engine.debug_status().await?)
 }
 
