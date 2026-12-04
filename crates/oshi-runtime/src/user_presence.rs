@@ -199,13 +199,22 @@ impl Engine {
             p.shown = self.presence_shown(&p.platform);
             tracing::debug!(user = %c.user, platform = %p.platform, state = p.state.as_str(), "user presence");
             if let Some(d) = self.inner.debug.log.when_on() {
+                let uid = c.user;
+                let name = self
+                    .inner
+                    .db
+                    .call(move |conn| oshi_store::users::get(conn, &uid))
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|u| u.display_name)
+                    .unwrap_or_else(|| uid.to_string());
                 d.record(
                     oshi_core::debug::kind::USER_PRESENCE,
                     Some(c.user),
                     None,
                     format!(
-                        "{} on {}: {} to {}",
-                        c.user,
+                        "{name} on {}: {} to {}",
                         p.platform,
                         c.from.as_str(),
                         p.state.as_str()

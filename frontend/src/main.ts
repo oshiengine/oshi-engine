@@ -22,7 +22,7 @@ import { loginScreen, setupScreen } from "./views/auth";
 const app = document.getElementById("app")!;
 
 function visiblePages(): Page[] {
-  return PAGES.filter((p) => (p.admin ? levelAtLeast("admin") : !p.scope || can(p.scope)));
+  return PAGES.filter((p) => (p.owner ? levelAtLeast("owner") : p.admin ? levelAtLeast("admin") : !p.scope || can(p.scope)));
 }
 
 const PART_ICON: Record<string, string> = { chat: "chat", novel: "novel" };

@@ -5,8 +5,10 @@ import { activities } from "./activities";
 import { avatars } from "./avatars";
 import { character } from "./character";
 import { contacts } from "./contacts";
+import { debug } from "./debug";
 import { keys } from "./keys";
 import { memory } from "./memory";
+import { messages } from "./messages";
 import { models } from "./models";
 import { modules } from "./modules";
 import { overview } from "./overview";
@@ -23,6 +25,8 @@ export interface Page {
   /** Scope the key needs to see the view. */
   scope?: string;
   admin?: boolean;
+  /** Only the owner sees it. */
+  owner?: boolean;
   /** In the bottom tab bar on portrait screens; the rest go under "more". */
   primary?: boolean;
   view: View;
@@ -41,6 +45,8 @@ export const PAGES: Page[] = [
   { id: "modules", icon: "modules", label: "ui-nav-modules", scope: "modules:read", view: modules },
   { id: "keys", icon: "keys", label: "ui-nav-access", scope: "keys:manage", view: keys },
   { id: "updates", icon: "updates", label: "ui-nav-updates", scope: "system:update", view: updates },
+  { id: "messages", icon: "log", label: "ui-nav-messages", admin: true, view: messages },
   { id: "watcher", icon: "watcher", label: "ui-nav-watcher", admin: true, view: watcher },
+  { id: "debug", icon: "bug", label: "ui-nav-debug", owner: true, view: debug },
   { id: "settings", icon: "settings", label: "ui-nav-settings", scope: "settings:read", view: settings },
 ];
