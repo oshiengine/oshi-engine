@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use oshi_core::config::{LlmConfig, ModelRoute, ProviderConfig, ProviderKind};
+use oshi_core::debug::DebugLog;
 use oshi_core::env::EnvVars;
 use oshi_core::{Error, Result};
 
@@ -11,6 +12,7 @@ use crate::handle::{EmbeddingHandle, ModelHandle, TranscriptionHandle};
 use crate::openai::OpenAiCompatible;
 use crate::profile::ProfileSet;
 use crate::provider::{ChatProvider, TranscriptionProvider};
+use crate::traced::{Traced, TracedStt};
 
 /// A built provider client and what it was built from.
 #[derive(Clone)]
@@ -34,6 +36,8 @@ pub struct LlmRouter {
     /// Transcribes voice messages, when configured.
     pub transcription: Option<TranscriptionHandle>,
     clients: BTreeMap<String, Client>,
+    /// Debug mode: requests of every route go to this log while it is on.
+    debug: Option<DebugLog>,
 }
 
 impl std::fmt::Debug for LlmRouter {
@@ -141,7 +145,39 @@ impl LlmRouter {
     /// A router for a changed config. Providers whose settings did not
     /// change keep their client.
     pub fn rebuild(&self, cfg: &LlmConfig, profiles: &ProfileSet, env: &EnvVars) -> Result<Self> {
-        Self::build(cfg, profiles, env, Some(&self.clients))
+        let built = Self::build(cfg, profiles, env, Some(&self.clients))?;
+        Ok(match &self.debug {
+            Some(log) => built.with_debug(log.clone()),
+            None => built,
+        })
+    }
+
+    /// The same routes with each request written to `log` while debug mode
+    /// is on. Kept by [`Self::rebuild`].
+    pub fn with_debug(mut self, log: DebugLog) -> Self {
+        if self.debug.is_some() {
+            return self;
+        }
+        let wrap = |h: &mut ModelHandle, route: &'static str| {
+            h.provider = Arc::new(Traced {
+                inner: h.provider.clone(),
+                route,
+                log: log.clone(),
+            });
+        };
+        wrap(&mut self.chat, "chat");
+        wrap(&mut self.background, "background");
+        if let Some(v) = self.vision.as_mut() {
+            wrap(v, "vision");
+        }
+        if let Some(t) = self.transcription.as_mut() {
+            t.provider = Arc::new(TracedStt {
+                inner: t.provider.clone(),
+                log: log.clone(),
+            });
+        }
+        self.debug = Some(log);
+        self
     }
 
     fn build(
@@ -201,6 +237,7 @@ impl LlmRouter {
             vision,
             transcription,
             clients: providers.built,
+            debug: None,
         })
     }
 

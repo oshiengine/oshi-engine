@@ -468,6 +468,33 @@ impl Engine {
 
     /// One GET to the router; the JSON text, or why not.
     async fn router_get(&self, url: url::Url) -> Result<String> {
+        let started = std::time::Instant::now();
+        let shown = url.clone();
+        let out = self.router_get_now(url).await;
+        if let Some(d) = self.inner.debug.log.when_on() {
+            let took = started.elapsed().as_millis() as u64;
+            let (what, body) = match &out {
+                Ok(b) => (
+                    format!("{} bytes", b.len()),
+                    serde_json::json!({ "url": shown.as_str(), "ms": took, "bytes": b.len() }),
+                ),
+                Err(e) => (
+                    format!("failed: {e}"),
+                    serde_json::json!({ "url": shown.as_str(), "ms": took, "error": e.to_string() }),
+                ),
+            };
+            d.record(
+                oshi_core::debug::kind::TRAVEL,
+                None,
+                None,
+                format!("router {}: {what} ({took} ms)", shown.path()),
+                body,
+            );
+        }
+        out
+    }
+
+    async fn router_get_now(&self, url: url::Url) -> Result<String> {
         let cfg = self.config().travel;
         if !self.take_request().await? {
             return Err(Error::rate_limited("too many lookups today"));
@@ -553,21 +580,38 @@ impl Engine {
                 .ok()
                 .filter(|p| p.fresh(now, cfg.cache_days))
         };
+        let note = |what: &str| {
+            if let Some(d) = self.inner.debug.log.when_on() {
+                d.record(
+                    oshi_core::debug::kind::TRAVEL,
+                    None,
+                    None,
+                    format!("route {what}"),
+                    serde_json::json!({ "from": from, "to": to, "slot": slot, "key": k,
+                                        "need_transit": need_transit, "lookup": lookup,
+                                        "kept_for_pair": kept.len() }),
+                );
+            }
+        };
         if let Some(p) = kept
             .iter()
             .find(|(kk, _)| *kk == k)
             .and_then(|(_, v)| fresh(v))
         {
+            note("kept for this half hour");
             return Ok(p.planned(slot));
         }
         if !need_transit && let Some(p) = kept.iter().find_map(|(_, v)| fresh(v)) {
+            note("kept for another time, without transit");
             let mut planned = p.planned(slot);
             planned.transit.clear();
             return Ok(planned);
         }
         if !lookup {
+            note("not kept, no lookup allowed");
             return Err(Error::unavailable("no kept route"));
         }
+        note("not kept, looking it up");
         let base = cfg
             .router()
             .ok_or_else(|| Error::unavailable("lookups are off"))?;

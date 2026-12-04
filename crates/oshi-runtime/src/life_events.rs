@@ -769,6 +769,29 @@ impl Engine {
             capped = roll.capped,
             "event roll"
         );
+        if let Some(d) = self.inner.debug.log.when_on() {
+            d.record(
+                oshi_core::debug::kind::EVENT_ROLL,
+                None,
+                None,
+                format!(
+                    "event roll {}: chance {:.3}, draw {:.3}: {}",
+                    roll.date,
+                    roll.chance,
+                    roll.draw,
+                    if roll.plan {
+                        "she plans one"
+                    } else if roll.capped {
+                        "the weekly cap holds her back"
+                    } else {
+                        "nothing today"
+                    }
+                ),
+                serde_json::json!({ "roll": roll, "load": {
+                    "planned": load.planned, "recent": load.recent, "mood": load.mood,
+                } }),
+            );
+        }
         if roll.plan {
             let _ = self
                 .inner
@@ -909,6 +932,41 @@ impl Engine {
     /// against her free time and her contacts, and keeps it as one of her
     /// activities. A plan that does not fit is dropped and recorded.
     pub async fn plan_event(&self, trigger: PlanTrigger) -> Result<PlanOutcome> {
+        let out = self.plan_event_now(trigger).await;
+        if let Some(d) = self.inner.debug.log.when_on() {
+            let by = match trigger {
+                PlanTrigger::Roll(day) => format!("the roll of {day}"),
+                PlanTrigger::Owner => "the owner".to_string(),
+            };
+            let (summary, body) = match &out {
+                Ok(o) => match (&o.event, &o.dropped) {
+                    (Some(e), _) => (
+                        format!("event planned after {by}: {}", e.activity.title),
+                        serde_json::to_value(o).unwrap_or_default(),
+                    ),
+                    (None, Some(why)) => (
+                        format!("event dropped after {by}: {why}"),
+                        serde_json::to_value(o).unwrap_or_default(),
+                    ),
+                    _ => (format!("no event after {by}"), serde_json::Value::Null),
+                },
+                Err(e) => (
+                    format!("event planning failed after {by}: {e}"),
+                    serde_json::json!({ "error": e.to_string() }),
+                ),
+            };
+            d.record(
+                oshi_core::debug::kind::EVENT_PLAN,
+                None,
+                None,
+                summary,
+                body,
+            );
+        }
+        out
+    }
+
+    async fn plan_event_now(&self, trigger: PlanTrigger) -> Result<PlanOutcome> {
         let _one = self.inner.events.planning.lock().await;
         let cfg = self.config();
         let now = self.now().trunc_subsecs(0);

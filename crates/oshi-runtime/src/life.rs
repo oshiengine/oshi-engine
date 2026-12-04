@@ -129,7 +129,20 @@ pub(crate) fn queue_initiative(
         on_presence: false,
     };
     scheduled.push(job.clone());
-    engine.inner.scheduler.push(job);
+    engine.queue(
+        job,
+        &format!("she writes first: {}", reason.as_str()),
+        || {
+            serde_json::json!({
+                "roll": ctx.roll,
+                "relationship": ctx.relationship,
+                "last_interaction": ctx.last_interaction,
+                "last_initiative": ctx.last_initiative,
+                "initiatives_today": ctx.initiatives_today,
+                "mood": ctx.emotion.describe(),
+            })
+        },
+    );
 }
 
 pub(crate) async fn note_initiative(
@@ -242,6 +255,8 @@ async fn tick(engine: &Engine, tick_secs: u64, n: u64) -> Result<TickReport> {
         engine.set_emotion_state(s);
     }
 
+    // Debug mode: her plan for the day, once.
+    engine.debug_day(now);
     // Activities start, move on to their next part and end.
     engine.activity_tick(now).await;
     // Her events: invites close when they start, she notes how they went.
@@ -295,10 +310,11 @@ async fn tick(engine: &Engine, tick_secs: u64, n: u64) -> Result<TickReport> {
     if n.is_multiple_of(30) {
         let _ = engine.inner.background.send(BackgroundJob::Backfill);
     }
-    if n.is_multiple_of(60)
-        && let Err(e) = engine.prune_media().await
-    {
-        tracing::warn!(error = %e, "media retention failed");
+    if n.is_multiple_of(60) {
+        if let Err(e) = engine.prune_media().await {
+            tracing::warn!(error = %e, "media retention failed");
+        }
+        engine.debug_prune().await;
     }
     if n.is_multiple_of(240) {
         match engine.prune_activities(now).await {
@@ -407,7 +423,10 @@ async fn presence(engine: &Engine, now: DateTime<Utc>, scheduled: &mut Vec<Job>)
                         on_presence: false,
                     };
                     scheduled.push(job.clone());
-                    engine.inner.scheduler.push(job);
+                    engine.queue(job, "she has to go and says goodbye", || {
+                        serde_json::json!({ "reason": reason, "back": back,
+                                            "planned": planned, "window_ended": ended })
+                    });
                 }
             }
             if let Ok(mut m) = engine.inner.presence.lock() {
@@ -469,6 +488,15 @@ async fn go_offline(engine: &Engine, platform: &Platform, until: DateTime<Utc>, 
         })
         .unwrap_or(false);
     engine.close_window(platform).await;
+    if changed && let Some(d) = engine.debug_log().when_on() {
+        d.record(
+            oshi_core::debug::kind::PRESENCE,
+            None,
+            None,
+            format!("offline on {platform} until {} ({activity})", until.format("%H:%M")),
+            serde_json::json!({ "platform": platform, "online": false, "until": until, "activity": activity }),
+        );
+    }
     if changed {
         engine.inner.bus.publish(
             Audience::Platform(platform.clone()),
@@ -561,6 +589,25 @@ async fn initiative(
         } = life.initiative(&ctx)
         {
             tracing::info!(user = %u.display_name, ?reason, probability, "she decided to write first");
+            if let Some(d) = engine.debug_log().when_on() {
+                d.record(
+                    oshi_core::debug::kind::INITIATIVE,
+                    Some(u.id),
+                    None,
+                    format!(
+                        "she writes first to {} ({}, p {probability:.3}, roll {roll:.3})",
+                        u.display_name,
+                        reason.as_str()
+                    ),
+                    serde_json::json!({
+                        "reason": reason.as_str(),
+                        "probability": probability,
+                        "roll": roll,
+                        "hazard_per_hour": life.hazard_per_hour(&ctx),
+                        "tick_seconds": tick_secs,
+                    }),
+                );
+            }
             queue_initiative(engine, scheduled, &ctx, u.id, reason);
         }
     }

@@ -314,6 +314,35 @@ impl Engine {
 
         // 3. group chats: only answer when addressed
         let addressed = chat.kind == ChatKind::Private || msg.addressed;
+        if let Some(d) = self.inner.debug.log.when_on() {
+            d.record(
+                oshi_core::debug::kind::INBOUND,
+                Some(user.id),
+                Some(chat.id),
+                format!(
+                    "{} on {}: {} chars{}{}",
+                    user.display_name,
+                    msg.platform,
+                    msg.text.chars().count(),
+                    if attachments.is_empty() {
+                        String::new()
+                    } else {
+                        format!(", {} attachments", attachments.len())
+                    },
+                    if addressed { "" } else { ", not addressed" }
+                ),
+                serde_json::json!({
+                    "message_id": stored.id,
+                    "platform": msg.platform,
+                    "chat_kind": chat.kind,
+                    "addressed": addressed,
+                    "attachments": attachments.len(),
+                    "external_id": msg.external_id,
+                    "sent_at": msg.sent_at,
+                    "in_front": meta.get("in_front").is_some(),
+                }),
+            );
+        }
         if !addressed {
             return Ok(accepted);
         }
@@ -368,7 +397,10 @@ impl Engine {
                 meta,
                 reply,
             };
-            tokio::spawn(async move { engine.finish_attachments(job).await });
+            let scope = self.debug_scope(Some(user.id), Some(chat.id), "attachments");
+            tokio::spawn(oshi_core::debug::scoped(scope, async move {
+                engine.finish_attachments(job).await
+            }));
             return Ok(accepted);
         }
         if !reply || self.attachments_pending(&chat.id) {
@@ -400,30 +432,43 @@ impl Engine {
         if is_novel(platform) {
             // Face to face: a moment to take it in, then she answers.
             let ms = 800.0 + roll * 2200.0;
-            self.inner.scheduler.push(Job {
-                chat_id: Some(chat_id),
-                platform: Some(platform.clone()),
-                kind: JobKind::Reply,
-                priority: rel.preference() + 1.0,
-                created_at: now,
-                not_before: now + chrono::Duration::milliseconds(ms as i64),
-                on_presence: false,
-            });
+            self.queue(
+                Job {
+                    chat_id: Some(chat_id),
+                    platform: Some(platform.clone()),
+                    kind: JobKind::Reply,
+                    priority: rel.preference() + 1.0,
+                    created_at: now,
+                    not_before: now + chrono::Duration::milliseconds(ms as i64),
+                    on_presence: false,
+                },
+                "face to face in novel mode",
+                || serde_json::json!({ "roll": roll, "relationship": rel }),
+            );
             return Ok(());
         }
         if self.window(platform).is_some() || self.in_front(uid).await {
             // She is at the phone, or saw them type it standing in front
             // of her: only the moment it takes to read it.
             let ms = 1000.0 + roll * 2000.0;
-            self.inner.scheduler.push(Job {
-                chat_id: Some(chat_id),
-                platform: Some(platform.clone()),
-                kind: JobKind::Reply,
-                priority: rel.preference(),
-                created_at: now,
-                not_before: now + chrono::Duration::milliseconds(ms as i64),
-                on_presence: false,
-            });
+            let window = self.window(platform);
+            self.queue(
+                Job {
+                    chat_id: Some(chat_id),
+                    platform: Some(platform.clone()),
+                    kind: JobKind::Reply,
+                    priority: rel.preference(),
+                    created_at: now,
+                    not_before: now + chrono::Duration::milliseconds(ms as i64),
+                    on_presence: false,
+                },
+                if window.is_some() {
+                    "she is at the phone"
+                } else {
+                    "they are standing in front of her"
+                },
+                || serde_json::json!({ "roll": roll, "window": window, "relationship": rel }),
+            );
             return Ok(());
         }
         let online = self.is_online(platform);
@@ -442,7 +487,7 @@ impl Engine {
         } else {
             delay
         };
-        self.inner.scheduler.push(Job {
+        let job = Job {
             chat_id: Some(chat_id),
             platform: Some(platform.clone()),
             kind: JobKind::Reply,
@@ -450,7 +495,26 @@ impl Engine {
             created_at: now,
             not_before: now + delay,
             on_presence: !online,
-        });
+        };
+        self.queue(
+            job,
+            if online {
+                "she is online"
+            } else {
+                "she is offline and reads it when she next looks"
+            },
+            || {
+                serde_json::json!({
+                    "online": online,
+                    "roll": roll,
+                    "delay_seconds": delay.num_seconds(),
+                    "chat_speed": busy_in_session && online,
+                    "block": self.life().block_at(now),
+                    "mood": self.emotion().describe(),
+                    "relationship": rel,
+                })
+            },
+        );
         Ok(())
     }
 }

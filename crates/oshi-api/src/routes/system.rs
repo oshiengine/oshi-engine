@@ -85,8 +85,14 @@ pub async fn get_settings(State(s): State<ApiState>, auth: Auth) -> ApiResult<Js
 }
 
 /// Settings that decide which code runs on the server (engine updates,
-/// the module store, avatar runtimes); admins cannot change them.
-const OWNER_SETTINGS: [&str; 3] = ["/updates", "/modules/registry_url", "/avatar/core_url"];
+/// the module store, avatar runtimes) and debug mode, which records
+/// everyone's messages and prompts; admins cannot change them.
+const OWNER_SETTINGS: [&str; 4] = [
+    "/updates",
+    "/modules/registry_url",
+    "/avatar/core_url",
+    "/logging/debug",
+];
 
 /// Replaces the whole config and applies it live. Only a changed
 /// `server.bind` needs a restart. Values set from env cannot change here;

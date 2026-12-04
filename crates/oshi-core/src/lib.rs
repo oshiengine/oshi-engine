@@ -9,6 +9,7 @@ pub mod character;
 pub mod command;
 pub mod config;
 pub mod config_schema;
+pub mod debug;
 pub mod emotion;
 pub mod env;
 pub mod error;

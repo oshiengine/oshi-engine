@@ -96,6 +96,11 @@ impl DataPaths {
     pub fn logs_dir(&self) -> PathBuf {
         self.root.join("logs")
     }
+    /// Debug mode entries, a database of its own so a large debug log
+    /// never grows `oshi.db`.
+    pub fn debug_db(&self) -> PathBuf {
+        self.logs_dir().join("debug.db")
+    }
     pub fn run_dir(&self) -> PathBuf {
         self.root.join("run")
     }

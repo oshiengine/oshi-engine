@@ -136,6 +136,11 @@ impl Engine {
         if let Err(e) = self.load_activities().await {
             tracing::warn!(error = %e, "could not reload activities");
         }
+        // Debug entries about them go too, in the table and the files.
+        let gone_debug = self.debug_purge(user.into_iter().collect(), chats).await;
+        if gone_debug > 0 {
+            tracing::info!(n = gone_debug, "debug entries about them removed");
+        }
         let removed = Removed {
             chats: f.chats,
             messages: f.messages,

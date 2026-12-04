@@ -175,7 +175,11 @@ impl Engine {
             .call(move |c| settings::set(c, &key, &row, now))
             .await?;
         tracing::info!(chat = %cb.chat_id, at = %cb.at, "she will write back later");
-        self.inner.scheduler.push(cb.job());
+        self.queue(
+            cb.job(),
+            "she promised to write back",
+            || serde_json::json!({ "at": cb.at, "said_at": cb.said_at, "from": cb.from }),
+        );
         Ok(())
     }
 
@@ -217,7 +221,11 @@ impl Engine {
         }
         for (_, v) in promises {
             match serde_json::from_value::<CheckBack>(v) {
-                Ok(cb) => self.inner.scheduler.push(cb.job()),
+                Ok(cb) => self.queue(
+                    cb.job(),
+                    "a promise kept across a restart",
+                    || serde_json::json!({ "at": cb.at }),
+                ),
                 Err(e) => tracing::warn!(error = %e, "unreadable check-back dropped"),
             }
         }

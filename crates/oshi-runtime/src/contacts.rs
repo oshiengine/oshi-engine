@@ -1135,6 +1135,31 @@ impl Engine {
             },
         )
         .await?;
+        if let Some(d) = self.inner.debug.log.when_on() {
+            d.record(
+                oshi_core::debug::kind::CONTACTS,
+                Some(user.id),
+                Some(chat_id),
+                format!(
+                    "{} people named in a conversation with {}{}",
+                    drafts.len(),
+                    user.display_name,
+                    if drafts.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            ": {}",
+                            drafts
+                                .iter()
+                                .map(|p| p.name.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    }
+                ),
+                serde_json::json!({ "drafts": drafts, "known": known_text, "lines": lines.len() }),
+            );
+        }
         // The chat or person may have been deleted while the model wrote.
         let exists = self
             .inner

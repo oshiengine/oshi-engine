@@ -1129,6 +1129,28 @@ impl Engine {
     }
 
     pub(crate) fn activity_event(&self, a: &PlannedActivity, change: &str) {
+        if let Some(d) = self.inner.debug.log.when_on() {
+            // How the change sits on her day: the blocks it takes over.
+            let life = self.life();
+            let day = a.start.with_timezone(&life.timezone()).date_naive();
+            let overlay: Vec<_> = life
+                .day_plan(day)
+                .blocks
+                .into_iter()
+                .filter(|b| b.planned.as_ref().is_some_and(|p| p.id == a.id))
+                .collect();
+            d.record(
+                oshi_core::debug::kind::ACTIVITY,
+                a.with.iter().find_map(|c| c.user_id),
+                None,
+                format!(
+                    "activity {change}: {} ({})",
+                    a.title,
+                    a.status_at(self.now()).as_str()
+                ),
+                serde_json::json!({ "change": change, "activity": a, "overlay": overlay }),
+            );
+        }
         self.inner.bus.publish(
             Audience::Admin,
             EngineEvent::ActivityChanged {

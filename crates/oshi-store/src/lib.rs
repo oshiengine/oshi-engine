@@ -10,6 +10,7 @@ pub mod activities;
 pub mod calendar;
 pub mod chats;
 pub mod contacts;
+pub mod debug_log;
 pub mod forget;
 pub mod incidents;
 pub mod invites;
@@ -34,6 +35,7 @@ pub use rusqlite::Connection;
 
 pub use chats::{Chat, SessionRecord};
 pub use contacts::{Bond, Contact, ContactSource};
+pub use debug_log::{DebugDb, DebugQuery, DebugStats};
 pub use incidents::IncidentRow;
 pub use keys::ApiKeyRecord;
 pub use logins::LoginRecord;

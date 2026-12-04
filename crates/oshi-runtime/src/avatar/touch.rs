@@ -107,6 +107,36 @@ impl Engine {
             )));
         }
         let now = self.now();
+        let out = self.avatar_touch_now(&user, area, g, now).await;
+        if let Some(d) = self.inner.debug.log.when_on() {
+            let what = match &out {
+                Ok(o) if o.told => "she will react".to_string(),
+                Ok(TouchOutcome {
+                    wait_secs: Some(w), ..
+                }) => format!("cooling down, {w} s left"),
+                Ok(_) => "she is not there or asleep".to_string(),
+                Err(e) => format!("failed: {e}"),
+            };
+            d.record(
+                oshi_core::debug::kind::TOUCH,
+                Some(uid),
+                None,
+                format!("{} {:?} {area}: {what}", user.display_name, g),
+                serde_json::json!({ "area": area, "word": area_word(area), "gesture": g,
+                                    "avatar": avatar.id, "outcome": out.as_ref().ok() }),
+            );
+        }
+        out
+    }
+
+    async fn avatar_touch_now(
+        &self,
+        user: &oshi_core::user::User,
+        area: &str,
+        g: Gesture,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<TouchOutcome> {
+        let uid = user.id;
         if !self.colocated(uid).await? || self.her_asleep(now) {
             return Ok(TouchOutcome {
                 told: false,

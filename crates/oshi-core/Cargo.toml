@@ -17,6 +17,8 @@ chrono-tz.workspace = true
 thiserror.workspace = true
 sha2.workspace = true
 hex.workspace = true
+# The debug scope of running work is a task local.
+tokio.workspace = true
 
 [lints]
 workspace = true

@@ -63,6 +63,41 @@ pub enum BackgroundJob {
 /// Memories embedded per backfill job.
 const BACKFILL_BATCH: usize = 64;
 
+impl BackgroundJob {
+    /// A short name for logs.
+    pub fn name(&self) -> &'static str {
+        match self {
+            BackgroundJob::Appraise { .. } => "appraise",
+            BackgroundJob::ObserveTopic { .. } => "observe_topic",
+            BackgroundJob::Compact { .. } => "compact",
+            BackgroundJob::Consolidate { .. } => "consolidate",
+            BackgroundJob::EndSession { .. } => "end_session",
+            BackgroundJob::Backfill => "backfill",
+            BackgroundJob::PlanEvent { .. } => "plan_event",
+            BackgroundJob::EventOutcome { .. } => "event_outcome",
+        }
+    }
+
+    /// The person and chat the job is about.
+    fn ids(&self) -> (Option<UserId>, Option<ChatId>) {
+        match self {
+            BackgroundJob::Appraise {
+                user_id,
+                plans,
+                invites,
+                ..
+            } => (Some(*user_id), plans.or(*invites).map(|(c, _)| c)),
+            BackgroundJob::ObserveTopic { chat_id, .. }
+            | BackgroundJob::Compact { chat_id, .. }
+            | BackgroundJob::Consolidate { chat_id, .. } => (None, Some(*chat_id)),
+            BackgroundJob::EndSession {
+                chat_id, user_id, ..
+            } => (*user_id, Some(*chat_id)),
+            _ => (None, None),
+        }
+    }
+}
+
 pub(crate) async fn worker(engine: Engine, mut rx: mpsc::UnboundedReceiver<BackgroundJob>) {
     let mut shutdown = engine.shutdown_rx();
     loop {
@@ -82,11 +117,34 @@ pub(crate) async fn worker(engine: Engine, mut rx: mpsc::UnboundedReceiver<Backg
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         }
         let name = format!("{job:?}").chars().take(60).collect::<String>();
+        let short = job.name();
+        let (user, chat) = job.ids();
+        let scope = engine.debug_scope(user, chat, format!("background: {short}"));
+        let started = std::time::Instant::now();
         let e = engine.clone();
-        match tokio::spawn(async move { run(&e, job).await }).await {
+        let out = tokio::spawn(oshi_core::debug::scoped(scope, async move {
+            run(&e, job).await
+        }))
+        .await;
+        let outcome = match &out {
+            Ok(Ok(())) => "done".to_string(),
+            Ok(Err(e)) => format!("failed: {e}"),
+            Err(e) => format!("panicked: {e}"),
+        };
+        match out {
             Ok(Ok(())) => {}
             Ok(Err(e)) => tracing::warn!(job = %name, error = %e, "background job failed"),
             Err(e) => tracing::error!(job = %name, error = %e, "background job panicked"),
+        }
+        if let Some(d) = engine.debug_log().when_on() {
+            let took = started.elapsed().as_secs_f64();
+            d.record(
+                oshi_core::debug::kind::JOB,
+                user,
+                chat,
+                format!("{short} {outcome} in {took:.1} s"),
+                serde_json::json!({ "job": short, "outcome": outcome, "seconds": took }),
+            );
         }
         active.store(!rx.is_empty(), std::sync::atomic::Ordering::SeqCst);
     }

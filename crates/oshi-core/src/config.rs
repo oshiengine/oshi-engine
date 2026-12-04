@@ -1041,6 +1041,14 @@ pub struct LoggingConfig {
     pub level: String,
     /// Also write logs to `<data>/logs`.
     pub file: bool,
+    /// Debug mode: record prompts, answers, tool calls and the decisions
+    /// of her life and the scheduler. Owner only; holds message text.
+    pub debug: bool,
+    /// Debug entries older than this are removed.
+    pub debug_days: u32,
+    /// The debug table and the debug files each keep at most this much;
+    /// the oldest entries go first.
+    pub debug_max_mb: u64,
 }
 
 impl Default for LoggingConfig {
@@ -1048,6 +1056,9 @@ impl Default for LoggingConfig {
         Self {
             level: "info".into(),
             file: true,
+            debug: false,
+            debug_days: 7,
+            debug_max_mb: 100,
         }
     }
 }

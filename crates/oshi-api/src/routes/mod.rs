@@ -7,6 +7,7 @@ mod chat;
 mod contacts;
 mod events;
 mod life_events;
+mod logs;
 mod media;
 mod modules;
 mod novel;
@@ -64,6 +65,10 @@ pub fn all() -> Router<ApiState> {
         .route("/v1/models/profiles", get(system::model_profiles))
         .route("/v1/models/check", get(system::model_check))
         .route("/v1/watcher/incidents", get(system::incidents))
+        .route("/v1/logs/messages", get(logs::messages))
+        .route("/v1/debug", get(logs::status).put(logs::switch))
+        .route("/v1/debug/entries", get(logs::entries).delete(logs::clear))
+        .route("/v1/debug/entries/{id}", get(logs::entry))
         // conversation
         .route("/v1/messages", post(chat::inbound))
         .route("/v1/chats", get(chat::list_chats))

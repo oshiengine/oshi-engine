@@ -509,5 +509,11 @@ pub fn settings_schema() -> BTreeMap<String, Field> {
     s.add("logging", section());
     s.add("logging.level", text().format("log_filter"));
     s.add("logging.file", boolean());
+    s.add("logging.debug", boolean());
+    s.add("logging.debug_days", int().range(1.0, 365.0).unit("days"));
+    s.add(
+        "logging.debug_max_mb",
+        int().range(1.0, 100_000.0).unit("megabytes"),
+    );
     s.0
 }

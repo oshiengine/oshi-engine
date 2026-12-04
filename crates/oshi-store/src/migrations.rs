@@ -377,6 +377,10 @@ CREATE TABLE life_event_guests (
 );
 CREATE INDEX life_event_guests_contact ON life_event_guests(contact_id);
 "#,
+    // 10: the message log reads every chat newest first
+    r#"
+CREATE INDEX messages_time ON messages(created_at, id);
+"#,
 ];
 
 pub(crate) fn apply(conn: &mut Connection) -> Result<()> {

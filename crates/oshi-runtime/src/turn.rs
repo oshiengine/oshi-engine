@@ -52,12 +52,45 @@ pub(crate) async fn worker(engine: Engine) {
             Some(job) => {
                 engine.inner.scheduler.set_busy(true);
                 let label = format!("{:?}", job.kind);
+                let (chat, user, name) = (job.chat_id, job.user(), job.kind_name());
+                let debug = engine.debug_log();
+                let started = std::time::Instant::now();
+                if let Some(d) = debug.when_on() {
+                    let waited = (now - job.created_at).num_milliseconds().max(0) as f64 / 1000.0;
+                    d.record(
+                        oshi_core::debug::kind::STARTED,
+                        user,
+                        chat,
+                        format!("{name} started after {waited:.1} s"),
+                        job.debug_json(now),
+                    );
+                }
+                let scope = engine.debug_scope(user, chat, name);
                 // Its own task, so a panic ends this job and not the worker.
                 let e = engine.clone();
-                match tokio::spawn(async move { run_job(&e, job).await }).await {
+                let out = tokio::spawn(oshi_core::debug::scoped(scope, async move {
+                    run_job(&e, job).await
+                }))
+                .await;
+                let outcome = match &out {
+                    Ok(Ok(())) => "done".to_string(),
+                    Ok(Err(e)) => format!("failed: {e}"),
+                    Err(e) => format!("panicked: {e}"),
+                };
+                match out {
                     Ok(Ok(())) => {}
                     Ok(Err(e)) => tracing::error!(job = %label, error = %e, "turn failed"),
                     Err(e) => tracing::error!(job = %label, error = %e, "turn panicked"),
+                }
+                if let Some(d) = debug.when_on() {
+                    let took = started.elapsed().as_secs_f64();
+                    d.record(
+                        oshi_core::debug::kind::FINISHED,
+                        user,
+                        chat,
+                        format!("{name} {outcome} in {took:.1} s"),
+                        serde_json::json!({ "kind": name, "outcome": outcome, "seconds": took }),
+                    );
                 }
                 engine.inner.scheduler.set_busy(false);
             }
@@ -503,6 +536,7 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
         })
         .unwrap_or_default();
     let user = chat_user(engine, &chat, &context).await?;
+    oshi_core::debug::set_scope_ids(user.as_ref().map(|u| u.id).or(chat.user_id), Some(chat_id));
     if matches!(situation, Situation::Reply)
         && latest_user_text(&context).trim().is_empty()
         && !engine.has_touches(&chat_id)
@@ -596,6 +630,38 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
             engine.open_window(&chat.platform, w).await;
         }
         tracing::debug!(chat = %chat_id, pick = ?p, "she picked up the phone");
+        if let Some(d) = engine.debug_log().when_on() {
+            let what = match &p {
+                PickUp::Window { until, reason } => {
+                    format!(
+                        "stays at the phone until {} ({reason})",
+                        until.format("%H:%M")
+                    )
+                }
+                PickUp::OneMessage => "one quick message".to_string(),
+                PickUp::Busy { check_back } => {
+                    format!(
+                        "only says she is busy, back at {}",
+                        check_back.format("%H:%M")
+                    )
+                }
+            };
+            d.record(
+                oshi_core::debug::kind::WINDOW,
+                None,
+                Some(chat_id),
+                format!("picked up on {}: {what}", chat.platform),
+                serde_json::json!({
+                    "pick": p,
+                    "platform": chat.platform,
+                    "writing_first": writing_first,
+                    "leaving": leaving,
+                    "seed": seed,
+                    "block": engine.life().block_at(now),
+                    "mood": engine.emotion().describe(),
+                }),
+            );
+        }
         pick = Some(p);
     }
     // One quick message, then the phone goes down again.
@@ -1117,7 +1183,9 @@ async fn generate_and_deliver(
             let kind = inc.kind;
             engine.record_incident(inc, Some(ctx.chat.id));
             let text = monitor.text().to_string();
-            match oshi_watcher::plan_recovery(kind, &text, attempt, &cfg.watcher) {
+            let plan = oshi_watcher::plan_recovery(kind, &text, attempt, &cfg.watcher);
+            note_recovery(engine, kind, &plan, attempt, &text);
+            match plan {
                 Recovery::Continue => {}
                 Recovery::Truncate { at } => {
                     let cut = text.get(..at).unwrap_or(&text).trim().to_string();
@@ -1175,7 +1243,11 @@ async fn generate_and_deliver(
                                 Some(ctx.chat.id),
                             );
                         }
+                        let started = std::time::Instant::now();
                         let mut out = execute_tool(engine, ctx, &call, &mut leave_reason).await;
+                        if let Some(d) = engine.debug_log().when_on() {
+                            note_tool(d, ctx, raw, &call, &corrections, &out, started.elapsed());
+                        }
                         // Sending, acting, walking and planning are actions: the same
                         // call may come again later.
                         if matches!(
@@ -1243,7 +1315,10 @@ async fn generate_and_deliver(
                 ),
                 Some(ctx.chat.id),
             );
-            match oshi_watcher::plan_recovery(IncidentKind::Loop, &text, attempt, &cfg.watcher) {
+            let plan =
+                oshi_watcher::plan_recovery(IncidentKind::Loop, &text, attempt, &cfg.watcher);
+            note_recovery(engine, IncidentKind::Loop, &plan, attempt, &text);
+            match plan {
                 Recovery::Retry {
                     temperature_delta,
                     note,
@@ -1301,7 +1376,9 @@ async fn generate_and_deliver(
                 detail: format!("finish reason {:?}", resp.finish_reason),
             };
             engine.record_incident(inc, Some(ctx.chat.id));
-            match oshi_watcher::recovery_for(IncidentKind::EmptyReply, attempt, max_retries) {
+            let plan = oshi_watcher::recovery_for(IncidentKind::EmptyReply, attempt, max_retries);
+            note_recovery(engine, IncidentKind::EmptyReply, &plan, attempt, "");
+            match plan {
                 Recovery::Abort { reason } => return Err(Error::unavailable(reason)),
                 _ => {
                     attempt += 1;
@@ -1497,6 +1574,63 @@ async fn flush_context(
         out.push(ChatMessage::user("[continue]"));
     }
     out
+}
+
+/// A tool call for the debug log: what the model sent, what ran after
+/// the watcher's corrections, what came back and how long it took.
+fn note_tool(
+    d: &oshi_core::debug::DebugLog,
+    ctx: &TurnContext,
+    raw: &oshi_llm::RawToolCall,
+    call: &ToolCall,
+    corrections: &[oshi_watcher::Correction],
+    out: &str,
+    took: std::time::Duration,
+) {
+    let owner = ctx
+        .tools
+        .iter()
+        .find(|t| t.name == call.name)
+        .map(|t| match &t.owner {
+            ToolOwner::Module(m) => format!("module {m}"),
+            _ => "engine".to_string(),
+        });
+    d.record(
+        oshi_core::debug::kind::TOOL,
+        ctx.user.as_ref().map(|u| u.id),
+        Some(ctx.chat.id),
+        format!(
+            "{}: {} ({} ms)",
+            call.name,
+            truncate_chars(&out.split_whitespace().collect::<Vec<_>>().join(" "), 100),
+            took.as_millis()
+        ),
+        serde_json::json!({
+            "name": call.name,
+            "id": call.id,
+            "owner": owner,
+            "sent": { "name": raw.name, "arguments": raw.arguments },
+            "arguments": call.arguments,
+            "corrections": corrections,
+            "result": out,
+            "duration_ms": took.as_millis() as u64,
+        }),
+    );
+}
+
+/// What the watcher decided after an incident, for the debug log.
+fn note_recovery(engine: &Engine, kind: IncidentKind, plan: &Recovery, attempt: u32, text: &str) {
+    if let Some(d) = engine.debug_log().when_on() {
+        let action = serde_json::to_value(plan).unwrap_or_default();
+        let name = action["action"].as_str().unwrap_or("?").to_string();
+        d.record(
+            oshi_core::debug::kind::RECOVERY,
+            None,
+            None,
+            format!("{}: {name} (attempt {})", kind.as_str(), attempt + 1),
+            serde_json::json!({ "incident": kind.as_str(), "attempt": attempt, "plan": action, "text": text }),
+        );
+    }
 }
 
 async fn execute_tool(
@@ -1872,6 +2006,21 @@ pub(crate) fn set_online(engine: &Engine, platform: &Platform, online: bool) {
             .ok()
             .and_then(|m| m.get(platform).map(|t| t.until))
             .unwrap_or(state.until);
+        if let Some(d) = engine.debug_log().when_on() {
+            d.record(
+                oshi_core::debug::kind::PRESENCE,
+                None,
+                None,
+                format!(
+                    "{} on {platform} until {} ({})",
+                    if online { "online" } else { "offline" },
+                    until.format("%H:%M"),
+                    state.activity_label
+                ),
+                serde_json::json!({ "platform": platform, "online": online, "until": until,
+                                    "planned": state, "window": engine.window(platform) }),
+            );
+        }
         engine.inner.bus.publish(
             Audience::Platform(platform.clone()),
             EngineEvent::Presence {

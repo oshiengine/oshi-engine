@@ -219,3 +219,15 @@ cli-editor-failed = editor exited with { $status }
 cli-chat-says = { $name }: { $text }
 cli-chat-typing = { $name } is typing…
 cli-init-auto-header = Created on first start. Settings saved in the UI are written here; values set in the environment win over this file.
+
+cli-log-empty = No messages match.
+cli-log-her = her
+cli-log-engine = engine
+cli-debug-on = Debug mode is on.
+cli-debug-off = Debug mode is off.
+cli-debug-locked = It is set in the env file (OSHI_LOGGING__DEBUG); change it there.
+cli-debug-holds-text = The debug log holds message text and prompts. Keys and passwords are masked.
+cli-debug-size = { $entries } entries, { $mb } MB in the table; { $files } files, { $files_mb } MB in { $dir }
+cli-debug-caps = Kept for { $days } days, at most { $mb } MB each.
+cli-debug-dropped = { $n } entries were dropped because the writer could not keep up.
+cli-debug-cleared = Debug log cleared ({ $n } entries).

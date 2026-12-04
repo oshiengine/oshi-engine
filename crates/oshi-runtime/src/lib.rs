@@ -16,6 +16,7 @@ pub mod bus;
 pub mod calendar;
 mod commands;
 pub mod contacts;
+pub mod debug;
 mod forget;
 mod inbound;
 mod life;
@@ -219,6 +220,8 @@ pub(crate) struct Inner {
     pub people: user_presence::PeopleState,
     /// Key for signed file URLs, read once.
     pub signing_key: Mutex<Option<Vec<u8>>>,
+    /// Debug mode: the log, its database and files.
+    pub debug: debug::DebugState,
     pub shutdown: watch::Sender<bool>,
     pub started_at: DateTime<Utc>,
 }
@@ -317,8 +320,11 @@ impl Engine {
             Err(e) => tracing::warn!(error = %e, "could not move the live2d directory"),
         }
         let db = Db::open(&paths.database())?;
+        let debug = debug::DebugState::start(&paths, clock.clone(), &cfg.logging);
+        debug.apply(&cfg, layers.env().vars());
         let profiles = ProfileSet::load(Some(&paths.model_profiles_dir()))?;
-        let llm = LlmRouter::from_config_env(&cfg.llm, &profiles, layers.env().vars())?;
+        let llm = LlmRouter::from_config_env(&cfg.llm, &profiles, layers.env().vars())?
+            .with_debug(debug.log.clone());
         let prompts = PromptLibrary::load(Some(&paths.engine_prompts_dir()));
         let personality = std::fs::read_to_string(paths.personality()).unwrap_or_default();
         let short = ShortMemory::new(&paths, cfg.memory.short_memory_max_chars);
@@ -382,6 +388,7 @@ impl Engine {
             events: Default::default(),
             people: Default::default(),
             signing_key: Mutex::new(None),
+            debug,
             shutdown,
             started_at: now,
         });
@@ -455,6 +462,7 @@ impl Engine {
         if let Ok(mut c) = self.inner.cfg.write() {
             *c = cfg.clone();
         }
+        self.inner.debug.apply(&cfg, &vars);
 
         if let Some(router) = router {
             let embedding = router.embedding.clone();
@@ -937,6 +945,15 @@ impl Engine {
         let kind = incident.kind.as_str().to_string();
         let detail = incident.detail.clone();
         tracing::warn!(kind = %kind, detail = %detail, "watcher incident");
+        if let Some(d) = self.inner.debug.log.when_on() {
+            d.record(
+                oshi_core::debug::kind::INCIDENT,
+                None,
+                chat,
+                format!("{kind}: {detail}"),
+                serde_json::json!({ "kind": kind, "detail": detail }),
+            );
+        }
         self.inner.watcher.record(incident, chat, now);
         self.inner.bus.publish(
             Audience::Admin,

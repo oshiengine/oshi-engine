@@ -319,6 +319,166 @@ pub fn last_user_messages(c: &Connection) -> Result<Vec<(UserId, Platform, DateT
     Ok(rows)
 }
 
+/// Which way a message went, for the message log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    /// Someone wrote to her.
+    In,
+    /// She wrote.
+    Out,
+    /// Made by the engine: notes, notices, system text.
+    Engine,
+}
+
+impl Direction {
+    pub fn of(m: &StoredMessage) -> Self {
+        if m.origin == Origin::Engine || m.role == Role::System {
+            Direction::Engine
+        } else if m.role == Role::Assistant {
+            Direction::Out
+        } else {
+            Direction::In
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "in" => Some(Direction::In),
+            "out" => Some(Direction::Out),
+            "engine" => Some(Direction::Engine),
+            _ => None,
+        }
+    }
+}
+
+/// Filters of the message log. Empty ones match everything.
+#[derive(Debug, Clone, Default)]
+pub struct LogQuery {
+    /// Their messages, and hers in their private chats.
+    pub user: Option<UserId>,
+    pub platform: Option<Platform>,
+    pub chat: Option<ChatId>,
+    pub direction: Option<Direction>,
+    /// Leave out what the engine made.
+    pub hide_engine: bool,
+    /// Text in the message.
+    pub q: Option<String>,
+    pub from: Option<DateTime<Utc>>,
+    pub to: Option<DateTime<Utc>>,
+    /// Older than this message (paging back).
+    pub before: Option<MessageId>,
+    /// Newer than this message (new ones while watching).
+    pub after: Option<MessageId>,
+    pub limit: usize,
+}
+
+/// One row of the message log: the message with its chat and person.
+#[derive(Debug, Clone, Serialize)]
+pub struct LogRow {
+    #[serde(flatten)]
+    pub message: StoredMessage,
+    pub direction: Direction,
+    pub chat_kind: ChatKind,
+    pub chat_title: Option<String>,
+    /// The person of a private chat.
+    pub chat_user_id: Option<UserId>,
+    /// The sender, or the person of the private chat for her lines.
+    pub user_name: Option<String>,
+}
+
+/// Messages across every chat, newest first.
+pub fn log(c: &Connection, q: &LogQuery) -> Result<Vec<LogRow>> {
+    use rusqlite::types::Value as V;
+    let mut parts: Vec<&str> = Vec::new();
+    let mut args: Vec<V> = Vec::new();
+    if let Some(u) = q.user {
+        parts.push("(m.user_id = ? OR (m.user_id IS NULL AND ch.user_id = ?))");
+        args.push(V::Text(u.to_string()));
+        args.push(V::Text(u.to_string()));
+    }
+    if let Some(p) = &q.platform {
+        parts.push("m.platform = ?");
+        args.push(V::Text(p.as_str().to_string()));
+    }
+    if let Some(ch) = q.chat {
+        parts.push("m.chat_id = ?");
+        args.push(V::Text(ch.to_string()));
+    }
+    const ENGINE: &str = "(m.origin = 'engine' OR m.role = 'system')";
+    match q.direction {
+        Some(Direction::In) => parts.push("(m.role = 'user' AND m.origin != 'engine')"),
+        Some(Direction::Out) => parts.push("(m.role = 'assistant' AND m.origin != 'engine')"),
+        Some(Direction::Engine) => parts.push(ENGINE),
+        None => {}
+    }
+    if q.hide_engine {
+        parts.push("NOT (m.origin = 'engine' OR m.role = 'system')");
+    }
+    if let Some(text) = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        parts.push("m.content LIKE ? ESCAPE '\\'");
+        args.push(V::Text(format!(
+            "%{}%",
+            crate::debug_log::escape_like(text)
+        )));
+    }
+    if let Some(t) = q.from {
+        parts.push("m.created_at >= ?");
+        args.push(V::Text(fmt_ts(&t)));
+    }
+    if let Some(t) = q.to {
+        parts.push("m.created_at < ?");
+        args.push(V::Text(fmt_ts(&t)));
+    }
+    if let Some(id) = q.before {
+        parts.push("(m.created_at, m.id) < (SELECT created_at, id FROM messages WHERE id = ?)");
+        args.push(V::Text(id.to_string()));
+    }
+    if let Some(id) = q.after {
+        parts.push("(m.created_at, m.id) > (SELECT created_at, id FROM messages WHERE id = ?)");
+        args.push(V::Text(id.to_string()));
+    }
+    let clause = if parts.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", parts.join(" AND "))
+    };
+    let forward = q.after.is_some() && q.before.is_none();
+    let order = if forward { "ASC" } else { "DESC" };
+    let sql = format!(
+        "SELECT m.*, ch.kind AS chat_kind, ch.title AS chat_title, ch.user_id AS chat_user,
+                COALESCE(u.display_name, cu.display_name) AS user_name
+           FROM messages m JOIN chats ch ON ch.id = m.chat_id
+           LEFT JOIN users u ON u.id = m.user_id
+           LEFT JOIN users cu ON cu.id = ch.user_id
+          {clause}
+          ORDER BY m.created_at {order}, m.id {order} LIMIT {}",
+        q.limit.clamp(1, 500)
+    );
+    let mut st = c.prepare(&sql).db()?;
+    let mut rows: Vec<LogRow> = st
+        .query_map(rusqlite::params_from_iter(args), |r| {
+            let message = row_msg(r)?;
+            let kind: String = r.get("chat_kind")?;
+            let chat_user: Option<String> = r.get("chat_user")?;
+            Ok(LogRow {
+                direction: Direction::of(&message),
+                message,
+                chat_kind: ChatKind::parse(&kind),
+                chat_title: r.get("chat_title")?,
+                chat_user_id: chat_user.map(|u| parse_id(&u)).transpose()?,
+                user_name: r.get("user_name")?,
+            })
+        })
+        .db()?
+        .collect::<rusqlite::Result<_>>()
+        .db()?;
+    if forward {
+        rows.reverse();
+    }
+    Ok(rows)
+}
+
 pub fn delete_chat(c: &Connection, id: &ChatId) -> Result<bool> {
     Ok(
         c.execute("DELETE FROM chats WHERE id = ?1", [id.to_string()])

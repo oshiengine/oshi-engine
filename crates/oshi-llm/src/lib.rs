@@ -7,6 +7,7 @@ pub mod profile;
 pub mod provider;
 pub mod router;
 pub mod text_tools;
+mod traced;
 pub mod types;
 
 pub use handle::{

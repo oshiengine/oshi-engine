@@ -6,6 +6,7 @@ mod commands;
 mod contacts;
 mod init;
 mod logging;
+mod logs;
 mod novel;
 mod serve;
 mod travel;
@@ -98,6 +99,12 @@ enum Command {
     /// Show where things are
     #[command(subcommand)]
     Config(commands::ConfigCmd),
+    /// Every message in and out, on every platform
+    #[command(subcommand)]
+    Log(logs::LogCmd),
+    /// Debug mode: prompts, answers, tool calls and her decisions (owner only)
+    #[command(subcommand)]
+    Debug(logs::DebugCmd),
 }
 
 fn main() -> std::process::ExitCode {
@@ -191,5 +198,7 @@ async fn run(cli: Cli, paths: DataPaths) -> anyhow::Result<u8> {
         Command::Module(c) => commands::module(&api()?, c).await.map(|_| 0),
         Command::Update(c) => commands::update(&paths, &api()?, c).await.map(|_| 0),
         Command::Config(c) => commands::config(&paths, c).map(|_| 0),
+        Command::Log(c) => logs::log(&api()?, c).await.map(|_| 0),
+        Command::Debug(c) => logs::debug(&api()?, c).await.map(|_| 0),
     }
 }

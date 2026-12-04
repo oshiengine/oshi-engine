@@ -198,6 +198,21 @@ impl Engine {
             let mut p = c.now.clone();
             p.shown = self.presence_shown(&p.platform);
             tracing::debug!(user = %c.user, platform = %p.platform, state = p.state.as_str(), "user presence");
+            if let Some(d) = self.inner.debug.log.when_on() {
+                d.record(
+                    oshi_core::debug::kind::USER_PRESENCE,
+                    Some(c.user),
+                    None,
+                    format!(
+                        "{} on {}: {} to {}",
+                        c.user,
+                        p.platform,
+                        c.from.as_str(),
+                        p.state.as_str()
+                    ),
+                    serde_json::to_value(&p).unwrap_or_default(),
+                );
+            }
             self.inner.bus.publish(
                 Audience::Admin,
                 EngineEvent::UserPresence {

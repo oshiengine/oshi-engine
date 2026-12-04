@@ -41,6 +41,8 @@ png.workspace = true
 # Spine 4.x builds come as npm tarballs.
 tar.workspace = true
 url.workspace = true
+# Masks keys and codes in debug entries.
+regex.workspace = true
 
 [lints]
 workspace = true

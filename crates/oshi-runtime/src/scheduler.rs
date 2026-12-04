@@ -73,6 +73,62 @@ impl Job {
     }
 }
 
+/// What [`Scheduler::push`] did with a job.
+#[derive(Debug, Clone)]
+pub enum Pushed {
+    Added,
+    /// Merged into the waiting job for the same chat or person, shown as
+    /// it is now.
+    Merged(Box<Job>),
+    /// A check-back took the place of this waiting reply.
+    Replaced(Box<Job>),
+    /// A promised check-back waits for this chat; the job waits for it.
+    WaitsForCheckBack(Box<Job>),
+}
+
+impl Job {
+    /// `reply`, `initiative`, `goodbye` or `check_back`.
+    pub fn kind_name(&self) -> &'static str {
+        match self.kind {
+            JobKind::Reply => "reply",
+            JobKind::Initiative { .. } => "initiative",
+            JobKind::Goodbye { .. } => "goodbye",
+            JobKind::CheckBack { .. } => "check_back",
+        }
+    }
+
+    /// The person an initiative or a check-back is for.
+    pub fn user(&self) -> Option<UserId> {
+        match &self.kind {
+            JobKind::Initiative { user_id, .. } => Some(*user_id),
+            JobKind::CheckBack { user_id, .. } => *user_id,
+            _ => None,
+        }
+    }
+
+    /// The job for the debug log.
+    pub fn debug_json(&self, now: DateTime<Utc>) -> serde_json::Value {
+        let reason = match &self.kind {
+            JobKind::Initiative { reason, .. } => Some(reason.as_str().to_string()),
+            JobKind::Goodbye { reason, back } => Some(format!("{reason}; back {back}")),
+            JobKind::CheckBack { said_at, .. } => Some(format!("promised at {said_at}")),
+            JobKind::Reply => None,
+        };
+        serde_json::json!({
+            "kind": self.kind_name(),
+            "reason": reason,
+            "chat_id": self.chat_id,
+            "platform": self.platform,
+            "priority": self.priority,
+            "effective_priority": self.effective_priority(now),
+            "created_at": self.created_at,
+            "not_before": self.not_before,
+            "wait_seconds": (self.not_before - now).num_seconds().max(0),
+            "on_presence": self.on_presence,
+        })
+    }
+}
+
 #[derive(Default)]
 pub struct Scheduler {
     jobs: Mutex<HashMap<String, Job>>,
@@ -90,17 +146,21 @@ impl Scheduler {
     /// Adds a job. A second reply job for the same chat is merged: the
     /// earliest start time and the highest priority win. A check-back
     /// replaces a waiting reply, and new messages wait for it.
-    pub fn push(&self, job: Job) {
+    pub fn push(&self, job: Job) -> Pushed {
         let key = job.key();
+        let mut out = Pushed::Added;
         if let Ok(mut jobs) = self.jobs.lock() {
             match jobs.get_mut(&key) {
                 Some(existing) if matches!(job.kind, JobKind::CheckBack { .. }) => {
                     let priority = existing.priority.max(job.priority);
+                    let before = existing.clone();
                     *existing = job;
                     existing.priority = priority;
+                    out = Pushed::Replaced(Box::new(before));
                 }
                 Some(existing) if matches!(existing.kind, JobKind::CheckBack { .. }) => {
                     existing.priority = existing.priority.max(job.priority);
+                    out = Pushed::WaitsForCheckBack(Box::new(existing.clone()));
                 }
                 Some(existing) => {
                     existing.not_before = existing.not_before.min(job.not_before);
@@ -109,6 +169,7 @@ impl Scheduler {
                     if !matches!(job.kind, JobKind::Reply) {
                         existing.kind = job.kind;
                     }
+                    out = Pushed::Merged(Box::new(existing.clone()));
                 }
                 None => {
                     jobs.insert(key, job);
@@ -116,6 +177,7 @@ impl Scheduler {
             }
         }
         self.notify.notify_one();
+        out
     }
 
     pub fn wake(&self) {

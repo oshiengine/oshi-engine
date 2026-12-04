@@ -178,6 +178,7 @@ impl OpenAiCompatible {
                 Ok(Err(e)) if e.is_timeout() => return Err(self.timeout_error("request timed out")),
                 Ok(Err(e)) if e.is_connect() && attempt < MAX_RETRIES => {
                     tracing::debug!(provider = %self.name, attempt, error = %e, "connect failed, retrying");
+                    self.note_retry(path, attempt, &error_chain(&e), backoff(attempt));
                     backoff(attempt)
                 }
                 Ok(Err(e)) => {
@@ -199,6 +200,7 @@ impl OpenAiCompatible {
                     if is_retryable(status) && attempt < MAX_RETRIES {
                         let wait = retry_after(resp.headers()).unwrap_or_else(|| backoff(attempt));
                         tracing::debug!(provider = %self.name, attempt, %status, "retryable status, retrying");
+                        self.note_retry(path, attempt, &format!("HTTP {status}"), wait);
                         wait
                     } else {
                         let text = tokio::time::timeout(Duration::from_secs(10), resp.text())
@@ -212,6 +214,25 @@ impl OpenAiCompatible {
             };
             tokio::time::sleep(wait).await;
             attempt += 1;
+        }
+    }
+
+    /// A retry, for debug mode when the running work has a debug scope.
+    fn note_retry(&self, path: &str, attempt: u32, why: &str, wait: Duration) {
+        if let Some(log) = oshi_core::debug::here() {
+            log.record(
+                oshi_core::debug::kind::LLM_RETRY,
+                None,
+                None,
+                format!(
+                    "{} {path}: {why}, try {} in {} ms",
+                    self.name,
+                    attempt + 2,
+                    wait.as_millis()
+                ),
+                json!({ "provider": self.name, "path": path, "attempt": attempt + 1,
+                        "error": why, "wait_ms": wait.as_millis() as u64 }),
+            );
         }
     }
 

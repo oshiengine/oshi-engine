@@ -651,7 +651,7 @@ impl Engine {
             let back = self.back_text(cur, now, scenes);
             for (chat_id, said) in &talking {
                 if said.is_none() {
-                    self.inner.scheduler.push(Job {
+                    let job = Job {
                         chat_id: Some(*chat_id),
                         platform: Some(Platform::new(Platform::NOVEL)),
                         kind: JobKind::Goodbye {
@@ -662,7 +662,12 @@ impl Engine {
                         created_at: now,
                         not_before: now,
                         on_presence: false,
-                    });
+                    };
+                    self.queue(
+                        job,
+                        "she leaves the scene and says goodbye",
+                        || serde_json::json!({ "scene": cur, "reason": reason, "back": back }),
+                    );
                 }
             }
             if let Ok(mut t) = self.inner.novel.her.lock() {
@@ -937,7 +942,7 @@ impl Engine {
             return Ok(());
         }
         tracing::info!(user = %u.display_name, "she noticed them come in");
-        self.inner.scheduler.push(Job {
+        let job = Job {
             chat_id: None,
             platform: Some(Platform::new(Platform::NOVEL)),
             kind: JobKind::Initiative {
@@ -948,7 +953,12 @@ impl Engine {
             created_at: now,
             not_before: now + Duration::milliseconds(GREET_DELAY_MS),
             on_presence: false,
-        });
+        };
+        self.queue(
+            job,
+            "they walked in where she is",
+            || serde_json::json!({ "relationship": ctx.relationship }),
+        );
         Ok(())
     }
 
