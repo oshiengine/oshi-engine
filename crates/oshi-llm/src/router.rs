@@ -38,7 +38,13 @@ pub struct LlmRouter {
     clients: BTreeMap<String, Client>,
     /// Debug mode: requests of every route go to this log while it is on.
     debug: Option<DebugLog>,
+    /// The debug wrapper of each route with the client it wraps, so a
+    /// rebuild that keeps the client keeps the wrapper too.
+    wrapped: BTreeMap<&'static str, Wrapped>,
 }
+
+/// A client and the debug wrapper around it.
+type Wrapped = (Arc<dyn ChatProvider>, Arc<dyn ChatProvider>);
 
 impl std::fmt::Debug for LlmRouter {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -145,11 +151,12 @@ impl LlmRouter {
     /// A router for a changed config. Providers whose settings did not
     /// change keep their client.
     pub fn rebuild(&self, cfg: &LlmConfig, profiles: &ProfileSet, env: &EnvVars) -> Result<Self> {
-        let built = Self::build(cfg, profiles, env, Some(&self.clients))?;
-        Ok(match &self.debug {
-            Some(log) => built.with_debug(log.clone()),
-            None => built,
-        })
+        let mut built = Self::build(cfg, profiles, env, Some(&self.clients))?;
+        if let Some(log) = &self.debug {
+            built.wrapped = self.wrapped.clone();
+            built = built.with_debug(log.clone());
+        }
+        Ok(built)
     }
 
     /// The same routes with each request written to `log` while debug mode
@@ -158,18 +165,26 @@ impl LlmRouter {
         if self.debug.is_some() {
             return self;
         }
-        let wrap = |h: &mut ModelHandle, route: &'static str| {
-            h.provider = Arc::new(Traced {
-                inner: h.provider.clone(),
-                route,
-                log: log.clone(),
-            });
+        let mut wrapped = std::mem::take(&mut self.wrapped);
+        let mut wrap = |h: &mut ModelHandle, route: &'static str| {
+            let inner = h.provider.clone();
+            let traced = match wrapped.get(route) {
+                Some((was, t)) if Arc::ptr_eq(was, &inner) => t.clone(),
+                _ => Arc::new(Traced {
+                    inner: inner.clone(),
+                    route,
+                    log: log.clone(),
+                }) as Arc<dyn ChatProvider>,
+            };
+            wrapped.insert(route, (inner, traced.clone()));
+            h.provider = traced;
         };
         wrap(&mut self.chat, "chat");
         wrap(&mut self.background, "background");
         if let Some(v) = self.vision.as_mut() {
             wrap(v, "vision");
         }
+        self.wrapped = wrapped;
         if let Some(t) = self.transcription.as_mut() {
             t.provider = Arc::new(TracedStt {
                 inner: t.provider.clone(),
@@ -238,6 +253,7 @@ impl LlmRouter {
             transcription,
             clients: providers.built,
             debug: None,
+            wrapped: BTreeMap::new(),
         })
     }
 
