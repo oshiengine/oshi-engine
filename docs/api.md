@@ -37,8 +37,8 @@ GET  /v1/settings/locked                       settings:read   paths set from en
 GET  /v1/settings/schema                       settings:read   a type hint per settings path
 GET  /v1/queue                                 status:read, not user keys: replies waiting and the turn running now
 GET  /v1/models/profiles | /v1/models/check    settings:read
-GET  /v1/watcher/incidents                     admin
-GET  /v1/logs/messages?user=&platform=&chat=&direction=&hide_engine=&q=&from=&to=&before=&after=&limit=   admin: every message, newest first (logs.md)
+GET  /v1/watcher/incidents                     admin with chat:read
+GET  /v1/logs/messages?user=&platform=&chat=&direction=&hide_engine=&q=&from=&to=&before=&after=&limit=   admin with chat:read: every message, newest first (logs.md)
 GET/PUT /v1/debug                              owner: debug mode status; {"enabled"} turns it on or off
 GET  /v1/debug/entries?kind=&user=&chat=&q=&from=&to=&before=&after=&limit=   owner: entries without bodies, counts per group
 GET  /v1/debug/entries/{id}                    owner: one entry with its body
@@ -359,9 +359,9 @@ Browsers may call the API from `server.public_url`, `server.chat_url`, `server.n
 
 ## Message log and debug mode
 
-`GET /v1/logs/messages` answers `{"messages": [...], "more"}`. Each row is a stored message with `direction` (`in`, `out` or `engine`), `chat_kind`, `chat_title`, `chat_user_id` and `user_name` (the sender, or the person of a private chat for her lines). `before` pages back from a message id, `after` lists what came after it, newest first; an unknown direction or an id that does not parse gets 400. Admins and the owner only; user, viewer and module keys get 403.
+`GET /v1/logs/messages` answers `{"messages": [...], "more"}`. Each row is a stored message with `direction` (`in`, `out` or `engine`), `chat_kind`, `chat_title`, `chat_user_id` and `user_name` (the sender, or the person of a private chat for her lines). `before` pages back from a message id, `after` lists what came after it, newest first; an unknown direction or an id that does not parse gets 400. `limit` is 1 to 500 (100 by default), and `more` is right at 500 too. Admins and the owner only, and their key needs `chat:read`; user, viewer and module keys get 403.
 
-`GET /v1/debug` answers `{"enabled", "locked", "days", "max_mb", "entries", "bytes", "db_bytes", "files", "files_bytes", "oldest", "newest", "dropped", "dir", "groups"}`. `PUT /v1/debug {"enabled": true}` saves `logging.debug` like `PUT /v1/settings` and answers the status; it gets 409 when `OSHI_LOGGING__DEBUG` sets it. `GET /v1/debug/entries` answers `{"entries", "counts", "more", "enabled", "dropped"}`: entries newest first with `id`, `at`, `kind`, `user_id`, `chat_id`, `summary` and the body size in `bytes`, and the count per group for the same filters. `kind` takes groups (`llm`) or whole kinds (`llm.request`), comma separated; `before` and `after` are entry ids. There is no debug event: viewers poll with `after`. Every debug route is owner only. Kinds, masking and caps are in `logs.md`.
+`GET /v1/debug` answers `{"enabled", "locked", "days", "max_mb", "entries", "bytes", "db_bytes", "files", "files_bytes", "oldest", "newest", "dropped", "dir", "groups"}`. `PUT /v1/debug {"enabled": true}` saves `logging.debug` like `PUT /v1/settings` and answers the status; it gets 409 when `OSHI_LOGGING__DEBUG` sets it. `GET /v1/debug/entries` answers `{"entries", "counts", "more", "enabled", "dropped"}`: entries newest first with `id`, `at`, `kind`, `user_id`, `chat_id`, `summary` and the body size in `bytes`, and the count per group for the same filters. `kind` takes groups (`llm`) or whole kinds (`llm.request`), comma separated; `before` and `after` are entry ids. There is no debug event: viewers poll with `after`. `limit` is 1 to 1000. Every debug route is owner only, and the key needs `chat:read` to read entries and `settings:read` or `settings:write` for the status, the switch and clearing. Kinds, masking and caps are in `logs.md`.
 
 ## Modules and updates
 

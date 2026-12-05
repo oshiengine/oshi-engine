@@ -169,6 +169,8 @@ pub async fn incidents(
     if !auth.0.is_admin() {
         return Err(ApiError(Error::forbidden("admin only")));
     }
+    // Incidents quote what she wrote in chats.
+    auth.require(Scope::ChatRead)?;
     let list = s.engine.incidents(q.limit.unwrap_or(50).min(200));
     to_json(list)
 }

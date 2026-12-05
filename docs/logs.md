@@ -4,7 +4,7 @@ Two tools for the owner to see what happened: the message log, which lists every
 
 ## Message log
 
-The `messages` table already holds every message, so the log is a query over it (`oshi_store::chats::log`): all chats, newest first, joined with the chat and the names of the sender and of the person of a private chat. `GET /v1/logs/messages` serves it to admins and the owner; the settings UI shows it in Messages, the CLI as `oshi log messages`.
+The `messages` table already holds every message, so the log is a query over it (`oshi_store::chats::log`): all chats, newest first, joined with the chat and the names of the sender and of the person of a private chat. `GET /v1/logs/messages` serves it to admins and the owner whose key has `chat:read`; the settings UI shows it in Messages, the CLI as `oshi log messages`.
 
 Each row has a `direction`. `in` is a message someone wrote to her, `out` is hers, and `engine` is a row the engine made: notes such as "Ana patted your head.", notices and system text (`Origin::Engine` or `Role::System`). Engine rows are listed with a dashed mark, and `hide_engine=true` leaves them out.
 

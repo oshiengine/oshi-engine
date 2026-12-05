@@ -352,6 +352,9 @@ impl Direction {
     }
 }
 
+/// Largest page of the message log.
+pub const LOG_PAGE: usize = 500;
+
 /// Filters of the message log. Empty ones match everything.
 #[derive(Debug, Clone, Default)]
 pub struct LogQuery {
@@ -370,6 +373,7 @@ pub struct LogQuery {
     pub before: Option<MessageId>,
     /// Newer than this message (new ones while watching).
     pub after: Option<MessageId>,
+    /// At most [`LOG_PAGE`] and one more, which tells there are more.
     pub limit: usize,
 }
 
@@ -453,7 +457,7 @@ pub fn log(c: &Connection, q: &LogQuery) -> Result<Vec<LogRow>> {
            LEFT JOIN users cu ON cu.id = ch.user_id
           {clause}
           ORDER BY m.created_at {order}, m.id {order} LIMIT {}",
-        q.limit.clamp(1, 500)
+        q.limit.clamp(1, LOG_PAGE + 1)
     );
     let mut st = c.prepare(&sql).db()?;
     let mut rows: Vec<LogRow> = st

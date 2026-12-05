@@ -145,6 +145,9 @@ pub fn insert_all(c: &mut Connection, entries: &mut [DebugEntry]) -> Result<()> 
     tx.commit().db()
 }
 
+/// Largest page of debug entries.
+pub const DEBUG_PAGE: usize = 1000;
+
 /// What to list. Filters left empty match everything.
 #[derive(Debug, Clone, Default)]
 pub struct DebugQuery {
@@ -160,6 +163,7 @@ pub struct DebugQuery {
     pub before: Option<i64>,
     /// Newer than this id (new entries while watching).
     pub after: Option<i64>,
+    /// At most [`DEBUG_PAGE`] and one more, which tells there are more.
     pub limit: usize,
 }
 
@@ -262,7 +266,7 @@ pub fn list(c: &Connection, q: &DebugQuery) -> Result<Vec<(DebugEntry, i64)>> {
     let sql = format!(
         "SELECT id, at, kind, user_id, chat_id, summary, bytes FROM debug_entries {clause}
          ORDER BY id {order} LIMIT {}",
-        q.limit.clamp(1, 1000)
+        q.limit.clamp(1, DEBUG_PAGE + 1)
     );
     let mut st = c.prepare(&sql).db()?;
     let mut rows: Vec<(DebugEntry, i64)> = st

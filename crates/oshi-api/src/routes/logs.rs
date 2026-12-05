@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use oshi_core::Error;
 use oshi_core::ids::{ChatId, MessageId, UserId};
 use oshi_core::platform::Platform;
-use oshi_core::scope::AccessLevel;
+use oshi_core::scope::{AccessLevel, Scope};
 use oshi_store::DebugQuery;
 use oshi_store::chats::{self, Direction, LogQuery};
 use serde::Deserialize;
@@ -17,21 +17,23 @@ use crate::auth::Auth;
 use crate::error::ApiError;
 use crate::{ApiResult, ApiState};
 
+/// The message log is every chat at once: admins whose key may read chats.
 fn admin(auth: &Auth) -> Result<(), ApiError> {
     if !auth.0.is_admin() {
         return Err(ApiError(Error::forbidden("admins only")));
     }
-    Ok(())
+    auth.require(Scope::ChatRead)
 }
 
-/// Debug entries hold everyone's messages, prompts and notes: owner only.
-fn owner(auth: &Auth) -> Result<(), ApiError> {
+/// Debug entries hold everyone's messages, prompts and notes: owner only,
+/// with `scope` on the key as well.
+fn owner(auth: &Auth, scope: Scope) -> Result<(), ApiError> {
     if auth.0.level < AccessLevel::Owner {
         return Err(ApiError(Error::forbidden(
             "only the owner can read or change debug mode",
         )));
     }
-    Ok(())
+    auth.require(scope)
 }
 
 /// An id filter: empty means none, anything else must parse.
@@ -82,7 +84,7 @@ pub async fn messages(
                 .ok_or_else(|| ApiError(Error::invalid("direction is `in`, `out` or `engine`")))?,
         ),
     };
-    let limit = q.limit.unwrap_or(100).clamp(1, 500);
+    let limit = q.limit.unwrap_or(100).clamp(1, chats::LOG_PAGE);
     let query = LogQuery {
         user: id::<UserId>(&q.user, "user")?,
         platform: q
@@ -117,7 +119,7 @@ pub async fn messages(
 
 /// `GET /v1/debug`: whether debug mode is on and how much it keeps.
 pub async fn status(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
-    owner(&auth)?;
+    owner(&auth, Scope::SettingsRead)?;
     to_json(s.engine.debug_status().await?)
 }
 
@@ -133,7 +135,7 @@ pub async fn switch(
     auth: Auth,
     Json(b): Json<Switch>,
 ) -> ApiResult<Json<Value>> {
-    owner(&auth)?;
+    owner(&auth, Scope::SettingsWrite)?;
     let locked = s.engine.locked_settings();
     if locked.contains_key("logging.debug") || locked.contains_key("logging") {
         return Err(ApiError(Error::conflict(
@@ -165,8 +167,11 @@ pub async fn entries(
     auth: Auth,
     Query(q): Query<EntryQuery>,
 ) -> ApiResult<Json<Value>> {
-    owner(&auth)?;
-    let limit = q.limit.unwrap_or(100).clamp(1, 1000);
+    owner(&auth, Scope::ChatRead)?;
+    let limit = q
+        .limit
+        .unwrap_or(100)
+        .clamp(1, oshi_store::debug_log::DEBUG_PAGE);
     let query = DebugQuery {
         kinds: q
             .kind
@@ -213,7 +218,7 @@ pub async fn entry(
     auth: Auth,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Value>> {
-    owner(&auth)?;
+    owner(&auth, Scope::ChatRead)?;
     let e = s
         .engine
         .debug_entry(id)
@@ -224,7 +229,7 @@ pub async fn entry(
 
 /// `DELETE /v1/debug/entries`: the whole debug log, table and files.
 pub async fn clear(State(s): State<ApiState>, auth: Auth) -> ApiResult<Json<Value>> {
-    owner(&auth)?;
+    owner(&auth, Scope::SettingsWrite)?;
     let n = s.engine.debug_clear().await?;
     Ok(Json(json!({ "removed": n })))
 }
