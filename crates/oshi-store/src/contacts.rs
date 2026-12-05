@@ -122,6 +122,9 @@ pub struct Contact {
     pub source: ContactSource,
     /// The user whose chats she learned about them in.
     pub learned_from: Option<UserId>,
+    /// The contact that user became when they were deleted and kept.
+    #[serde(default)]
+    pub learned_from_contact: Option<ContactId>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -142,6 +145,7 @@ impl Contact {
             bond: Bond::default(),
             source,
             learned_from: None,
+            learned_from_contact: None,
             created_at: now,
             updated_at: now,
         }
@@ -150,6 +154,12 @@ impl Contact {
     /// Name and aliases.
     pub fn names(&self) -> impl Iterator<Item = &str> {
         std::iter::once(self.name.as_str()).chain(self.aliases.iter().map(String::as_str))
+    }
+
+    /// Someone she heard of from another person, a user or one who is
+    /// gone, rather than one of her own people.
+    pub fn told(&self) -> bool {
+        self.learned_from.is_some() || self.learned_from_contact.is_some()
     }
 }
 
@@ -160,6 +170,7 @@ fn row_contact(r: &Row<'_>) -> rusqlite::Result<Contact> {
     let id: String = r.get("id")?;
     let user: Option<String> = r.get("user_id")?;
     let learned: Option<String> = r.get("learned_from")?;
+    let learned_contact: Option<String> = r.get("learned_from_contact")?;
     let aliases: String = r.get("aliases")?;
     let source: String = r.get("source")?;
     let user_name: Option<String> = r.get("user_name")?;
@@ -183,6 +194,7 @@ fn row_contact(r: &Row<'_>) -> rusqlite::Result<Contact> {
         },
         source: ContactSource::parse(&source),
         learned_from: learned.map(|u| parse_id(&u)).transpose()?,
+        learned_from_contact: learned_contact.map(|k| parse_id(&k)).transpose()?,
         created_at: parse_ts(&r.get::<_, String>("created_at")?),
         updated_at: parse_ts(&r.get::<_, String>("updated_at")?),
     })
@@ -225,8 +237,8 @@ pub fn insert(c: &Connection, k: &Contact) -> Result<()> {
     c.execute(
         "INSERT INTO contacts (id, user_id, name, aliases, relation, how_met, notes, home_text,
             birthday, affection, trust, familiarity, irritation, priority_bias, last_interaction_at,
-            source, learned_from, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+            source, learned_from, created_at, updated_at, learned_from_contact)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
         params![
             k.id.to_string(),
             k.user_id.map(|u| u.to_string()),
@@ -247,6 +259,7 @@ pub fn insert(c: &Connection, k: &Contact) -> Result<()> {
             k.learned_from.map(|u| u.to_string()),
             fmt_ts(&k.created_at),
             fmt_ts(&k.updated_at),
+            k.learned_from_contact.map(|c| c.to_string()),
         ],
     )
     .db()?;
@@ -426,8 +439,17 @@ pub fn user_bonds(c: &Connection) -> Result<Vec<Relationship>> {
 }
 
 /// Before a user is deleted: their contact stays as someone who is not a
-/// user, under the name they had.
+/// user, under the name they had. The people she heard of from them stay
+/// too, tied to that contact instead of the user, so the user's delete
+/// does not take them.
 pub fn detach_user(c: &Connection, user: &UserId, now: DateTime<Utc>) -> Result<bool> {
+    c.execute(
+        "UPDATE contacts SET learned_from = NULL,
+            learned_from_contact = (SELECT id FROM contacts WHERE user_id = ?1)
+         WHERE learned_from = ?1 AND EXISTS (SELECT 1 FROM contacts WHERE user_id = ?1)",
+        [user.to_string()],
+    )
+    .db()?;
     Ok(c.execute(
         "UPDATE contacts SET user_id = NULL, updated_at = ?2,
             name = COALESCE((SELECT display_name FROM users WHERE id = ?1), name)
@@ -436,6 +458,17 @@ pub fn detach_user(c: &Connection, user: &UserId, now: DateTime<Utc>) -> Result<
     )
     .db()?
         > 0)
+}
+
+/// The people she heard of from a kept contact, who go when it does.
+pub fn learned_from_contact(c: &Connection, contact: &ContactId) -> Result<Vec<ContactId>> {
+    let mut st = c
+        .prepare("SELECT id FROM contacts WHERE learned_from_contact = ?1")
+        .db()?;
+    st.query_map([contact.to_string()], |r| parse_id(&r.get::<_, String>(0)?))
+        .db()?
+        .collect::<rusqlite::Result<_>>()
+        .db()
 }
 
 /// Ties a memory to a contact. False when either is gone.

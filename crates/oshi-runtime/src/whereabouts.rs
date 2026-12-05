@@ -239,7 +239,11 @@ impl Engine {
             .unwrap_or_else(|| self.config().character.tz());
         let until = parse_until(until, now, tz);
         let scenes = self.scenes();
-        let places = self.places();
+        // Only places they may know of: an address they give that is
+        // someone else's home stays in their words.
+        let who =
+            crate::contacts::Asker::in_chat(Some(user), oshi_core::platform::ChatKind::Private);
+        let (places, _) = self.places_for(&who).await;
         // A scene by its name, else a place she knows and the scene at it.
         // "Home" and "work" are theirs, not hers.
         let known = oshi_travel::place::role_of(&place)

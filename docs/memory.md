@@ -38,7 +38,7 @@ A private chat's consolidation also asks `people_extract.md` for the people name
 
 - the name must appear in a memorable message of the conversation, so a name the model made up is dropped;
 - a role without a name ("mum", "my boss"), her name, their name, digits and names longer than four words are dropped;
-- whether she or they named the person comes from where the name appears, not from the model. A name only in her own lines makes a contact of hers (`source: her`); a name the other person wrote is someone she was told about (`source: told`, `learned_from` that user);
+- whether she or they named the person comes from where the name appears, not from the model. A name only in her own lines makes a contact of hers (`source: her`); a name the other person wrote is someone she was told about (`source: told`, `learned_from` that user). When that user is deleted with `keep_contact`, `learned_from_contact` points at their kept contact instead, and only the owner can ask about these people;
 - notes and relations pass the sanitizer;
 - at most 5 people per conversation and 3 new contacts.
 

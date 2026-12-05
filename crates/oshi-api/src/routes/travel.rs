@@ -5,6 +5,7 @@ use axum::extract::{Path, Query, State};
 use oshi_core::Error;
 use oshi_core::character::TravelMeans;
 use oshi_core::scope::Scope;
+use oshi_runtime::contacts::Asker;
 use oshi_runtime::travel::{PlaceInput, TripRequest};
 use oshi_travel::{Mode, Place};
 use serde::Deserialize;
@@ -189,9 +190,15 @@ pub async fn route(
         means,
         learn: b.learn,
     };
+    // People's homes as the owner knows them, for keys that may read people.
+    let who = if auth.0.has(Scope::UsersRead) {
+        Asker::owner()
+    } else {
+        Asker::anyone()
+    };
     let j = s
         .engine
-        .journey(req)
+        .journey(req, &who)
         .await
         .map_err(|e| Error::invalid(e.sentence()))?;
     let mut text = oshi_travel::route::text(&j, tz);

@@ -34,7 +34,8 @@ pub fn chats_of(c: &Connection, user: &UserId) -> Result<Vec<ChatId>> {
 /// memories about them, their uploads, and the user row; foreign keys take
 /// their accounts, keys, logins, calendars, their contact and the contacts
 /// learned in their chats with it. `keep_contact` (the time now) first turns
-/// their contact into someone who is not a user, so it stays. `keys` are settings
+/// their contact into someone who is not a user, so it stays, and ties the
+/// people learned from them to that contact, so they stay too. `keys` are settings
 /// rows (runtime state) to drop too. Pinned and album files always stay.
 pub fn forget(
     c: &mut Connection,

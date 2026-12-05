@@ -30,6 +30,7 @@ const BOND = [
 function kindBadge(k: Json): HTMLElement {
   if (k.user_id) return badge(t(`ui-role-${k.role ?? "member"}`), k.role === "owner" ? "accent" : "info", "user");
   if (k.learned_from) return badge(t("ui-contacts-told-by", { name: k.learned_from_name ?? "?" }), "muted", "message", t("ui-contacts-told-hint"));
+  if (k.learned_from_contact) return badge(t("ui-contacts-told-by", { name: k.learned_from_name ?? "?" }), "muted", "message", t("ui-contacts-told-kept-hint"));
   return badge(t("ui-contacts-hers"), "accent", "heart", t("ui-contacts-hers-hint"));
 }
 

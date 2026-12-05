@@ -191,26 +191,32 @@ pub fn possessive_home(text: &str) -> Option<String> {
     (homey && !name.is_empty()).then(|| name.to_string())
 }
 
-/// The place `text` names: its id, every word of its name, or, failing
-/// that, a text whose words are all in the place's name or address.
-pub fn find<'a>(places: &'a [Place], text: &str) -> Option<&'a Place> {
+/// The place `text` names by its id or every word of its name.
+pub fn find_by_name<'a>(places: &'a [Place], text: &str) -> Option<&'a Place> {
     let t = text.trim().to_lowercase();
     if let Some(p) = places.iter().find(|p| p.id == t) {
         return Some(p);
     }
     let said = key_words(text);
-    if said.is_empty() {
-        return None;
-    }
-    let by_name = places
+    places
         .iter()
         .filter_map(|p| {
             let n = key_words(&p.name);
             (!n.is_empty() && n.iter().all(|w| said.contains(w))).then_some((n.len(), p))
         })
-        .max_by_key(|(n, _)| *n);
-    if let Some((_, p)) = by_name {
+        .max_by_key(|(n, _)| *n)
+        .map(|(_, p)| p)
+}
+
+/// The place `text` names: its id, every word of its name, or, failing
+/// that, a text whose words are all in the place's name or address.
+pub fn find<'a>(places: &'a [Place], text: &str) -> Option<&'a Place> {
+    if let Some(p) = find_by_name(places, text) {
         return Some(p);
+    }
+    let said = key_words(text);
+    if said.is_empty() {
+        return None;
     }
     places.iter().find(|p| {
         let mut all = key_words(&p.name);

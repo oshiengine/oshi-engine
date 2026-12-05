@@ -198,10 +198,11 @@ pub(crate) async fn novel_tools(
     out
 }
 
-/// Every tool she has in a chat, given the user's features.
+/// Every tool she has in a chat with `user`, given their features.
 pub(crate) async fn for_chat(
     engine: &crate::Engine,
     chat: &Chat,
+    user: Option<&oshi_core::user::User>,
     enabled: &(dyn Fn(&str) -> bool + Sync),
 ) -> Vec<ToolSpec> {
     let mut tools = engine.inner.tools.available(enabled);
@@ -212,7 +213,8 @@ pub(crate) async fn for_chat(
     tools.extend(media_tools(engine, &chat.platform, enabled).await);
     tools.extend(novel_tools(engine, chat, enabled).await);
     if enabled(feature::TRAVEL) {
-        tools.push(engine.travel_tool());
+        let who = crate::contacts::Asker::in_chat(user, chat.kind);
+        tools.push(engine.travel_tool(&who).await);
     }
     tools.extend(engine.activity_tools(chat, enabled));
     // Their answer to an invite of hers, in a private chat with them.
@@ -257,7 +259,7 @@ impl crate::Engine {
             None => None,
         };
         let enabled = |f: &str| user.as_ref().is_some_and(|u| self.feature_enabled(u, f));
-        Ok(for_chat(self, &c, &enabled).await)
+        Ok(for_chat(self, &c, user.as_ref(), &enabled).await)
     }
 }
 

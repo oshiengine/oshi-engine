@@ -14,6 +14,11 @@
 //!
 //! `travel_time` is her tool for it, behind the `travel` feature. The same
 //! work is [`Engine::journey`] for the API, the CLI and novel mode.
+//!
+//! A person's home follows the contact rules (`contacts::home_shared`):
+//! someone who may not know where a person lives does not see that home
+//! in the tool, and naming it gets a plain "you do not know" with no
+//! lookup of the name.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration as StdDuration;
@@ -37,6 +42,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::Engine;
+use crate::contacts::{Asker, Reach, home_shared, reach};
 
 pub const TRAVEL_TIME: &str = "travel_time";
 const COUNT_KEY: &str = "travel.requests";
@@ -677,58 +683,101 @@ impl Engine {
         self.role_place(PlaceRole::Home)
     }
 
-    /// The place `text` names. Unknown names are looked up as addresses
-    /// when the trip is in the real world, and saved when `learn`. A
-    /// `Fictional` world never looks anything up.
+    /// [`Self::where_she_is`] as told to someone: a home in `private`
+    /// keeps its point for the distance, without its name or address.
+    fn where_she_is_for(&self, private: &[Place]) -> Option<Place> {
+        let p = self.where_she_is()?;
+        if !private.iter().any(|q| q.id == p.id) {
+            return Some(p);
+        }
+        Some(Place {
+            id: String::new(),
+            name: "where you are".into(),
+            role: None,
+            contact: None,
+            address: String::new(),
+            learned: false,
+            ..p
+        })
+    }
+
+    /// The places `who` may hear of: hers, the ones she learned and the
+    /// homes they may know (`contacts::home_shared`); then, apart, the
+    /// homes she may not share with them.
+    pub(crate) async fn places_for(&self, who: &Asker) -> (Vec<Place>, Vec<Place>) {
+        let all = self.places();
+        if all.iter().all(|p| p.contact.is_none()) {
+            return (all, Vec::new());
+        }
+        let people = self.contact_list().await.unwrap_or_default();
+        all.into_iter().partition(|p| match p.contact {
+            None => true,
+            Some(id) => people.iter().any(|k| k.id == id && home_shared(k, who)),
+        })
+    }
+
+    /// The place `text` names, for `who`. Unknown names are looked up as
+    /// addresses when the trip is in the real world, and saved when
+    /// `learn`. A `Fictional` world never looks anything up, and neither
+    /// does a home `who` may not know.
     pub(crate) async fn resolve(
         &self,
         text: &str,
         world: Option<PlaceKind>,
         learn: bool,
+        who: &Asker,
     ) -> std::result::Result<Place, TravelError> {
         let t = clean_name(text.trim());
         let low = t.to_lowercase();
+        let (all, private) = self.places_for(who).await;
         if t.is_empty()
             || matches!(
                 low.as_str(),
                 "here" | "where you are" | "where i am" | "current location" | "now"
             )
         {
-            return self.where_she_is().ok_or(TravelError::NoStart);
+            return self.where_she_is_for(&private).ok_or(TravelError::NoStart);
         }
-        let all = self.places();
+        let unknown = |why: &str| TravelError::Unknown {
+            place: t.clone(),
+            why: why.to_string(),
+        };
         if let Some(role) = role_of(&t) {
             return all
                 .into_iter()
                 .find(|p| p.is_her(role))
-                .ok_or_else(|| TravelError::Unknown {
-                    place: t.clone(),
-                    why: String::new(),
-                });
+                .ok_or_else(|| unknown(""));
         }
         if let Some(name) = possessive_home(&t) {
-            let people = self
-                .inner
-                .db
-                .call(|c| oshi_store::contacts::list(c))
-                .await
-                .unwrap_or_default();
+            let people = self.contact_list().await.unwrap_or_default();
             let fold = |s: &str| oshi_core::text::fold_words(s).join(" ");
-            let homes = |k: &oshi_store::Contact| {
+            let named: Vec<&oshi_store::Contact> = people
+                .iter()
+                .filter(|k| k.names().any(|n| fold(n) == fold(&name)))
+                .collect();
+            let homes = |k: &&oshi_store::Contact| {
                 all.iter()
                     .find(|p| p.contact == Some(k.id) && p.role == Some(PlaceRole::Home))
                     .cloned()
             };
-            if let Some(p) = people
-                .iter()
-                .filter(|k| k.names().any(|n| fold(n) == fold(&name)))
-                .find_map(homes)
-            {
+            if let Some(p) = named.iter().find_map(homes) {
                 return Ok(p);
+            }
+            // Someone they know of, with no home she may tell them about.
+            if let Some(k) = named.iter().find(|k| reach(k, who) != Reach::Hidden) {
+                return Err(TravelError::Home(clean_name(&k.name)));
+            }
+            // Someone they may not know of: like any place she does not
+            // know, and the name is never looked up.
+            if !named.is_empty() {
+                return Err(unknown(""));
             }
         }
         if let Some(p) = places_mod::find(&all, &t) {
             return Ok(p.clone());
+        }
+        if places_mod::find_by_name(&private, &t).is_some() {
+            return Err(unknown(""));
         }
         let scenes = self.scenes();
         if let Some(p) = crate::whereabouts::scene_for(&t, &scenes)
@@ -737,10 +786,6 @@ impl Engine {
         {
             return Ok(p.clone());
         }
-        let unknown = |why: &str| TravelError::Unknown {
-            place: t.clone(),
-            why: why.to_string(),
-        };
         if world == Some(PlaceKind::Fictional) || self.config().travel.router().is_none() {
             return Err(unknown(""));
         }
@@ -769,7 +814,7 @@ impl Engine {
             y: None,
             learned: true,
         };
-        let learned = all.iter().filter(|p| p.learned).count();
+        let learned = all.iter().chain(&private).filter(|p| p.learned).count();
         if learn && learned < MAX_LEARNED {
             match self.new_place_id(None, &p.name) {
                 Ok(id) => {
@@ -789,12 +834,19 @@ impl Engine {
 
     // ---- trips --------------------------------------------------------------
 
-    /// Ways from one place to another and their times, for `means`.
-    pub async fn journey(&self, req: TripRequest) -> std::result::Result<Journey, TravelError> {
+    /// Ways from one place to another and their times, for `means`, with
+    /// the places `who` may know of.
+    pub async fn journey(
+        &self,
+        req: TripRequest,
+        who: &Asker,
+    ) -> std::result::Result<Journey, TravelError> {
         let from = self
-            .resolve(req.from.as_deref().unwrap_or(""), None, req.learn)
+            .resolve(req.from.as_deref().unwrap_or(""), None, req.learn, who)
             .await?;
-        let to = self.resolve(&req.to, Some(from.kind), req.learn).await?;
+        let to = self
+            .resolve(&req.to, Some(from.kind), req.learn, who)
+            .await?;
         self.journey_between(&from, &to, &req, true).await
     }
 
@@ -943,15 +995,17 @@ impl Engine {
 
     // ---- what she sees --------------------------------------------------------
 
-    /// `travel_time`, naming the places she knows.
-    pub(crate) fn travel_tool(&self) -> ToolSpec {
+    /// `travel_time`, naming the places she knows that `who` may hear of.
+    pub(crate) async fn travel_tool(&self, who: &Asker) -> ToolSpec {
         let means = self.config().character.travel;
         let modes: Vec<&str> = oshi_travel::available(&means)
             .into_iter()
             .map(Mode::as_str)
             .collect();
         let known = self
-            .places()
+            .places_for(who)
+            .await
+            .0
             .into_iter()
             .filter(|p| p.contact.is_none() || p.role == Some(PlaceRole::Home))
             .take(MAX_IN_TOOL)
@@ -986,8 +1040,8 @@ impl Engine {
         }
     }
 
-    /// Runs `travel_time` and returns what she reads.
-    pub(crate) async fn travel_call(&self, args: &serde_json::Value) -> String {
+    /// Runs `travel_time` for `who` and returns what she reads.
+    pub(crate) async fn travel_call(&self, args: &serde_json::Value, who: &Asker) -> String {
         let s = |k: &str| {
             args.get(k)
                 .and_then(|v| v.as_str())
@@ -1008,7 +1062,7 @@ impl Engine {
             means: self.config().character.travel,
             learn: true,
         };
-        match self.journey(req).await {
+        match self.journey(req, who).await {
             Ok(j) => {
                 let mut text = route::text(&j, tz);
                 if let Some(n) = &j.note {

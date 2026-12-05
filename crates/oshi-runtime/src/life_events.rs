@@ -811,7 +811,7 @@ impl Engine {
         let list = self.contact_list().await.unwrap_or_default();
         let mut out = Vec::new();
         for k in list {
-            if k.learned_from.is_some() || clean_name(&k.name).is_empty() {
+            if k.told() || clean_name(&k.name).is_empty() {
                 continue;
             }
             if let Some(u) = k.user_id {

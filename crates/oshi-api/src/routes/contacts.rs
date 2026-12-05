@@ -35,6 +35,18 @@ fn out(s: &ApiState, auth: &Auth, v: ContactView) -> Value {
     j
 }
 
+/// Contacts hold homes, birthdays and the people she heard of in private
+/// chats. No module needs them, so module keys are refused here even with
+/// `users:read`, which they get to find who a chat is with.
+fn people(auth: &Auth) -> Result<(), ApiError> {
+    if auth.0.level == AccessLevel::Module {
+        return Err(ApiError(Error::forbidden(
+            "module keys cannot read contacts",
+        )));
+    }
+    Ok(())
+}
+
 async fn load(s: &ApiState, id: ContactId) -> ApiResult<Contact> {
     Ok(s.engine
         .contact(id)
@@ -77,6 +89,7 @@ pub async fn list(
     auth: Auth,
     Query(q): Query<ListQuery>,
 ) -> ApiResult<Json<Value>> {
+    people(&auth)?;
     auth.require(Scope::UsersRead)?;
     let text = q.q.unwrap_or_default();
     let text = text.trim();
@@ -103,6 +116,7 @@ pub async fn get_one(
     auth: Auth,
     Path(id): Path<ContactId>,
 ) -> ApiResult<Json<Value>> {
+    people(&auth)?;
     auth.require(Scope::UsersRead)?;
     let k = load(&s, id).await?;
     let v = s.engine.contact_view(k).await?;
@@ -114,6 +128,7 @@ pub async fn create(
     auth: Auth,
     Json(b): Json<ContactPatch>,
 ) -> ApiResult<Json<Value>> {
+    people(&auth)?;
     auth.require(Scope::UsersWrite)?;
     if b.notes.is_some() {
         auth.require(Scope::MemoryWrite)?;
@@ -129,6 +144,7 @@ pub async fn update(
     Path(id): Path<ContactId>,
     Json(b): Json<ContactPatch>,
 ) -> ApiResult<Json<Value>> {
+    people(&auth)?;
     let k = load(&s, id).await?;
     may_change(&s, &auth, &k).await?;
     if b.notes.is_some() {
@@ -144,6 +160,7 @@ pub async fn remove(
     auth: Auth,
     Path(id): Path<ContactId>,
 ) -> ApiResult<Json<Value>> {
+    people(&auth)?;
     auth.require(Scope::UsersWrite)?;
     if !s.engine.contact_delete(id).await? {
         return Err(ApiError(Error::not_found(format!("contact {id}"))));
@@ -156,6 +173,7 @@ pub async fn get_notes(
     auth: Auth,
     Path(id): Path<ContactId>,
 ) -> ApiResult<Json<Value>> {
+    people(&auth)?;
     auth.require(Scope::UsersRead)?;
     auth.require(Scope::MemoryRead)?;
     to_json(json!({ "text": load(&s, id).await?.notes }))
@@ -172,6 +190,7 @@ pub async fn put_notes(
     Path(id): Path<ContactId>,
     Json(b): Json<TextBody>,
 ) -> ApiResult<Json<Value>> {
+    people(&auth)?;
     let k = load(&s, id).await?;
     may_change(&s, &auth, &k).await?;
     auth.require(Scope::MemoryWrite)?;
@@ -190,6 +209,7 @@ pub async fn memories(
     Path(id): Path<ContactId>,
     Query(q): Query<MemQuery>,
 ) -> ApiResult<Json<Value>> {
+    people(&auth)?;
     auth.require(Scope::UsersRead)?;
     auth.require(Scope::MemoryRead)?;
     let limit = q.limit.unwrap_or(50).clamp(1, 500);
@@ -228,6 +248,7 @@ pub async fn link_memory(
     Path(id): Path<ContactId>,
     Json(b): Json<LinkBody>,
 ) -> ApiResult<Json<Value>> {
+    people(&auth)?;
     auth.require(Scope::MemoryWrite)?;
     load(&s, id).await?;
     if !s.engine.contact_link_memory(id, b.memory_id).await? {
@@ -244,6 +265,7 @@ pub async fn unlink_memory(
     auth: Auth,
     Path((id, memory)): Path<(ContactId, MemoryId)>,
 ) -> ApiResult<Json<Value>> {
+    people(&auth)?;
     auth.require(Scope::MemoryWrite)?;
     to_json(json!({ "removed": s.engine.contact_unlink_memory(id, memory).await? }))
 }
@@ -265,6 +287,7 @@ pub async fn lookup(
     auth: Auth,
     Query(q): Query<LookupQuery>,
 ) -> ApiResult<Json<Value>> {
+    people(&auth)?;
     auth.require(Scope::UsersRead)?;
     auth.require(Scope::MemoryRead)?;
     let kind = match q.chat.as_deref() {

@@ -571,7 +571,7 @@ pub(crate) async fn run_turn(engine: &Engine, chat_id: ChatId, situation: Situat
         None => None,
     };
     let enabled = |f: &str| user.as_ref().is_some_and(|u| engine.feature_enabled(u, f));
-    let tools = tools::for_chat(engine, &chat, &enabled).await;
+    let tools = tools::for_chat(engine, &chat, user.as_ref(), &enabled).await;
     let in_person = crate::novel::is_novel(&chat.platform);
 
     // She picks up the phone: how long she stays at it, unless a window
@@ -1757,7 +1757,8 @@ async fn execute_tool(
                 _ => "You cannot do that here.".into(),
             },
             crate::travel::TRAVEL_TIME if spec.is_some() => {
-                engine.travel_call(&call.arguments).await
+                let who = crate::contacts::Asker::in_chat(ctx.user.as_ref(), ctx.chat.kind);
+                engine.travel_call(&call.arguments, &who).await
             }
             crate::activities::START_ACTIVITY
             | crate::activities::CHANGE_ACTIVITY

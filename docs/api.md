@@ -460,7 +460,7 @@ Every person she knows: one contact per user, with the user's id, and the people
  "how_met": "from the dance school", "notes": "Sara hates mornings.", "notes_prev": null,
  "home_text": "", "birthday": "05-04",
  "bond": {"affection": 0.3, "trust": 0.3, "familiarity": 0.0, "irritation": 0.0, "priority_bias": 0.0, "last_interaction_at": null},
- "source": "owner", "learned_from": null, "learned_from_name": null,
+ "source": "owner", "learned_from": null, "learned_from_contact": null, "learned_from_name": null,
  "home": {"id": "sara-s-flat", "name": "Sara's flat", ...},
  "apps": [], "last_talked": null, "last_seen": {"at": "…", "how": "sushi with Sara"},
  "upcoming": [{"id": "…", "title": "dinner with Sara", "start": "…", "end": "…", "status": "planned"}],
@@ -473,11 +473,13 @@ For a user, `name` is the user's name (a rename shows here, and renaming the con
 
 `GET /v1/contacts/{id}/memories` lists the memories about a user and those tied to the contact by name, with `linked: true` on the tied ones.
 
+Module keys get 403 on every `/v1/contacts` route, even with `users:read`. Contacts hold homes, birthdays and people she heard of in private chats, and no module needs them; a module finds who a chat is with through `/v1/users`.
+
 `look_up_person` and `GET /v1/contacts/lookup` answer with a short card. What it holds depends on who asks:
 
 - the owner in a private chat, the person themselves, and the user who told her about someone see the whole card: who they are, how she knows them, where they live, birthday, apps, when they last wrote and met, plans together, the relationship, her notes and up to 4 memories (other users only see memories from their own chats);
 - anyone else sees what she would say about a friend: the name, other names, who they are to her, how she knows them, the plans with them, and where her own people live. Never her notes, the relationship, a user's apps or home, or memories;
-- people she heard about in someone's chats are unknown to everyone but that person and the owner, and to them only in private chats;
+- people she heard about in someone's chats are unknown to everyone but that person and the owner, and to them only in private chats. Once that person is deleted and kept as a contact, only the owner knows of them;
 - in a group chat everyone reads the answer, so nobody gets more than the short card there.
 
 Names match exactly, by every word, or close in spelling (one letter off for 4 to 7 letters, two for longer). When several people match equally, the answer lists them and she asks which one. `as=<user id>` asks as that user; without it, as the owner. `chat=group` asks as in a group chat.
@@ -497,7 +499,7 @@ From the CLI: `oshi contact list [query] [--users|--people]`, `oshi contact show
 - waiting conversations she meant to start with them, and where they were in novel mode
 - the user row, and with it their accounts on each platform, keys, logins, link codes, invites and calendars
 
-With `keep_contact=true` the contact stays as someone who is not a user: her notes, the relationship numbers, their home, other names and the plans with them are kept, and the people she heard of from them stay too. The rest goes as above. The default deletes the contact, as before contacts existed, since the owner deleting a person usually wants her to forget them.
+With `keep_contact=true` the contact stays as someone who is not a user: her notes, the relationship numbers, their home, other names and the plans with them are kept, and the people she heard of from them stay too, with `learned_from_contact` set to that contact instead of `learned_from`. Only the owner can ask about them after that, and deleting the kept contact later deletes them with their homes. The rest goes as above. The default deletes the contact, as before contacts existed, since the owner deleting a person usually wants her to forget them.
 
 Both answer with what was removed:
 

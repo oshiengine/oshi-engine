@@ -33,6 +33,9 @@ pub enum TravelError {
     Same(String),
     /// No starting point: no home and nothing else given.
     NoStart,
+    /// Someone she knows whose home she does not know, or may not share
+    /// with the person asking.
+    Home(String),
 }
 
 impl TravelError {
@@ -48,6 +51,9 @@ impl TravelError {
             TravelError::Same(p) => format!("Both are {p}; there is no trip to make."),
             TravelError::NoStart => {
                 "You do not know where you would start from. Say where from.".into()
+            }
+            TravelError::Home(name) => {
+                format!("You do not know where {name} lives, so you cannot work out the way there.")
             }
         }
     }

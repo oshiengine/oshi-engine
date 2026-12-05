@@ -82,6 +82,7 @@ Long trips come out as trains or planes through public transport when the timeta
 - `to` and `from` are names as above, or an address. `from` defaults to where she is now: her scene's place in novel mode, the place of the block of her week she is in, her workplace during work or study blocks, else home.
 - An unknown name is looked up as an address when the trip is in the real world and saved as a learned place, so the next question finds it without a lookup.
 - `depart_at` is a time of day (`18:30`, `6pm`) or RFC 3339 up to 14 days ahead; earlier than now means now. A time the clocks skip (02:30 on the night they go forward) means the time an hour later.
+- People's homes follow the contact rules (`api.md`, Contacts). The description names only the homes the person in the chat may hear of: her own people's, their own, and those of people they told her about. A home they may not know is answered with "You do not know where Ana lives" (or "You do not know where ... is" for someone they do not know of), and the name is never looked up as an address. The same holds for a place in `start_activity` and for whereabouts. `POST /v1/travel/route` sees every home with a key that has `users:read`, and her own people's otherwise.
 
 She reads a few lines, fastest first:
 

@@ -381,6 +381,12 @@ CREATE INDEX life_event_guests_contact ON life_event_guests(contact_id);
     r#"
 CREATE INDEX messages_time ON messages(created_at, id);
 "#,
+    // 11: people she heard of from a user who was deleted but kept as a
+    // contact point at that contact, so they stay and go with it
+    r#"
+ALTER TABLE contacts ADD COLUMN learned_from_contact TEXT REFERENCES contacts(id) ON DELETE CASCADE;
+CREATE INDEX contacts_learned_contact ON contacts(learned_from_contact);
+"#,
 ];
 
 pub(crate) fn apply(conn: &mut Connection) -> Result<()> {

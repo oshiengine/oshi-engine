@@ -127,6 +127,16 @@ impl Asker {
         }
     }
 
+    /// Nobody in particular, as in a group: for what she plans on her own
+    /// and may tell anyone about later.
+    pub fn anyone() -> Self {
+        Self {
+            user: None,
+            owner: false,
+            private: false,
+        }
+    }
+
     pub fn in_chat(user: Option<&User>, kind: ChatKind) -> Self {
         Self {
             user: user.map(|u| u.id),
@@ -138,11 +148,15 @@ impl Asker {
 
 /// What `who` may hear about `k`. People she learned about in someone's
 /// chats are known only in private chats with that person and with the
-/// owner. Everyone else is known by name everywhere; the whole card is for
-/// the owner, the person themselves and whoever told her, in private.
+/// owner; once that person is deleted and kept as a contact, only with
+/// the owner. Everyone else is known by name everywhere; the whole card is
+/// for the owner, the person themselves and whoever told her, in private.
 pub fn reach(k: &Contact, who: &Asker) -> Reach {
     let theirs = |u: Option<UserId>| u.is_some() && u == who.user;
     if k.learned_from.is_some() && !(who.private && (who.owner || theirs(k.learned_from))) {
+        return Reach::Hidden;
+    }
+    if k.learned_from_contact.is_some() && !(who.private && who.owner) {
         return Reach::Hidden;
     }
     if !who.private {
@@ -152,6 +166,17 @@ pub fn reach(k: &Contact, who: &Asker) -> Reach {
         Reach::Full
     } else {
         Reach::Public
+    }
+}
+
+/// Whether `who` may hear where `k` lives: with the whole card, or for
+/// her own people, whose homes are hers to tell. A user's home is theirs,
+/// and someone hidden has none.
+pub fn home_shared(k: &Contact, who: &Asker) -> bool {
+    match reach(k, who) {
+        Reach::Full => true,
+        Reach::Public => k.user_id.is_none(),
+        Reach::Hidden => false,
     }
 }
 
@@ -358,7 +383,10 @@ impl Engine {
             .await
             .unwrap_or_default()
             .into_iter()
-            .filter(|k| k.learned_from.is_none() || k.learned_from == me)
+            .filter(|k| {
+                (k.learned_from.is_none() || k.learned_from == me)
+                    && k.learned_from_contact.is_none()
+            })
             .collect()
     }
 
@@ -526,9 +554,10 @@ impl Engine {
             .db
             .call(move |c| {
                 let count = store::memory_count(c, &probe)?;
-                let learned = match probe.learned_from {
-                    Some(u) => users::get(c, &u)?.map(|u| u.display_name),
-                    None => None,
+                let learned = match (probe.learned_from, probe.learned_from_contact) {
+                    (Some(u), _) => users::get(c, &u)?.map(|u| u.display_name),
+                    (None, Some(k)) => store::get(c, &k)?.map(|k| k.name),
+                    (None, None) => None,
                 };
                 let user = match probe.user_id {
                     Some(u) => users::get(c, &u)?,
@@ -792,7 +821,9 @@ impl Engine {
     }
 
     /// Deletes someone who is not a user, with the place that was their
-    /// home. Memories stay; only the tie to them goes.
+    /// home. Memories stay; only the tie to them goes. A user kept as a
+    /// contact takes the people she heard of from them along, as deleting
+    /// the user would have.
     pub async fn contact_delete(&self, id: ContactId) -> Result<bool> {
         let Some(k) = self.contact(id).await? else {
             return Ok(false);
@@ -802,8 +833,19 @@ impl Engine {
                 "this is a user's contact; it goes when the user is deleted",
             ));
         }
-        self.inner.db.call(move |c| store::delete(c, &id)).await?;
+        let along = self
+            .inner
+            .db
+            .call(move |c| {
+                let along = store::learned_from_contact(c, &id)?;
+                store::delete(c, &id)?;
+                Ok(along)
+            })
+            .await?;
         self.forget_places(id);
+        for other in along {
+            self.forget_places(other);
+        }
         if let Err(e) = self.load_activities().await {
             tracing::warn!(error = %e, "could not reload activities");
         }
@@ -959,21 +1001,27 @@ impl Engine {
             lines.push(format!("How you know them: {}.", k.how_met));
         }
         let full = level == Reach::Full;
-        if full && let Some(from) = k.learned_from {
+        if full && k.told() {
+            let (user, kept) = (k.learned_from, k.learned_from_contact);
             let name = self
                 .inner
                 .db
-                .call(move |c| users::get(c, &from))
+                .call(move |c| {
+                    Ok(match (user, kept) {
+                        (Some(u), _) => users::get(c, &u)?.map(|u| u.display_name),
+                        (None, Some(k)) => store::get(c, &k)?.map(|k| k.name),
+                        (None, None) => None,
+                    })
+                })
                 .await
                 .ok()
                 .flatten()
-                .map(|u| clean_name(&u.display_name));
+                .map(|n| clean_name(&n));
             if let Some(n) = name {
                 lines.push(format!("You know of them through {n}."));
             }
         }
-        // Where her own people live is hers to tell; a user's home is theirs.
-        if full || k.user_id.is_none() {
+        if home_shared(k, who) {
             if let Some(home) = self.contact_home(k.id) {
                 lines.push(format!("They live at {}.", home.label()));
             } else if !k.home_text.is_empty() {

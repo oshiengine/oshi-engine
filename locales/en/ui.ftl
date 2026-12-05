@@ -247,6 +247,7 @@ ui-contacts-hers = Her person
 ui-contacts-hers-hint = Someone from her own life: she can talk about them and plan with them, not write to them.
 ui-contacts-told-by = Told by { $name }
 ui-contacts-told-hint = Someone she heard about in a chat. Only the owner and that person can ask her about them.
+ui-contacts-told-kept-hint = Someone she heard about from a person who is no longer a user. Only the owner can ask her about them, and they go if that person is deleted.
 ui-contacts-deleted = { $name } deleted
 ui-contacts-open-user = Account and access
 ui-contacts-relation = Who they are to her

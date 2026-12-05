@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::Engine;
+use crate::contacts::Asker;
 use crate::travel::TripRequest;
 
 pub const START_ACTIVITY: &str = "start_activity";
@@ -773,8 +774,35 @@ impl Engine {
         self.role_place(PlaceRole::Home)
     }
 
-    /// The place an activity names, and the travel place behind it.
-    async fn activity_place(&self, text: &str, geocode: bool) -> (ActivityPlace, Option<Place>) {
+    /// Who the place of a new activity is named for: the person whose chat
+    /// it came from, the owner for the API and CLI, and anyone at all for
+    /// her own events, which she tells other people about.
+    async fn asker_for(&self, d: &DecidedBy) -> Asker {
+        match (d.by, d.user_id) {
+            (Decider::Admin, _) => Asker::owner(),
+            (Decider::Her | Decider::Caught, Some(u)) => {
+                let user = self
+                    .inner
+                    .db
+                    .call(move |c| oshi_store::users::get(c, &u))
+                    .await
+                    .ok()
+                    .flatten();
+                // Her tools and the appraisal run in private chats only.
+                Asker::in_chat(user.as_ref(), ChatKind::Private)
+            }
+            _ => Asker::anyone(),
+        }
+    }
+
+    /// The place an activity names for `who`, and the travel place behind
+    /// it. A home they may not know stays a name with no trip.
+    async fn activity_place(
+        &self,
+        text: &str,
+        geocode: bool,
+        who: &Asker,
+    ) -> (ActivityPlace, Option<Place>) {
         let t = clean_name(text.trim());
         let scenes = self.scenes();
         if oshi_travel::place::role_of(&t) == Some(PlaceRole::Home) {
@@ -804,14 +832,14 @@ impl Engine {
             );
         }
         let known = self
-            .resolve(&t, Some(PlaceKind::Fictional), false)
+            .resolve(&t, Some(PlaceKind::Fictional), false, who)
             .await
             .ok();
         let found = match known {
             Some(p) => Some(p),
             None if geocode && self.config().travel.router().is_some() => tokio::time::timeout(
                 std::time::Duration::from_secs(LOOKUP_SECS),
-                self.resolve(&t, None, true),
+                self.resolve(&t, None, true, who),
             )
             .await
             .ok()
@@ -921,7 +949,8 @@ impl Engine {
         let mut notes = Vec::new();
         let (place, target) = match input.place.as_deref().filter(|p| !placeholder(p)) {
             Some(p) => {
-                let (pl, target) = self.activity_place(p, input.geocode).await;
+                let who = self.asker_for(&input.decided_by).await;
+                let (pl, target) = self.activity_place(p, input.geocode, &who).await;
                 (Some(pl), target)
             }
             None => (None, None),
