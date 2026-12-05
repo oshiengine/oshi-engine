@@ -236,7 +236,8 @@ button {
   position: absolute;
   left: var(--cx);
   bottom: 0;
-  height: 78vh;
+  /* Never wider than the screen: 2:3 at 150vw tall is 100vw wide. */
+  height: min(78vh, 150vw);
   aspect-ratio: 2 / 3;
   transform: translateX(-50%);
   display: grid;
@@ -1203,7 +1204,7 @@ label.in input {
     font-size: clamp(18px, 0.7vw + 9px, 26px);
   }
   .her-card {
-    height: 88vh;
+    height: min(88vh, 150vw);
   }
   .away {
     top: 30%;
