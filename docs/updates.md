@@ -71,8 +71,9 @@ In Docker the new binary goes to `/data/bin/oshi` instead of replacing the one i
 
 0.16 moved avatars from `<data>/live2d/` to `<data>/avatars/` and `<data>/runtimes/cubism-core/`. From 0.17.1 the first start copies them and leaves `live2d/` alone; `live2d/.copied-to-avatars.json` lists what was copied. A later start with no update pending removes `live2d/`. An old model whose id is already taken under `avatars/` is copied as `<id>-legacy` instead of being dropped.
 
-- A failed health check rolls back to 0.15 with `live2d/` untouched, and the pre-update backup holds it as well.
-- After `live2d/` is gone, restoring the 0.15 backup by hand (`oshi update restore`) brings it back from the backup. Models uploaded after the update are only under `avatars/` and stay there; 0.15 does not see them.
+- A failed health check rolls back to 0.15 with `live2d/` untouched.
+- Whether the pre-update backup holds `live2d/` depends on who made it. The 0.17.1 launcher makes it when a newer image is pulled, and it includes `live2d/`. A 0.15 engine that applies the update itself makes it with its own code, which leaves `live2d/` out.
+- After `live2d/` is gone, restoring a backup that holds it (`oshi update restore`) brings it back. With a backup made by 0.15 itself, copy the models back by hand as in the next point. Models uploaded after the update are only under `avatars/` and stay there; 0.15 does not see them.
 - 0.16.x and 0.17.0 moved the folder instead of copying it. A rollback from those to 0.15 finds models only under `avatars/`; copy `avatars/<id>/` back to `live2d/models/<id>/` and `runtimes/cubism-core/live2dcubismcore.min.js` to `live2d/core/` by hand.
 
 ## Modules
