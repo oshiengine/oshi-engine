@@ -1,5 +1,4 @@
-use chrono::offset::LocalResult;
-use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
+use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use chrono_tz::Tz;
 
 /// Local wall-clock minutes after midnight of `date` as a UTC instant.
@@ -12,24 +11,9 @@ pub(crate) fn local_minutes(tz: Tz, date: NaiveDate, minutes: i32) -> DateTime<U
     resolve(tz, naive)
 }
 
-/// Ambiguous times (clocks going back) take the earlier instant. Times in a
-/// spring-forward gap move forward until they exist, one hour first.
+/// Gap and fold rules of [`oshi_core::time::resolve_local`].
 pub(crate) fn resolve(tz: Tz, naive: NaiveDateTime) -> DateTime<Utc> {
-    match tz.from_local_datetime(&naive) {
-        LocalResult::Single(t) => t.with_timezone(&Utc),
-        LocalResult::Ambiguous(a, _) => a.with_timezone(&Utc),
-        LocalResult::None => {
-            for shift in [60, 30, 90, 120, 180] {
-                let Some(shifted) = naive.checked_add_signed(Duration::minutes(shift)) else {
-                    continue;
-                };
-                if let Some(t) = tz.from_local_datetime(&shifted).earliest() {
-                    return t.with_timezone(&Utc);
-                }
-            }
-            naive.and_utc()
-        }
-    }
+    oshi_core::time::resolve_local(tz, naive)
 }
 
 /// Local midnight-to-midnight span of `date` in UTC.

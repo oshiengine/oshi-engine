@@ -10,9 +10,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 
-use chrono::{
-    DateTime, Datelike, Duration, NaiveDate, NaiveTime, SubsecRound, TimeZone, Utc, Weekday,
-};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, SubsecRound, Utc, Weekday};
 use oshi_core::event::{Audience, EngineEvent};
 use oshi_core::feature;
 use oshi_core::ids::{ActivityId, ChatId, ContactId, UserId};
@@ -345,16 +343,14 @@ pub(crate) fn time_of_day(t: &str) -> Option<(u32, u32, Option<bool>)> {
     Some((h, m, pm))
 }
 
+/// A clock time on `date`; one in a spring-forward gap moves forward.
 pub(crate) fn local_at(
     tz: chrono_tz::Tz,
     date: NaiveDate,
     h: u32,
     m: u32,
 ) -> Option<DateTime<Utc>> {
-    let time = NaiveTime::from_hms_opt(h, m, 0)?;
-    tz.from_local_datetime(&date.and_time(time))
-        .earliest()
-        .map(|d| d.with_timezone(&Utc))
+    oshi_core::time::local_at(tz, date, h, m)
 }
 
 /// When an activity starts, from text she or the API wrote: `20:00`, `8pm`,
@@ -376,29 +372,23 @@ pub fn parse_when(text: &str, now: DateTime<Utc>, tz: chrono_tz::Tz) -> Option<D
         .filter(|w| !matches!(*w, "at" | "around" | "about" | "by" | "from" | "starting"))
         .collect::<Vec<_>>()
         .join(" ");
-    // In 30 minutes, in an hour, in half an hour.
+    // In 30 minutes, in an hour, in half an hour. Huge, negative or
+    // non-finite numbers are not a time (`after_minutes`).
     if let Some(rest) = t.strip_prefix("in ") {
         let words: Vec<&str> = rest.split_whitespace().collect();
         let (n, unit) = match words.as_slice() {
-            ["half", "an", "hour", ..] | ["half", "hour", ..] => (30.0, "min"),
-            ["an", "hour", ..] | ["one", "hour", ..] => (60.0, "min"),
-            [n, unit, ..] => (n.parse::<f64>().ok()?, *unit),
+            ["half", "an", "hour", ..] | ["half", "hour", ..] => (30.0, "min".to_string()),
+            ["an", "hour", ..] | ["one", "hour", ..] => (60.0, "min".to_string()),
+            [n, unit, ..] => (n.parse::<f64>().ok()?, unit.to_string()),
             [n] => {
                 let num: String = n.chars().take_while(|c| c.is_ascii_digit()).collect();
                 let unit: String = n.chars().skip_while(|c| c.is_ascii_digit()).collect();
-                let v: f64 = num.parse().ok()?;
-                return Some(
-                    now + Duration::minutes(if unit.starts_with('h') {
-                        (v * 60.0) as i64
-                    } else {
-                        v as i64
-                    }),
-                );
+                (num.parse::<f64>().ok()?, unit)
             }
             _ => return None,
         };
         let mins = if unit.starts_with('h') { n * 60.0 } else { n };
-        return Some(now + Duration::minutes(mins.round() as i64));
+        return oshi_core::time::after_minutes(now, mins);
     }
     let local = now.with_timezone(&tz);
     let today = local.date_naive();
@@ -512,7 +502,8 @@ pub fn parse_day(text: &str, now: DateTime<Utc>, tz: chrono_tz::Tz) -> Option<Na
         return Some(today);
     }
     if let Ok(d) = NaiveDate::parse_from_str(&t, "%Y-%m-%d") {
-        return Some(d);
+        // Far-off years would only overflow the day math.
+        return ((d - today).num_days().abs() <= 3660).then_some(d);
     }
     match t.as_str() {
         "yesterday" => return Some(today - Duration::days(1)),
@@ -1234,6 +1225,11 @@ impl Engine {
                         "It has already started; change how long it takes or stop it.".into(),
                     ));
                 }
+                if at > now + Duration::days(MAX_AHEAD_DAYS) {
+                    return Err(ActivityError::Invalid(format!(
+                        "That is too far ahead; plan at most {MAX_AHEAD_DAYS} days ahead."
+                    )));
+                }
                 let (stay, _) = a.stay();
                 let mut delta = at - stay;
                 if a.start + delta < now {
@@ -1413,6 +1409,13 @@ impl Engine {
     /// Her day on `date`: the plan blocks with her activities in their
     /// place, and activities that were called off.
     pub async fn day_history(&self, date: NaiveDate) -> Result<Vec<HistoryEntry>> {
+        let today = self
+            .now()
+            .with_timezone(&self.config().character.tz())
+            .date_naive();
+        if (date - today).num_days().abs() > 3660 {
+            return Err(Error::invalid("pick a day within ten years of today"));
+        }
         let base = self.life();
         let plan0 = base.base_plan(date);
         let (Some(d0), Some(d1)) = (plan0.start(), plan0.end()) else {

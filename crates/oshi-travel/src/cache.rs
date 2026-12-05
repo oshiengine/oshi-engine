@@ -7,7 +7,7 @@
 //! and driving times do not depend on the time, so any kept plan for the
 //! pair answers those.
 
-use chrono::{DateTime, Datelike, Duration, NaiveDate, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::motis::{Direct, Planned, SLOT_SECS, TransitTrip};
@@ -17,11 +17,8 @@ use crate::route::TransitInfo;
 pub fn slot_start(at: DateTime<Utc>, tz: chrono_tz::Tz) -> DateTime<Utc> {
     let local = at.with_timezone(&tz);
     let minute = local.minute() / 30 * 30;
-    let start = local
-        .date_naive()
-        .and_hms_opt(local.hour(), minute, 0)
-        .and_then(|n| tz.from_local_datetime(&n).earliest())
-        .map(|t| t.with_timezone(&Utc));
+    let start = oshi_core::time::local_at(tz, local.date_naive(), local.hour(), minute)
+        .filter(|s| *s <= at);
     start.unwrap_or_else(|| at - Duration::seconds(at.timestamp().rem_euclid(SLOT_SECS)))
 }
 
@@ -132,23 +129,27 @@ impl KeptPlan {
             walk: direct(&self.walk),
             bike: direct(&self.bike),
             car: direct(&self.car),
+            // Checked math: a kept number out of range drops that trip.
             transit: self
                 .trips
                 .iter()
-                .map(|t| {
-                    let leave_at = slot + Duration::seconds(t.leave_after);
-                    TransitTrip {
+                .filter_map(|t| {
+                    let after = |base: DateTime<Utc>, s: i64| {
+                        base.checked_add_signed(Duration::try_seconds(s)?)
+                    };
+                    let leave_at = after(slot, t.leave_after)?;
+                    Some(TransitTrip {
                         info: TransitInfo {
                             leave_at,
-                            arrive_at: leave_at + Duration::seconds(t.seconds as i64),
+                            arrive_at: after(leave_at, t.seconds as i64)?,
                             line: t.line.clone(),
                             from_stop: t.from_stop.clone(),
-                            board_at: t.board_after.map(|b| leave_at + Duration::seconds(b)),
+                            board_at: t.board_after.and_then(|b| after(leave_at, b)),
                             main_line: t.main_line.clone(),
                             changes: t.changes,
                         },
                         seconds: t.seconds,
-                    }
+                    })
                 })
                 .collect(),
         }

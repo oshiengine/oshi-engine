@@ -7,7 +7,7 @@
 //! This is not long memory: what the person said is in the chat log and
 //! reaches memory the normal way.
 
-use chrono::{DateTime, Datelike, Duration, NaiveTime, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Duration, Utc};
 use oshi_core::feature;
 use oshi_core::ids::UserId;
 use oshi_core::platform::Platform;
@@ -101,7 +101,8 @@ pub fn whereabouts_tool() -> ToolSpec {
 
 /// A time of day like `18:00`, `18.30`, `18`, `6pm` or `6:30 pm`, as the
 /// next time it comes after `now` in `tz`. Without am or pm, `6` is
-/// whichever of 6:00 and 18:00 comes first. RFC 3339 times are taken as is.
+/// whichever of 6:00 and 18:00 comes first. A time in a spring-forward gap
+/// moves forward. RFC 3339 times are taken as is, up to 14 days ahead.
 pub fn parse_until(text: &str, now: DateTime<Utc>, tz: chrono_tz::Tz) -> Option<DateTime<Utc>> {
     let t = text.trim().to_ascii_lowercase();
     if t.is_empty() {
@@ -109,7 +110,7 @@ pub fn parse_until(text: &str, now: DateTime<Utc>, tz: chrono_tz::Tz) -> Option<
     }
     if let Ok(at) = DateTime::parse_from_rfc3339(&t) {
         let at = at.with_timezone(&Utc);
-        return (at > now).then_some(at);
+        return (at > now && at - now <= Duration::days(14)).then_some(at);
     }
     let (body, pm) = if let Some(b) = t.strip_suffix("pm") {
         (b.trim(), Some(true))
@@ -140,15 +141,9 @@ pub fn parse_until(text: &str, now: DateTime<Utc>, tz: chrono_tz::Tz) -> Option<
     let local = now.with_timezone(&tz);
     let mut best: Option<DateTime<Utc>> = None;
     for h in hours {
-        let Some(time) = NaiveTime::from_hms_opt(h, m, 0) else {
-            continue;
-        };
         for day in 0..2 {
             let date = local.date_naive() + Duration::days(day);
-            if let Some(at) = tz
-                .from_local_datetime(&date.and_time(time))
-                .earliest()
-                .map(|d| d.with_timezone(&Utc))
+            if let Some(at) = oshi_core::time::local_at(tz, date, h, m)
                 && at > now
             {
                 if best.is_none_or(|b| at < b) {

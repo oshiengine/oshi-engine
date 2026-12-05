@@ -19,6 +19,8 @@ use crate::Engine;
 const MAX_PROMPT_CHARS: usize = 600;
 /// Days a preview covers at most.
 pub const MAX_PREVIEW_DAYS: u32 = 31;
+/// How far from today a preview may start, so date math stays in range.
+const MAX_PREVIEW_YEARS: i64 = 10;
 
 /// Her week as the settings UI and the CLI see it.
 #[derive(Debug, Clone, Serialize)]
@@ -351,10 +353,7 @@ impl Engine {
             .map(|d| today + Duration::days(d))
             .find(|d| b.falls_on(*d))
             .unwrap_or(today);
-        let naive = date.and_hms_opt(b.start.hour as u32, b.start.minute as u32, 0);
-        naive
-            .and_then(|n| n.and_local_timezone(tz).earliest())
-            .map(|t| t.with_timezone(&Utc))
+        oshi_core::time::local_at(tz, date, b.start.hour as u32, b.start.minute as u32)
             .unwrap_or_else(|| self.now())
     }
 
@@ -381,6 +380,11 @@ impl Engine {
     ) -> Result<WeekPreview> {
         let cfg = self.config();
         let today = self.today();
+        if from.is_some_and(|d| (d - today).num_days().abs() > MAX_PREVIEW_YEARS * 366) {
+            return Err(oshi_core::Error::invalid(format!(
+                "the preview starts at most {MAX_PREVIEW_YEARS} years from today"
+            )));
+        }
         let mut profile = cfg.character.clone();
         if let Some(mut blocks) = draft {
             tidy(&mut blocks);
