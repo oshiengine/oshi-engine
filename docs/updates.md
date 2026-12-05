@@ -56,7 +56,7 @@ Releases come from GitHub (`updates.github_repo`), built by `.github/workflows/r
 `oshi update apply`, the UI, or the automatic check when `updates.auto` is on runs:
 
 1. download into `run/staged/`, verify the checksum (a release without one is refused), extract, run `oshi --version` on the new binary;
-2. snapshot the database with `VACUUM INTO`, then back up the old binary, the snapshot, `oshi.toml`, `character/`, `memory/`, `prompts/` and module state and settings into `backups/<UTC time>-pre-update-v<old>/` (mode 0700, with a `manifest.json`);
+2. snapshot the database with `VACUUM INTO`, then back up the old binary, the snapshot, `oshi.toml`, `character/`, `memory/`, `prompts/`, `live2d/` when it is still there, and module state and settings into `backups/<UTC time>-pre-update-v<old>/` (mode 0700, with a `manifest.json`). `avatars/` and `runtimes/` are not backed up: a model can be 100 MB or more, every update would copy them again, and no update changes them, so a rollback finds them as they were;
 3. hold the modules the update leaves behind (manual updates only, after confirmation);
 4. replace the binary in place and write `run/update.json` (state `pending`);
 5. exit with code 42.
@@ -65,7 +65,15 @@ Releases come from GitHub (`updates.github_repo`), built by `.github/workflows/r
 
 In Docker the new binary goes to `/data/bin/oshi` instead of replacing the one in the image, and the launcher runs whichever of the two is newer (`deployment.md`). Pulling a newer image updates the core the same way, with the same backup and health check.
 
-`oshi update restore <dir>` restores a backup by hand (stop the engine first). Restore tries every part even if one fails and reports what failed. `prune` never deletes the backup a pending update points to.
+`oshi update restore <dir>` restores a backup by hand (stop the engine first). Restore tries every part even if one fails and reports what failed. With `OSHI_CORE_DIR` set (Docker) the old binary goes to `<OSHI_CORE_DIR>/oshi`, since the image's own binary cannot be written; `deployment.md` has the steps. `prune` never deletes the backup a pending update points to.
+
+### Rolling back below 0.16
+
+0.16 moved avatars from `<data>/live2d/` to `<data>/avatars/` and `<data>/runtimes/cubism-core/`. From 0.17.1 the first start copies them and leaves `live2d/` alone; `live2d/.copied-to-avatars.json` lists what was copied. A later start with no update pending removes `live2d/`. An old model whose id is already taken under `avatars/` is copied as `<id>-legacy` instead of being dropped.
+
+- A failed health check rolls back to 0.15 with `live2d/` untouched, and the pre-update backup holds it as well.
+- After `live2d/` is gone, restoring the 0.15 backup by hand (`oshi update restore`) brings it back from the backup. Models uploaded after the update are only under `avatars/` and stay there; 0.15 does not see them.
+- 0.16.x and 0.17.0 moved the folder instead of copying it. A rollback from those to 0.15 finds models only under `avatars/`; copy `avatars/<id>/` back to `live2d/models/<id>/` and `runtimes/cubism-core/live2dcubismcore.min.js` to `live2d/core/` by hand.
 
 ## Modules
 

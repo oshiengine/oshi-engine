@@ -8,6 +8,7 @@
 //! oshi.db              database snapshot
 //! oshi.toml
 //! character/ memory/ prompts/
+//! live2d/              while the models of before 0.16 are not moved yet
 //! modules/<id>/state.json, settings.json
 //! ```
 
@@ -25,8 +26,12 @@ use crate::fsutil::{copy_dir, copy_file_atomic, dir_size, remove_path, replace_d
 /// File at the root of every backup directory.
 pub const BACKUP_MANIFEST: &str = "manifest.json";
 
-/// Data directories copied into every backup.
-const DATA_DIRS: [&str; 3] = ["character", "memory", "prompts"];
+/// Data directories copied into every backup that has them. `live2d` is
+/// there only until the avatars of before 0.16 are moved, and a rollback to
+/// 0.15 needs it. `avatars` and `runtimes` are left out: models run to
+/// hundreds of megabytes, an update never changes them, and a rollback
+/// leaves them in place.
+const DATA_DIRS: [&str; 4] = ["character", "memory", "prompts", "live2d"];
 /// Per-module files copied into every backup.
 const MODULE_FILES: [&str; 2] = ["state.json", "settings.json"];
 
@@ -75,6 +80,7 @@ fn data_dir_path(paths: &DataPaths, name: &str) -> PathBuf {
     match name {
         "character" => paths.character_dir(),
         "memory" => paths.memory_dir(),
+        "live2d" => paths.live2d_dir(),
         _ => paths.prompts_dir(),
     }
 }
@@ -308,7 +314,8 @@ pub(crate) fn restore(paths: &DataPaths, backup: &Path, exe: &Path) -> Result<()
             self_replace::self_replace(&bin)
                 .map_err(|e| Error::backend(format!("replace running binary: {e}")))
         } else {
-            copy_file_atomic(&bin, exe)
+            // It must run, even from a backup copied without its modes.
+            copy_file_atomic(&bin, exe).and_then(|_| set_mode(exe, 0o755))
         };
         note("binary", r);
     }

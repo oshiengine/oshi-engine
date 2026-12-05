@@ -126,3 +126,14 @@ Modules update inside the volume, the same way as on bare metal.
 For the core, the launcher runs the engine from `/data/bin/oshi` (`OSHI_CORE_DIR=/data/bin`), which the updater can replace, while the image's own binary (`/usr/local/bin/oshi`) stays read-only. On every start it compares the two and runs the newer one. Pulling a newer image (a Dokploy redeploy) therefore updates the core too: the launcher backs up the volume, copies the image's binary into `/data/bin` and runs the usual health check. If that fails, it rolls back and does not try that image version again. Both paths take the same pre-update backup, run the same health check and roll back the same way (see `updates.md`). No access to the Docker socket is needed.
 
 The same works on bare metal: set `OSHI_CORE_DIR` and the launcher runs the engine from there.
+
+### Restoring a backup in Docker
+
+A failed update rolls back on its own. To go back to an older backup by hand, the engine must be stopped, so run the restore in a one-off container on the same volume:
+
+1. List the backups: `docker compose exec oshi-engine oshi update backups`. Note the directory and the version in its name (`...-pre-update-v0.16.0`).
+2. Stop the engine: `docker compose stop oshi-engine`.
+3. Restore: `docker compose run --rm oshi-engine update restore /data/backups/<dir>` (the image's entrypoint is `oshi`, so the arguments replace `serve`). With `OSHI_CORE_DIR=/data/bin` (set in the image) the old binary goes to `/data/bin/oshi`; the image's own binary is never written.
+4. Set `OSHI_IMAGE_TAG` to the backup's version (`0.16.0`) and start again: `docker compose up -d`. In Dokploy, set it in the Environment tab and redeploy.
+
+Step 4 matters: the launcher runs the newer of `/data/bin/oshi` and the image's binary. On a newer image it takes the restored volume as an older install and updates it again, with a new backup and health check. An image of the backup's version, or older, keeps the restored core.

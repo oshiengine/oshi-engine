@@ -187,7 +187,7 @@ The engine reads motion groups (with counts and durations), expression names and
 
 `avatar.model` selects the active avatar (`oshi avatar use <id>`, or "Make it hers" in the Avatars view of the settings UI, `frontend.md`). The Avatars view is where an import is tried right away: the avatar plays on a stage, every motion, animation, expression and outfit has a button and a field for its note, and the touch areas, following, skeletons and alpha can be tried and changed there. Deleting the active avatar clears it. Other settings: `avatar.scale`, `avatar.idle_motion_group` (default `Idle`, played by the client when nothing else plays; a model with no `Idle` group but one starting with `idle` uses that), `avatar.emotion_expressions` (emotion → expression name). All apply live; clients hear `avatar_changed`.
 
-Data from before 0.16 under `<data>/live2d/` moves to `<data>/avatars/` and `<data>/runtimes/cubism-core/` on the first start.
+Data from before 0.16 under `<data>/live2d/` is copied to `<data>/avatars/` and `<data>/runtimes/cubism-core/` on the first start. The old folder stays until a later start with no update pending, so a rollback to 0.15 still finds it (`updates.md`, Rolling back below 0.16). An old model whose id is taken is kept as `<id>-legacy`.
 
 ### Files for the browser
 

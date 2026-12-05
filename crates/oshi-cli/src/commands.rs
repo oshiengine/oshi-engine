@@ -2082,7 +2082,14 @@ pub async fn update(paths: &DataPaths, api: &Api, c: UpdateCmd) -> anyhow::Resul
                 paths.clone(),
                 oshi_core::ENGINE_VERSION.parse()?,
             );
-            updater.restore(&dir, &std::env::current_exe()?)?;
+            // With OSHI_CORE_DIR (Docker) the launcher runs `<dir>/oshi`, and
+            // the image's own binary is read-only: the old core goes there.
+            let core = crate::serve::core_dir().map(|d| d.join("oshi"));
+            let exe = match &core {
+                Some(c) => c.clone(),
+                None => std::env::current_exe()?,
+            };
+            updater.restore(&dir, &exe)?;
             println!(
                 "{}",
                 oshi_i18n::ta(
@@ -2090,6 +2097,15 @@ pub async fn update(paths: &DataPaths, api: &Api, c: UpdateCmd) -> anyhow::Resul
                     &[("path", &dir.display().to_string())]
                 )
             );
+            if let Some(c) = core {
+                println!(
+                    "{}",
+                    oshi_i18n::ta(
+                        "cli-update-restored-core",
+                        &[("path", &c.display().to_string())]
+                    )
+                );
+            }
         }
     }
     Ok(())

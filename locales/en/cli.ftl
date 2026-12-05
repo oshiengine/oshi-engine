@@ -197,6 +197,7 @@ cli-module-installed-mark = installed { $version }
 cli-module-up-to-date = up to date
 cli-module-update-which = give a module id or --all
 cli-update-restored = restored { $path }
+cli-update-restored-core = The old core is now { $path }. The launcher runs the newer of it and the image's own binary, so start the image of the backup's version (OSHI_IMAGE_TAG) to keep it.
 cli-path-data = data
 cli-path-config = config
 cli-path-database = database

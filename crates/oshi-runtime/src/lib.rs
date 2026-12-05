@@ -313,11 +313,19 @@ impl Engine {
     ) -> Result<Self> {
         let cfg = layers.effective().clone();
         paths.ensure()?;
-        // Models and Cubism Core of before 0.16 move to avatars/ and runtimes/.
+        // Models and Cubism Core of before 0.16 are copied to avatars/ and
+        // runtimes/; the old folder goes on a later start with no update
+        // pending.
         match avatar::migrate_dirs(&paths) {
-            Ok(0) => {}
-            Ok(n) => tracing::info!(n, "live2d files moved to avatars and runtimes"),
-            Err(e) => tracing::warn!(error = %e, "could not move the live2d directory"),
+            Ok(m) => {
+                if m.copied > 0 {
+                    tracing::info!(n = m.copied, "live2d files copied to avatars and runtimes");
+                }
+                if m.removed {
+                    tracing::info!("old live2d directory removed");
+                }
+            }
+            Err(e) => tracing::warn!(error = %e, "could not copy the live2d directory"),
         }
         let db = Db::open(&paths.database())?;
         let debug = debug::DebugState::start(&paths, clock.clone(), &cfg.logging);

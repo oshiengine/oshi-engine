@@ -489,11 +489,16 @@ async fn prepare_core(
     Ok(target)
 }
 
+/// `OSHI_CORE_DIR`, when set: where the launcher runs the engine from.
+pub fn core_dir() -> Option<PathBuf> {
+    std::env::var_os(CORE_DIR_VAR)
+        .map(PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty())
+}
+
 pub async fn launcher(paths: &DataPaths) -> anyhow::Result<u8> {
     let shipped = std::env::current_exe()?;
-    let core_dir = std::env::var_os(CORE_DIR_VAR)
-        .map(PathBuf::from)
-        .filter(|p| !p.as_os_str().is_empty());
+    let core_dir = core_dir();
     let version: semver::Version = oshi_core::ENGINE_VERSION.parse()?;
     let mut last_good: Option<EngineConfig> = None;
     let mut crashes: VecDeque<Instant> = VecDeque::new();

@@ -229,40 +229,148 @@ pub struct SkeletonPatch {
     pub pma: Option<bool>,
 }
 
-/// Moves a directory, or copies it when a rename is not possible.
-fn move_dir(from: &Path, to: &Path) -> std::io::Result<()> {
-    if std::fs::rename(from, to).is_ok() {
-        return Ok(());
-    }
-    std::fs::create_dir_all(to)?;
-    for e in std::fs::read_dir(from)? {
-        let e = e?;
-        let dest = to.join(e.file_name());
-        if e.file_type()?.is_dir() {
-            move_dir(&e.path(), &dest)?;
-        } else {
-            std::fs::copy(e.path(), dest)?;
+/// Copies a directory tree into a fresh `to` through a hidden temporary
+/// folder, so a copy cut short is never taken for a finished one. Links
+/// are skipped.
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(to)?;
+        for e in std::fs::read_dir(from)? {
+            let e = e?;
+            let kind = e.file_type()?;
+            let dest = to.join(e.file_name());
+            if kind.is_dir() {
+                copy(&e.path(), &dest)?;
+            } else if kind.is_file() {
+                std::fs::copy(e.path(), dest)?;
+            }
         }
+        Ok(())
     }
-    std::fs::remove_dir_all(from)
+    let name = to.file_name().unwrap_or_default().to_string_lossy();
+    let tmp = to.with_file_name(format!(".{name}.partial"));
+    if tmp.exists() {
+        std::fs::remove_dir_all(&tmp)?;
+    }
+    copy(from, &tmp)?;
+    std::fs::rename(&tmp, to)
 }
 
-/// Moves models and Cubism Core from `<data>/live2d/` (before 0.16) to
-/// `avatars/` and `runtimes/`. What already exists at the new place wins.
-pub(crate) fn migrate_dirs(paths: &oshi_core::paths::DataPaths) -> std::io::Result<usize> {
-    let old = paths.live2d_dir();
-    if !old.is_dir() {
-        return Ok(0);
+/// The start of a `-legacy` id, short enough to stay a slug.
+fn legacy_base(id: &str) -> String {
+    let base: String = id.chars().take(28).collect();
+    base.trim_end_matches('-').to_string()
+}
+
+/// A free avatar id for an old model whose id is taken: `<id>-legacy`,
+/// then `-legacy-2` and on.
+fn legacy_id(avatars: &Path, id: &str) -> String {
+    let base = legacy_base(id);
+    (1..)
+        .map(|n| match n {
+            1 => format!("{base}-legacy"),
+            n => format!("{base}-legacy-{n}"),
+        })
+        .find(|c| !avatars.join(c).exists())
+        .unwrap_or_default()
+}
+
+/// Whether the old model at `old` was copied before, as `id` or one of its
+/// `-legacy` ids, by a start whose record a restore took away.
+fn copied_before(avatars: &Path, old: &Path, id: &str) -> bool {
+    let legacy = format!("{}-legacy", legacy_base(id));
+    std::fs::read_dir(avatars)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|a| {
+            let n = a.file_name().to_string_lossy().into_owned();
+            (n == id || n.starts_with(&legacy)) && same_upload(old, &a.path())
+        })
+}
+
+/// Whether two model folders hold the same upload: their `info.json` has
+/// the same upload time. The id may differ for a `-legacy` copy.
+fn same_upload(a: &Path, b: &Path) -> bool {
+    let read = |p: &Path| -> Option<serde_json::Value> {
+        let v: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(p.join("info.json")).ok()?).ok()?;
+        Some(v["created_at"].clone()).filter(|t| !t.is_null())
+    };
+    matches!((read(a), read(b)), (Some(x), Some(y)) if x == y)
+}
+
+/// Kept in `<data>/live2d/` after a copy: the model ids already copied.
+const COPIED: &str = ".copied-to-avatars.json";
+
+/// Whether `run/update.json` says a new version is still on trial. An
+/// unreadable marker counts as pending, to be safe.
+fn update_pending(paths: &oshi_core::paths::DataPaths) -> bool {
+    match std::fs::read(paths.update_marker()) {
+        Ok(raw) => serde_json::from_slice::<serde_json::Value>(&raw)
+            .map(|v| v["state"] == "pending")
+            .unwrap_or(true),
+        Err(_) => false,
     }
-    let mut moved = 0;
+}
+
+/// What [`migrate_dirs`] did on this start.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Migrated {
+    pub copied: usize,
+    /// `<data>/live2d/` was removed.
+    pub removed: bool,
+}
+
+/// Copies models and Cubism Core from `<data>/live2d/` (before 0.16) to
+/// `avatars/` and `runtimes/`. The old folder is left alone, so a rollback
+/// to 0.15 during the update's health check still finds it. An old model
+/// whose id already exists at the new place is copied next to it as
+/// `<id>-legacy`, never dropped. On a later start, with no update pending
+/// and everything copied, the old folder is removed.
+pub(crate) fn migrate_dirs(paths: &oshi_core::paths::DataPaths) -> std::io::Result<Migrated> {
+    let old = paths.live2d_dir();
+    let mut out = Migrated::default();
+    if !old.is_dir() {
+        return Ok(out);
+    }
+    let record = old.join(COPIED);
+    // Copied on an earlier start: this is a later one.
+    let earlier = record.is_file();
+    let mut done: std::collections::BTreeSet<String> = std::fs::read(&record)
+        .ok()
+        .and_then(|raw| serde_json::from_slice(&raw).ok())
+        .unwrap_or_default();
+    let avatars = paths.avatars_dir();
     if let Ok(list) = std::fs::read_dir(old.join("models")) {
         for e in list.flatten() {
-            let dest = paths.avatars_dir().join(e.file_name());
-            if e.path().is_dir() && !dest.exists() {
-                std::fs::create_dir_all(paths.avatars_dir())?;
-                move_dir(&e.path(), &dest)?;
-                moved += 1;
+            let Some(id) = e.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if !e.path().is_dir() || id.starts_with('.') || done.contains(&id) {
+                continue;
             }
+            std::fs::create_dir_all(&avatars)?;
+            let dest = avatars.join(&id);
+            if !dest.exists() {
+                copy_tree(&e.path(), &dest)?;
+                out.copied += 1;
+            } else if !copied_before(&avatars, &e.path(), &id) {
+                // A newer avatar has this id; the old model goes beside it.
+                let new_id = legacy_id(&avatars, &id);
+                let to = avatars.join(&new_id);
+                copy_tree(&e.path(), &to)?;
+                let info = to.join("info.json");
+                if let Ok(raw) = std::fs::read(&info)
+                    && let Ok(mut v) = serde_json::from_slice::<serde_json::Value>(&raw)
+                {
+                    v["id"] = serde_json::Value::String(new_id.clone());
+                    write_atomic(&info, &serde_json::to_vec_pretty(&v)?)?;
+                }
+                tracing::warn!(id, new_id, "an old live2d model kept under a new id");
+                out.copied += 1;
+            }
+            done.insert(id);
         }
     }
     let core = old.join("core");
@@ -276,11 +384,14 @@ pub(crate) fn migrate_dirs(paths: &oshi_core::paths::DataPaths) -> std::io::Resu
         if core.join("core.json").is_file() {
             std::fs::copy(core.join("core.json"), new_core.join("info.json"))?;
         }
-        moved += 1;
+        out.copied += 1;
     }
-    // What is left is either moved or a duplicate of something newer.
-    std::fs::remove_dir_all(&old)?;
-    Ok(moved)
+    write_atomic(&record, &serde_json::to_vec(&done)?)?;
+    if earlier && !update_pending(paths) {
+        std::fs::remove_dir_all(&old)?;
+        out.removed = true;
+    }
+    Ok(out)
 }
 
 impl Engine {

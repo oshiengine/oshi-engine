@@ -133,8 +133,9 @@ impl DataPaths {
     pub fn runtimes_dir(&self) -> PathBuf {
         self.root.join("runtimes")
     }
-    /// Before 0.16: Live2D models and Cubism Core. Moved to
-    /// [`Self::avatars_dir`] and [`Self::runtimes_dir`] on start.
+    /// Before 0.16: Live2D models and Cubism Core. Copied to
+    /// [`Self::avatars_dir`] and [`Self::runtimes_dir`] on start, removed
+    /// on a later start with no update pending.
     pub fn live2d_dir(&self) -> PathBuf {
         self.root.join("live2d")
     }
